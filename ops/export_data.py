@@ -3,10 +3,14 @@
 
 在 --out 目录下按导出时间建一个子目录，内容：
   decisions.jsonl.gz       最近 N 小时每一轮 PA 决策的摘要（不含 K 线和完整对话，体积小）
-  trade_journal.jsonl      每次调用桥接下单的执行意图记录（整份复制）
-  tier2b_shadow.jsonl      Tier 2b 影子单记录（整份复制）
-  auto_trade.log.gz        周期日志最后 --log-lines 行（不按时间截：周期进程的时区在不同环境下不一致）
-  positions_history.json   OKX 最近 100 条已平仓记录（含已实现盈亏、手续费）
+  trade_journal.jsonl      每次调用桥接下单的执行意图记录（去掉桥接原始输出）
+  tier2b_shadow.jsonl      Tier 2b 影子单记录
+  auto_trade.log.gz        周期日志最后 --log-lines 行（不按时间截：周期进程的时区在不同环境下不一致；
+                           长串编号和可用余额已打码）
+  positions_history.json   OKX 最近 100 条已平仓记录（只保留价格、方向、盈亏、手续费、时间等分析字段，
+                           不含仓位号、账户号等编号）
+
+脱敏：数据仓库可能公开，所以导出时一律去掉账户相关的编号和余额（见 sanitize_* 函数）。
   candles/<inst>_5m.json   涉及标的最近 300 根 5m K 线（回放影子单、算每笔单的最大浮盈/浮亏）
   manifest.json            导出时间、窗口、配置版本、代码版本、各文件条数
 
@@ -105,6 +109,38 @@ def recent_record_files(base: Path, since_epoch: float) -> list[Path]:
     return sorted(files, key=lambda p: p.stat().st_mtime)
 
 
+# ── 脱敏（2026-11-29 r2.1.1）：数据仓库可能公开，导出前去掉账户相关的编号和余额 ──────
+
+# OKX 已平仓记录只保留分析需要的字段；posId、uid、tradeId 等编号一律不导出。
+POSITION_FIELDS = (
+    "instId", "instType", "posSide", "direction", "mgnMode", "lever", "ccy",
+    "openAvgPx", "closeAvgPx", "openMaxPos", "closeTotalPos",
+    "realizedPnl", "pnl", "pnlRatio", "fee", "fundingFee", "liqPenalty",
+    "type", "cTime", "uTime",
+)
+# 执行意图记录里不导出桥接的原始输出（可能带订单号、账户信息）。
+JOURNAL_DROP_FIELDS = ("bridge_tail",)
+
+_LONG_ID_RE = re.compile(r"\d{10,}")
+_BALANCE_RE = re.compile(r"(可用(?:\s*USDT)?\s*)-?\d+(?:\.\d+)?")
+
+
+def sanitize_position_row(row):
+    if not isinstance(row, dict):
+        return row
+    return {k: row[k] for k in POSITION_FIELDS if k in row}
+
+
+def sanitize_journal_row(row: dict) -> dict:
+    return {k: v for k, v in row.items() if k not in JOURNAL_DROP_FIELDS}
+
+
+def sanitize_log_line(line: str) -> str:
+    """日志里的长串数字（订单号、算法单号、毫秒时间戳）和可用余额打码。"""
+    line = _LONG_ID_RE.sub("<id>", line)
+    return _BALANCE_RE.sub(r"\1<余额>", line)
+
+
 # ── 其他运行文件 ──────────────────────────────────────────────────────────────
 
 def tail_lines(path: Path, n: int) -> list[str]:
@@ -175,25 +211,29 @@ def export(base: Path, out_root: Path, hours: float, log_lines: int = 40000,
     insts = {_inst_of(s.get("symbol")) for s in summaries}
     for fname in ("trade_journal.jsonl", "tier2b_shadow.jsonl"):
         src = base / fname
-        lines = src.read_text(encoding="utf-8").splitlines() if src.is_file() else []
-        (out / fname).write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
-        counts[fname] = len(lines)
-        for line in lines:
+        rows_out = []
+        for line in (src.read_text(encoding="utf-8").splitlines() if src.is_file() else []):
             try:
                 row = json.loads(line)
             except Exception:
                 continue
+            if not isinstance(row, dict):
+                continue
             insts.add(row.get("inst"))
+            rows_out.append(json.dumps(sanitize_journal_row(row), ensure_ascii=False))
+        (out / fname).write_text("\n".join(rows_out) + ("\n" if rows_out else ""), encoding="utf-8")
+        counts[fname] = len(rows_out)
 
-    log = tail_lines(base / "auto_trade.log", log_lines)
+    log = [sanitize_log_line(line) for line in tail_lines(base / "auto_trade.log", log_lines)]
     with gzip.open(out / "auto_trade.log.gz", "wt", encoding="utf-8") as f:
         f.writelines(log)
     counts["log_lines"] = len(log)
 
     ph = okx("account", "positions-history", "--instType", "SWAP", "--limit", "100")
-    (out / "positions_history.json").write_text(
-        json.dumps(ph, ensure_ascii=False, indent=1), encoding="utf-8")
     rows = ph if isinstance(ph, list) else ((ph or {}).get("data") or [] if isinstance(ph, dict) else [])
+    rows = [sanitize_position_row(r) for r in rows]
+    (out / "positions_history.json").write_text(
+        json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
     counts["positions_history"] = len(rows)
     for row in rows:
         if isinstance(row, dict):

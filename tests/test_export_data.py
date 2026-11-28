@@ -71,14 +71,18 @@ def test_export_end_to_end(tmp_path):
     now = time.time()
     os.utime(old, (now - 3 * 86400, now - 3 * 86400))
     (base / "trade_journal.jsonl").write_text(
-        json.dumps({"inst": "BTC-USDT-SWAP", "tier": "Tier 1"}) + "\n", encoding="utf-8")
+        json.dumps({"inst": "BTC-USDT-SWAP", "tier": "Tier 1",
+                    "bridge_tail": "下单成功 ordId=1234567890123456789"}) + "\n", encoding="utf-8")
     (base / "auto_trade.log").write_text(
-        "".join(f"2026-11-29 20:{i:02d}:00 x\n" for i in range(50)), encoding="utf-8")
+        "".join(f"2026-11-29 20:{i:02d}:00 x\n" for i in range(49))
+        + "2026-11-29 20:49:00 已有同向挂单 1234567890123456789 @ 70.4，可用 812.35，跳过\n",
+        encoding="utf-8")
     (base / "auto_trade_cycle.py").write_text('CONFIG_VERSION = "2026-11-29-r2.1"\n', encoding="utf-8")
 
     def fake_okx(*args):
         if args[:2] == ("account", "positions-history"):
-            return [{"instId": "SOL-USDT-SWAP", "realizedPnl": "-1.2"}]
+            return [{"instId": "SOL-USDT-SWAP", "realizedPnl": "-1.2", "posId": "987654321098765",
+                     "uid": "123456789", "closeAvgPx": "70.1"}]
         if args[:2] == ("market", "candles"):
             return [["1", "1", "1", "1", "1", "0", "0", "0", "1"]]
         return None
@@ -96,6 +100,23 @@ def test_export_end_to_end(tmp_path):
     assert sorted(p.name for p in (out / "candles").iterdir()) == [
         "BTC-USDT-SWAP_5m.json", "ETH-USDT-SWAP_5m.json", "SOL-USDT-SWAP_5m.json"]
     assert (out / "tier2b_shadow.jsonl").read_text(encoding="utf-8") == ""
+    # 脱敏：平仓记录不含编号，执行记录不含桥接原始输出，日志里的编号和余额已打码
+    ph = json.loads((out / "positions_history.json").read_text(encoding="utf-8"))
+    assert ph == [{"instId": "SOL-USDT-SWAP", "closeAvgPx": "70.1", "realizedPnl": "-1.2"}]
+    journal = (out / "trade_journal.jsonl").read_text(encoding="utf-8")
+    assert "bridge_tail" not in journal and "1234567890123456789" not in journal
+    with gzip.open(out / "auto_trade.log.gz", "rt", encoding="utf-8") as f:
+        log_text = f.read()
+    assert "1234567890123456789" not in log_text and "812.35" not in log_text
+    assert "<id>" in log_text and "可用 <余额>" in log_text
+    assert "2026-11-29 20:49:00" in log_text and "70.4" in log_text   # 时间和价格保留
+
+
+def test_sanitize_helpers():
+    assert ex.sanitize_position_row({"instId": "X", "posId": "1", "uid": "2", "pnl": "3"}) == {
+        "instId": "X", "pnl": "3"}
+    assert ex.sanitize_journal_row({"tier": "Tier 1", "bridge_tail": "x"}) == {"tier": "Tier 1"}
+    assert ex.sanitize_log_line("可用 USDT 1000.5 ordId 1234567890123") == "可用 USDT <余额> ordId <id>"
 
 
 def test_upload_uses_bearer_and_contents_api(tmp_path):
