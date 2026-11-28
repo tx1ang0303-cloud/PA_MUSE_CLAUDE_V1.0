@@ -1662,12 +1662,14 @@ class PromptAssembler:
         conflict_block = self._render_trend_conflict_guidance(stage1_json)
         transition_block = self._render_transition_guidance(stage1_json)
         planned_limit_block = self._render_planned_limit_hint(stage1_json, frame)
+        cost_block = self._render_cost_guidance(frame)
         stage2_parts = [
             stance_block,
             continuity_block,
             conflict_block,
             transition_block,
             planned_limit_block,
+            cost_block,
             *(
                 self._load(name)
                 for name in stage2_user_task_txt_files(
@@ -1827,6 +1829,42 @@ class PromptAssembler:
         if spike:
             lines.append(f"- 程序检测到近端 **{spike}** 尖峰：优先按尖峰/回撤逻辑，不追突破。")
         return "\n".join(lines) + "\n"
+
+    @staticmethod
+    def _render_cost_guidance(frame: KlineFrame) -> str:
+        """本标的往返成本与最小止损的具体数字（2026-11-29 r2.1）。
+
+        r2 上线后被否的三单，模型都写了“扣成本后 E 约 0.12–0.3R”，实际止损只有入场价的
+        0.05%–0.16%，成本是风险的 0.6–2.2 倍：模型没有真正用入场价算成本。这里由程序按
+        K1 收盘价把数字算好，模型只需要拿自己的止损距离来比。
+        """
+        from pa_agent.util.trade_metrics import MIN_STOP_DISTANCE_PCT, ROUND_TRIP_COST_PCT
+
+        bars = getattr(frame, "bars", None) or ()
+        if not bars:
+            return ""
+        try:
+            close = float(getattr(bars[0], "close", 0) or 0)
+        except (TypeError, ValueError):
+            return ""
+        if not math.isfinite(close) or close <= 0:
+            return ""
+        cost = close * ROUND_TRIP_COST_PCT
+        min_stop = close * MIN_STOP_DISTANCE_PCT
+
+        def fmt(x: float) -> str:
+            return f"{x:.4g}"
+
+        return (
+            "## 本标的成本与最小止损（程序按 K1 收盘价算好，直接用）\n\n"
+            f"- K1 收盘价约 {fmt(close)}：一次往返成本约 **{fmt(cost)}**"
+            f"（入场价×{ROUND_TRIP_COST_PCT:.1%}，手续费加滑点）。\n"
+            f"- 止损距离（entry 到 stop）**至少 {fmt(min_stop)}**（入场价的 {MIN_STOP_DISTANCE_PCT:.1%}）。"
+            "比它近的方案程序一定否决，不要输出；要么换更远的结构失效位，要么不下单。\n"
+            f"- 方程与信心④都按扣成本计算：c = {fmt(cost)} ÷ 止损距离（单位 R），"
+            "E = 胜率×(RR − c) − 败率×(1 + c)。"
+            f"例：止损 {fmt(min_stop)} 时 c≈0.33；止损 {fmt(min_stop * 2)} 时 c≈0.17。\n"
+        )
 
     @staticmethod
     def _render_transition_guidance(stage1_json: dict) -> str:
