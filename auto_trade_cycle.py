@@ -1,31 +1,29 @@
 #!/usr/bin/env python3
-"""多标的自动量化交易单周期：防护检查 -> 熔断 -> 每标的 PA 分析 -> 桥接执行。
+"""多标的自动交易单周期：防护检查 -> 熔断 -> 每标的 PA 分析 -> Tier 分流 -> 桥接执行。
 
-每 5 分钟由 cron 跑一次（用户 2026-11-28 11:42 全员 5m + 市价执行，从 15m 改来，目标约 1 单/小时）。
-PA 分析周期 5m，全员。安全上限（用户 2026-11-28 确认）：
-  标的：动态选标的（用户 2026-11-28 11:12 批准现在做；15:54 用户定只做股票/ETF 合约，不再考虑币）
-    池子固定，每周复核：股票组 SOXL/TQQQ/NVDA/TSLA/PLTR/MSTR/COIN/QQQ；每天按 24h 振幅
-    在组内排，取振幅前 2。币组（ETH/LINK/BTC/SOL/XRP/AVAX/DOGE/BNB）只留防护/熔断口径，
-    不再入选开新仓。只做永续，逐仓
-  额度分配（总额 200 USDT，用户 2026-11-28 04:57 从 50 加到 200）：2 个名额各 75
-  多空方向由 PA 决策定；杠杆不写死，按止损距离和信心动态定（见桥接 dynamic_leverage）；
-  对冲：账户是对冲模式，可同时持有多空，反向信号开成对冲仓，同方向不加仓
-  每单固定保证金：多 40 USDT，空 20 USDT（2026-11-28 15:07 用户要求适当加大，从 30/15 上调：各 75 额度，对冲 40+20=60 ≤ 75）
-  决策必须 terminal outcome=trade 且信心 >=50（桥接里校验，用户 2026-11-28 10:11 从 60 降到 50）
-  Tier 2 预期单（用户 2026-11-28 10:33 批准，半仓）：
-    Tier 2a：完整计划但信心 40–49，下一周期方向与计划同向且主方向不反向 -> 半仓执行计划价位，市价执行
-    Tier 2b：无计划，下一周期方向明确 + 主方向不反对 + 现价贴着支撑/阻力（0.5% 内）
-             -> 按支撑阻力构造限价单（止损下一档外，TP1 2:1 / TP2 3:1），半仓，仍走限价
-    注意：下一根 K 线的概率（GUI 里那个 55%）headless 流程不产出，Tier 2 用的是下一周期预期
-  执行方式：限价单等回踩（用户 2026-11-28 11:46 定）。市价执行试过一轮后撤回：
-  LINK 市价 9.226 成交时 TP1 只差 0.002，半仓立刻止盈出局，计划的盈亏比被毁——
-  市价单按现价进，计划的止损止盈是按计划入场价算的，两者一错位就没法打。
-  下单前桥接核对实时价偏离 <=2%（用户 2026-11-28 11:49 全放宽，从 1% 放到 2%），主单未成交不挂 OCO
-  每轮先跑防护：撤过期挂单（>120 分钟或偏离 >2%）、给裸仓补挂 OCO
-  每日熔断：当天已实现盈亏 <= -40 USDT 时，当天不再开新仓（防护照常跑）
-  动态选标的：每天北京时间 0 点后第一次跑时重排（selection.json 缓存一天），
-  入选的 4 个才开新仓；落选但有持仓/挂单的池内标的，防护照常管
-  本脚本不打印、不保存任何 API Key / Secret / Passphrase
+由 cron 每 5 分钟跑一次。下面是当前配置（2026-11-29 审查后整理；改动历史看 git log，
+11-29 之前的逐条改动记录见审查报告）。版本号见 CONFIG_VERSION。
+  交易模式（trading_mode）：
+    stocks：美股常规时段（美东 09:30–16:00），股票/ETF 永续，PA 周期 15m（每 15 分钟块的前 5 分钟跑一次）
+    crypto：周末缺口内的北京时间 18:00–次日 05:00，固定 BTC/ETH/SOL，PA 周期 5m
+    off：其余时段只做防护，不跑 PA、不开新仓
+  选标：股票池 SOXL/TQQQ/NVDA/TSLA/PLTR/MSTR/COIN/QQQ，按 24h 振幅取前 MAX_SLOTS 个，
+    同一相关组（CORRELATION_GROUPS）最多 1 个；每天北京时间首轮重排，selection.json 缓存一天。
+    落选但有持仓/挂单/算法单的池内标的，防护照常管。
+  Tier 分流（信心为 PA 统一标尺，最高 80，强信号 60–80）：
+    Tier 1：outcome=trade 且信心 >= MIN_CONFIDENCE，全仓限价；逆 1H 趋势否决；反向持仓先市价平掉再开
+    Tier 2a：TIER2_MIN_CONFIDENCE <= 信心 < MIN_CONFIDENCE，下一周期预期与主方向不反向 + 趋势过滤，半仓
+    Tier 2b：仅当模型 outcome=wait 时，按下一周期预期 + 支撑阻力合成限价单，半仓；
+             TIER2B_MODE="shadow" 时只记录（tier2b_shadow.jsonl），不下单
+  对冲：ALLOW_HEDGE=False 时，已有反向仓位的 Tier 2a/2b 信号直接跳过，不开对冲仓
+  执行：限价单等回踩（市价单曾因成交价偏离计划价毁掉盈亏比而撤回）；
+    桥接下单前核对实时价偏离 <= 2%，主单未成交不挂 OCO；杠杆由桥接 dynamic_leverage 按止损距离、
+    信心与本脚本的趋势×波动倍数决定
+  风控：每单保证金见 POOL（多/空），单标的上限 cap，总额度 MAX_TOTAL_MARGIN；
+    入场到止损 < MIN_RISK_PCT 不做；2 小时内 2 次亏损平仓暂停该标的；每日熔断阈值见 trade_guard
+  防护（每轮先跑，见 trade_guard）：撤过期/偏离挂单、保护单对账、保本、时间止损、裸仓补保护单
+  记录：每次调用桥接下单写 trade_journal.jsonl（带 CONFIG_VERSION 与 Tier），供按版本、按 Tier 统计盈亏
+本脚本不打印、不保存任何 API Key / Secret / Passphrase。
 """
 import json
 import shutil
@@ -39,23 +37,33 @@ BASE = Path("/home/hatch/workspace/okx-demo-setup")
 VENV_PY = BASE / ".venv-pa" / "bin" / "python"
 LOG = BASE / "auto_trade.log"
 MAX_TOTAL_MARGIN = 300.0  # 用户 2026-11-29 01:01 定单笔加大到 100/50，总额度 200→300（原 2026-11-28 04:57 从 50 加到 200）
-MIN_CONFIDENCE = 50  # 用户 2026-11-28 10:11 从 60 降到 50：PA 实际 trade 信号信心在 45–55，60 全拦住
+# 2026-11-29 审查：PA 信心改为统一标尺（最高 80，四项核心条件全满足的强信号 60–80）。
+# 旧标尺被提示词锚在 25–59，所以 11-28 10:11 从 60 降到 50；新标尺下 50–59 是「合格但有瑕疵」，
+# 全仓只给 >=60 的强信号。这不是回退到 11-28 之前的设置，而是标尺变了。
+MIN_CONFIDENCE = 60
 # Tier 2 预期单（用户 2026-11-28 10:33 批准 Tier 2a + 2b，半仓）：
 # 概率永远到不了 100%（下一周期最高形态概率从没超过 40%），所以不等确定，
-# 按期望值 + 仓位做：Tier 2 一律半仓，单笔风险不变，熔断 -40 兜底。
-TIER2_MIN_CONFIDENCE = 40  # Tier 2a 底线：40–49 分的计划，预期一致时半仓执行
-TIER2_MARGIN_FACTOR = 0.5   # Tier 2 一律半仓（多 30 / 空 15，用户 2026-11-28 20:17 从 20/10 加大）
-TIER2B_SYNTH_CONFIDENCE = 45  # Tier 2b 合成计划的标注信心（真实门控在预期+位置，不靠它）
+# 按期望值 + 仓位做：Tier 2 一律半仓，单笔风险不变，熔断兜底。
+TIER2_MIN_CONFIDENCE = 50  # 2026-11-29 审查：Tier 2a 为 50–59 分的计划（原 40；新标尺下 40–49 是弱信号，不做）
+TIER2_MARGIN_FACTOR = 0.5   # Tier 2 一律半仓
+TIER2B_SYNTH_CONFIDENCE = 50  # Tier 2b 合成计划的标注信心；须 >= TIER2_MIN_CONFIDENCE，否则会被桥接的最低信心校验拦掉（原 45）
 # Tier 2b 位置带分标的（用户 2026-11-28 11:34 定）：现价离支撑/阻力不能超过该值，中间位置不追。
 # 甜品档位来自 300 根 15m 的 60 分钟成交概率：币 0.3%（~50%）、股票/ETF 0.75%（~60%）。
 TIER2B_MAX_DIST = 0.005  # 用户 2026-11-28 11:49 全放宽：放回统一 0.5%
 # （11:34 曾分标的币 0.3% / 股票 0.75%，11:49 用户定全放宽回 0.5%）
-# 最小风险下限（2026-11-28 13:40 优化）：入场到止损的距离低于 0.15% 的计划不做。
-# 依据：OKX 吃单手续费约 0.05%/边，往返约 0.1% + 点差；TP1 = 2 倍风险，
-# 风险 0.15% 时 TP1 0.3%，才能盖住成本。实测教训：XRP Tier 2b 风险 0.03%
-# （止损 0.9499 / 入场 0.9496）、LINK 0.17%，这种单就算成交、打到 TP1 也是亏的，
-# 止损还只有 3 个 tick，一碰就扫。适用于 Tier 1/2a（PA 计划）和 Tier 2b（构造计划）。
-MIN_RISK_PCT = 0.0015
+# 最小风险下限：入场到止损的距离低于该比例的计划不做。适用于 Tier 1/2a（PA 计划）和 Tier 2b（构造计划）。
+# 2026-11-28 13:40 定为 0.15%（实测 XRP Tier 2b 风险 0.03%、LINK 0.17% 的单，打到 TP1 也是亏的）。
+# 2026-11-29 审查提到 0.3%：往返成本约 0.07–0.1%，止损 0.15% 时成本占 R 的 47–67%，
+# TP1=2R 时扣费后要 49–56% 胜率才保本；0.3% 时成本约占 0.23–0.33R。
+# 提示词（decision_stance / prompt_assembler）写的「≥ 入场价的 0.3%」须与这里一致（tests/ 有测试检查）。
+MIN_RISK_PCT = 0.003
+
+# 2026-11-29 审查新增的开关与记录：
+ALLOW_HEDGE = False  # False：已有反向仓位时 Tier 2a/2b 不开对冲仓，直接跳过（Tier 1 仍是先平反向仓再开）
+TIER2B_MODE = "shadow"  # "shadow" 只记录本来会下的单、不下单；回放验证期望为正后再改 "live"
+CONFIG_VERSION = "2026-11-29-r2"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
+TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
+TIER2B_SHADOW_LOG = BASE / "tier2b_shadow.jsonl"  # Tier 2b 影子单记录
 
 TIMEFRAME_STOCKS = "15m"  # 股票/ETF PA 周期（用户 2026-11-29 01:16 定：股票不变，仍 15m）
 TIMEFRAME_CRYPTO = "5m"  # 币 PA 周期（用户 2026-11-29 01:16 定：币回 5m；原 2026-11-28 15:02 从 5m 改回 15m 是为省 token，现只币回 5m 以增成交）
@@ -122,6 +130,13 @@ POOL = POOL_STOCKS + POOL_CRYPTO
 POOL_BY_SYMBOL = {s["symbol"]: s for s in POOL}
 SELECTION_FILE = BASE / "selection.json"
 MAX_SLOTS = 3  # 用户 2026-11-29 01:05 定加标的到 3 个（为增加成交量，原 2 个）
+# 相关组（2026-11-29 审查）：同组标的走势高度相关，每组最多入选 1 个，避免 3 个名额实际押在同一方向上。
+# SOXL/TQQQ/NVDA/QQQ 同属半导体与纳指，MSTR/COIN 跟 BTC 走；不在表里的标的各自成组。
+CORRELATION_GROUPS = {
+    "SOXL": "semis_nasdaq", "TQQQ": "semis_nasdaq", "NVDA": "semis_nasdaq", "QQQ": "semis_nasdaq",
+    "MSTR": "btc_proxy", "COIN": "btc_proxy",
+}
+DEFAULT_STOCK_PICKS = ["SOXL", "MSTR", "TSLA"]  # 拿不到行情时的兜底，三个分属不同组（原 SOXL/MSTR/TQQQ）
 
 sys.path.insert(0, str(BASE))
 import trade_guard  # noqa: E402
@@ -132,6 +147,15 @@ def log(msg):
     print(line, flush=True)
     with open(LOG, "a", encoding="utf-8") as f:
         f.write(line + "\n")
+
+
+def _append_jsonl(path, row):
+    """追加一行 JSON 记录（执行意图 / Tier 2b 影子单）。写失败只记日志，不影响交易流程。"""
+    try:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
+    except Exception as e:
+        log(f"记录写入失败（{path}）：{e}")
 
 
 def run(cmd, timeout=300):
@@ -310,9 +334,25 @@ def rank_group(entries):
     return scored
 
 
+def pick_uncorrelated(ranked, n):
+    """按振幅从高到低取 n 个，同一相关组（CORRELATION_GROUPS）只取排名最前的一个。"""
+    picked, used = [], set()
+    for name, _amp in ranked:
+        if name not in POOL_BY_SYMBOL:
+            continue
+        grp = CORRELATION_GROUPS.get(name, name)
+        if grp in used:
+            continue
+        picked.append(name)
+        used.add(grp)
+        if len(picked) >= n:
+            break
+    return picked
+
+
 def get_selection(mode="stocks"):
     """当日选标的：缓存一天（selection.json），每天北京时间 0 点后第一次跑时重排。
-    只做股票/ETF 合约（用户 2026-11-28 15:54 定，不再考虑币）：股票组振幅前 2。
+    股票/ETF 合约：股票组按振幅取前 MAX_SLOTS 个，同一相关组最多 1 个（2026-11-29 审查）。
     币组不再参与选标，只留防护/熔断口径。返回 POOL 条目列表。
     mode='crypto'（周末缺口，用户 2026-11-28 20:07 定）：固定 BTC、ETH，不重排、不写缓存。"""
     if mode == "crypto":
@@ -332,7 +372,7 @@ def get_selection(mode="stocks"):
                 return [POOL_BY_SYMBOL[n] for n in names]
         except Exception:
             pass
-        return [POOL_BY_SYMBOL[n] for n in ["SOXL", "MSTR", "TQQQ"][:MAX_SLOTS]]
+        return [POOL_BY_SYMBOL[n] for n in DEFAULT_STOCK_PICKS[:MAX_SLOTS]]
     try:
         cached = json.loads(SELECTION_FILE.read_text(encoding="utf-8"))
         if cached.get("date") == today:
@@ -344,8 +384,7 @@ def get_selection(mode="stocks"):
     except Exception:
         pass
     stock_rank = rank_group(POOL_STOCKS)
-    picked = [n for n, _ in stock_rank[:MAX_SLOTS]]
-    picked = [n for n in picked if n in POOL_BY_SYMBOL]
+    picked = pick_uncorrelated(stock_rank, MAX_SLOTS)
     if len(picked) < MAX_SLOTS:
         try:
             cached = json.loads(SELECTION_FILE.read_text(encoding="utf-8"))
@@ -354,7 +393,7 @@ def get_selection(mode="stocks"):
         except Exception:
             picked = []
         if len(picked) < MAX_SLOTS:
-            picked = ["SOXL", "MSTR", "TQQQ"][:MAX_SLOTS]
+            picked = DEFAULT_STOCK_PICKS[:MAX_SLOTS]
     log(f"[选标] {today}（周末={weekend}）股票振幅："
         + ", ".join(f"{n} {a:.1%}" if a >= 0 else f"{n} ?" for n, a in stock_rank))
     log(f"[选标] 今日入选：{picked}")
@@ -447,7 +486,7 @@ def bridge_check(dec_path, inst, sym, min_conf, long_margin, short_margin,
 
 
 def plan_risk_ok(dec, inst):
-    """最小风险下限（2026-11-28 13:40 优化）：PA 计划入场到止损低于 0.15% 不做，
+    """最小风险下限：PA 计划入场到止损低于 MIN_RISK_PCT 不做（2026-11-29 起为 0.3%），
     止盈连手续费都盖不住。缺失价格由桥接校验拦，这里不抢。"""
     try:
         entry = float(dec.get("entry_price"))
@@ -793,6 +832,11 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
             log(f"[{inst}] {tier}：已有同向挂单 {o.get('ordId')} @ {o.get('px')}，不重复下单，跳过。")
             return
     is_hedge = any(p["posSide"] != side and p["pos"] > 0 for p in pos)
+    if is_hedge and not ALLOW_HEDGE:
+        # 2026-11-29 审查：对冲等于更贵、更复杂的平仓（锁住盈亏、付两份手续费、两条腿各有止损，
+        # 震荡里可能两边都被打掉），而 PA 每轮都不记得上一轮的仓位，反向信号很常见。
+        log(f"[{inst}] {tier}：已有反向仓位，对冲已关闭（ALLOW_HEDGE=False），不开对冲仓，跳过。")
+        return
     if is_hedge:
         log(f"[{inst}] {tier}：已有反向仓位，本次 {side} 单为对冲仓，市价执行。")
         # 对冲用足额保证金（2026-11-28 14:20 优化）：半仓对冲只盖住对面仓位名义的
@@ -871,6 +915,46 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
     r = run(cmd, timeout=300)
     log(f"[{inst}] {tier} 桥接执行输出：\n" + r.stdout[-2000:]
         + (("\nSTDERR: " + r.stderr[-1000:]) if r.stderr else ""))
+    # 执行意图记录（2026-11-29 审查）：每次真正调用桥接下单记一行，带配置版本和 Tier；
+    # 事后与 OKX 成交记录按时间/标的/方向对上，就能按版本、按 Tier 统计盈亏。
+    _append_jsonl(TRADE_JOURNAL, {
+        "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "config_version": CONFIG_VERSION,
+        "tier": tier,
+        "inst": inst,
+        "side": side,
+        "order_type": dec.get("order_type"),
+        "entry": dec.get("entry_price"),
+        "stop": dec.get("stop_loss_price"),
+        "tp1": dec.get("take_profit_price"),
+        "tp2": dec.get("take_profit_price_2"),
+        "confidence": dec.get("trade_confidence"),
+        "margin": new_margin,
+        "lev_mult": round(lev_mult, 3),
+        "bridge_rc": r.returncode,
+        "bridge_tail": (r.stdout or "")[-300:],
+    })
+
+
+def _record_tier2b_shadow(sym, plan, why, live_px):
+    """Tier 2b 影子模式（2026-11-29 审查）：只记录本来会下的单，不写计划文件、不调桥接、不下单。
+    事后用 K 线回放这些记录（是否触及入场、之后先到 TP1 还是先到止损），
+    统计出期望为正再把 TIER2B_MODE 改成 "live"。"""
+    dec = plan["stage2_decision"]
+    is_long = dec.get("order_direction") in ("做多", "long")
+    trend, dist = trend_state(sym["inst"])
+    ok_t, why_t = trend_allows(trend, dist, is_long)
+    log(f"[{sym['inst']}] Tier 2b 影子模式（只记录不下单）：{why}；"
+        f"趋势过滤{'通过' if ok_t else '否决'}（{why_t}）。")
+    _append_jsonl(TIER2B_SHADOW_LOG, {
+        "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "config_version": CONFIG_VERSION,
+        "inst": sym["inst"],
+        "live_px": live_px,
+        "trend_ok": ok_t,
+        "trend_reason": why_t,
+        "plan": dec,
+    })
 
 
 def trade_one(sym, timeframe) -> None:
@@ -896,7 +980,7 @@ def trade_one(sym, timeframe) -> None:
         f"类型={dec.get('order_type')} 信心={conf} 入场={dec.get('entry_price')}")
     half_long = sym["long_margin"] * TIER2_MARGIN_FACTOR
     half_short = sym["short_margin"] * TIER2_MARGIN_FACTOR
-    # Tier 1：完整计划 + 信心 >=50，全仓，限价单等回踩
+    # Tier 1：完整计划 + 信心 >= MIN_CONFIDENCE，全仓，限价单等回踩
     if term == "trade" and plan_risk_ok(dec, inst) and bridge_check(
             dec_path, inst, sym, MIN_CONFIDENCE,
             sym["long_margin"], sym["short_margin"]):
@@ -939,7 +1023,7 @@ def trade_one(sym, timeframe) -> None:
     log(f"[{inst}] 预期：下一周期 {ncp.get('direction') or '未知'} / {ncp.get('cycle') or '未知'}，"
         f"主方向 {_primary_direction(stage1) or '未知'}。")
     if term == "trade":
-        # Tier 2a：有完整计划但信心 40–49，预期一致 -> 半仓
+        # Tier 2a：有完整计划且 TIER2_MIN_CONFIDENCE <= 信心 < MIN_CONFIDENCE，预期不反向 -> 半仓
         if TIER2_MIN_CONFIDENCE <= conf < MIN_CONFIDENCE:
             is_long_plan = dec.get("order_direction") in ("做多", "long")
             ok, why = expectation_agrees(stage1, s2dec, is_long_plan)
@@ -964,13 +1048,23 @@ def trade_one(sym, timeframe) -> None:
             else:
                 log(f"[{inst}] Tier 2a 不满足：{why}。")
         else:
-            log(f"[{inst}] 计划信心 {conf} 不在 Tier 2a 区间 [40, 50)，不下单。")
+            log(f"[{inst}] 计划信心 {conf} 不在 Tier 2a 区间 "
+                f"[{TIER2_MIN_CONFIDENCE}, {MIN_CONFIDENCE})，不下单。")
         return
     # Tier 2b：无计划，按预期 + 支撑阻力构造限价单，半仓
+    # 2026-11-29 审查：只在模型本轮没找到方案（outcome=wait）时合成。outcome=reject 表示
+    # 模型有方案但被 10.3 交易者方程、§14 硬性禁止或程序校验否掉了，程序不能在同一轮
+    # 另造一单绕过这些否决（原逻辑对 reject 也会走 Tier 2b）。
+    if term != "wait":
+        log(f"[{inst}] Tier 2b 跳过：本轮 outcome={term}（方案已被方程/§14/校验否决），不合成预期单。")
+        return
     live_px = trade_guard.live_price(inst)
     plan, why = build_tier2b_plan(sym, stage1, s2dec, live_px)
     if plan is None:
         log(f"[{inst}] Tier 2b 不满足：{why}。")
+        return
+    if TIER2B_MODE != "live":
+        _record_tier2b_shadow(sym, plan, why, live_px)
         return
     synth_path = BASE / out_dir / "decision_tier2b.json"
     synth_path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
@@ -1015,7 +1109,7 @@ def is_weekend_beijing():
 
 
 def main():
-    log("=== 周期开始 ===")
+    log(f"=== 周期开始 === 配置版本 {CONFIG_VERSION}")
     # 2026-11-28 复查 M2：周期互斥锁。单轮耗时超过 15 分钟时（PA 超时 300 秒 × 2、
     # CLI 重装 180 秒），下一轮会重叠启动，并发下单、互相覆盖 state。
     # flock 抢不到直接退出；进程退出/崩溃时锁自动释放，不会卡住下一轮。
