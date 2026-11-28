@@ -1,0 +1,126 @@
+"""2026-11-29 r2.1：ops/export_data.py 导出与上传（不连 OKX、不连 GitHub）。"""
+from __future__ import annotations
+
+import gzip
+import importlib.util
+import json
+import os
+import time
+from pathlib import Path
+
+_spec = importlib.util.spec_from_file_location(
+    "export_data", Path(__file__).resolve().parents[1] / "ops" / "export_data.py")
+ex = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(ex)
+
+
+def _record(symbol="ETH", conf=50, model_conf=None):
+    d = {"order_type": "不下单", "order_direction": None, "entry_price": None,
+         "stop_loss_price": None, "take_profit_price": None, "take_profit_price_2": None,
+         "trade_confidence": conf, "trade_confidence_reasoning": "当前没有有效入场计划",
+         "estimated_win_rate": None}
+    if model_conf:
+        d["model_trade_confidence_reasoning_before_no_order"] = model_conf
+    return {
+        "meta": {"timestamp_local_iso": "2026-11-29T20:37:45", "symbol": symbol,
+                 "timeframe": "5m", "decision_stance": "extreme_aggressive"},
+        "stage1_diagnosis": {"cycle_position": "trading_range", "direction": "neutral",
+                             "market_phase": "transitioning", "transition_risk": "medium",
+                             "diagnosis_confidence": 60, "gate_result": "proceed",
+                             "trend_context": {"primary_direction": "bullish"}},
+        "stage2_decision": {
+            "decision": d,
+            "terminal": {"outcome": "reject", "node_id": "10.3"},
+            "next_cycle_prediction": {"direction": "bullish"},
+            "decision_adjustments": [{"check": "trade_metrics",
+                                      "reason": "decision prices: trader equation fails"}],
+        },
+        "stage2_response": {"content": '{"decision": {"trade_confidence_reasoning": "30 +结构5 = 50"}}'},
+        "usage_total": {"total_tokens": 12345},
+        "exception": None,
+    }
+
+
+def test_summarize_keeps_rejection_reason_and_model_reasoning():
+    s = ex.summarize_record(_record(model_conf="30 +结构10 = 55"), "f.json")
+    assert (s["symbol"], s["outcome"], s["trade_confidence"]) == ("ETH", "reject", 50)
+    assert s["adjustments"][0]["check"] == "trade_metrics"
+    assert s["model_trade_confidence_reasoning"] == "30 +结构10 = 55"
+    assert s["transition_risk"] == "medium" and s["primary_direction"] == "bullish"
+
+
+def test_summarize_old_record_falls_back_to_raw_response():
+    s = ex.summarize_record(_record(model_conf=None), "f.json")
+    assert "trade_confidence_reasoning" in s["model_trade_confidence_reasoning"]
+
+
+def test_tail_lines(tmp_path):
+    p = tmp_path / "a.log"
+    p.write_text("".join(f"line{i}\n" for i in range(100)), encoding="utf-8")
+    assert ex.tail_lines(p, 3) == ["line97\n", "line98\n", "line99\n"]
+    assert ex.tail_lines(tmp_path / "missing.log", 3) == []
+
+
+def test_export_end_to_end(tmp_path):
+    base, out_root = tmp_path / "repo", tmp_path / "out"
+    pend = base / "headless_out_eth_live" / "records" / "pending"
+    pend.mkdir(parents=True)
+    (pend / "new.json").write_text(json.dumps(_record()), encoding="utf-8")
+    old = pend / "old.json"
+    old.write_text(json.dumps(_record(symbol="SOL")), encoding="utf-8")
+    now = time.time()
+    os.utime(old, (now - 3 * 86400, now - 3 * 86400))
+    (base / "trade_journal.jsonl").write_text(
+        json.dumps({"inst": "BTC-USDT-SWAP", "tier": "Tier 1"}) + "\n", encoding="utf-8")
+    (base / "auto_trade.log").write_text(
+        "".join(f"2026-11-29 20:{i:02d}:00 x\n" for i in range(50)), encoding="utf-8")
+    (base / "auto_trade_cycle.py").write_text('CONFIG_VERSION = "2026-11-29-r2.1"\n', encoding="utf-8")
+
+    def fake_okx(*args):
+        if args[:2] == ("account", "positions-history"):
+            return [{"instId": "SOL-USDT-SWAP", "realizedPnl": "-1.2"}]
+        if args[:2] == ("market", "candles"):
+            return [["1", "1", "1", "1", "1", "0", "0", "0", "1"]]
+        return None
+
+    out = ex.export(base, out_root, hours=24, log_lines=10, now=now, okx=fake_okx)
+    m = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    assert m["config_version"] == "2026-11-29-r2.1"
+    assert m["counts"]["decisions"] == 1            # 3 天前的记录不在 24 小时窗口内
+    assert m["counts"]["trade_journal.jsonl"] == 1
+    assert m["counts"]["log_lines"] == 10
+    assert m["counts"]["positions_history"] == 1
+    with gzip.open(out / "decisions.jsonl.gz", "rt", encoding="utf-8") as f:
+        rows = [json.loads(line) for line in f]
+    assert rows[0]["file"] == "new.json"
+    assert sorted(p.name for p in (out / "candles").iterdir()) == [
+        "BTC-USDT-SWAP_5m.json", "ETH-USDT-SWAP_5m.json", "SOL-USDT-SWAP_5m.json"]
+    assert (out / "tier2b_shadow.jsonl").read_text(encoding="utf-8") == ""
+
+
+def test_upload_uses_bearer_and_contents_api(tmp_path):
+    d = tmp_path / "2026-11-30_060000"
+    (d / "candles").mkdir(parents=True)
+    (d / "manifest.json").write_text("{}", encoding="utf-8")
+    (d / "candles" / "BTC-USDT-SWAP_5m.json").write_text("[]", encoding="utf-8")
+    seen = []
+
+    class Resp:
+        status = 201
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def opener(req, timeout=0):
+        seen.append(req)
+        return Resp()
+
+    assert ex.upload_dir(d, "owner/data", "hsurr:placeholder", opener=opener) == 2
+    urls = sorted(r.full_url for r in seen)
+    assert urls[0].endswith("/repos/owner/data/contents/2026-11-30_060000/candles/BTC-USDT-SWAP_5m.json")
+    assert all(r.get_method() == "PUT" for r in seen)
+    assert all(r.get_header("Authorization") == "Bearer hsurr:placeholder" for r in seen)
+    assert set(json.loads(seen[0].data.decode("utf-8"))) == {"message", "content"}

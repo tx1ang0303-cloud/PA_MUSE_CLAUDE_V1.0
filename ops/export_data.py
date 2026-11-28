@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+"""导出运行数据，供本地分析（2026-11-29 r2.1 新增）。建议每天在 VM 上跑一次。
+
+在 --out 目录下按导出时间建一个子目录，内容：
+  decisions.jsonl.gz       最近 N 小时每一轮 PA 决策的摘要（不含 K 线和完整对话，体积小）
+  trade_journal.jsonl      每次调用桥接下单的执行意图记录（整份复制）
+  tier2b_shadow.jsonl      Tier 2b 影子单记录（整份复制）
+  auto_trade.log.gz        周期日志最后 --log-lines 行（不按时间截：周期进程的时区在不同环境下不一致）
+  positions_history.json   OKX 最近 100 条已平仓记录（含已实现盈亏、手续费）
+  candles/<inst>_5m.json   涉及标的最近 300 根 5m K 线（回放影子单、算每笔单的最大浮盈/浮亏）
+  manifest.json            导出时间、窗口、配置版本、代码版本、各文件条数
+
+用法：
+  .venv-pa/bin/python ops/export_data.py --hours 24
+  .venv-pa/bin/python ops/export_data.py --hours 24 --upload \
+      --repo tx1ang0303-cloud/PA_MUSE_DATA --credential custom.github-data
+
+上传走 GitHub REST API 的 contents 接口（Bearer 头）。Muse 的出口代理只替换 Bearer 头里的密钥占位符，
+所以不用 git。凭据只需要对数据仓库有 Contents: Read and write 权限。
+本脚本只读取运行文件，不改任何交易状态，不打印任何密钥。
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import collections
+import gzip
+import json
+import re
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+from datetime import datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+VAULT_BIN = "/opt/muse/skills/custom-connector-setup/bin"
+
+
+# ── 决策记录摘要 ──────────────────────────────────────────────────────────────
+
+def _raw_snippet(obj, key: str, width: int = 300):
+    """从原始回复里粗略截取某个字段附近的文字（旧记录没有单独保存模型原话时用）。"""
+    if not obj:
+        return None
+    raw = json.dumps(obj, ensure_ascii=False)
+    i = raw.find(key)
+    return raw[i:i + width] if i >= 0 else None
+
+
+def summarize_record(rec: dict, name: str) -> dict:
+    """把一条 PA 完整记录压缩成分析需要的字段。"""
+    meta = rec.get("meta") or {}
+    s1 = rec.get("stage1_diagnosis") or {}
+    s2 = rec.get("stage2_decision") or {}
+    d = s2.get("decision") or {}
+    term = s2.get("terminal") or {}
+    ncp = s2.get("next_cycle_prediction") or {}
+    tc = s1.get("trend_context") or {}
+    adjustments = [
+        {"check": a.get("check"), "reason": str(a.get("reason", ""))[:300]}
+        for a in (s2.get("decision_adjustments") or []) if isinstance(a, dict)
+    ]
+    model_conf = d.get("model_trade_confidence_reasoning_before_no_order")
+    if not model_conf and adjustments:
+        model_conf = _raw_snippet(rec.get("stage2_response"), "trade_confidence_reasoning")
+    exc = rec.get("exception")
+    return {
+        "file": name,
+        "ts": meta.get("timestamp_local_iso"),
+        "symbol": meta.get("symbol"),
+        "timeframe": meta.get("timeframe"),
+        "stance": meta.get("decision_stance"),
+        "cycle_position": s1.get("cycle_position"),
+        "direction": s1.get("direction"),
+        "primary_direction": tc.get("primary_direction"),
+        "market_phase": s1.get("market_phase"),
+        "transition_risk": s1.get("transition_risk"),
+        "diagnosis_confidence": s1.get("diagnosis_confidence"),
+        "gate_result": s1.get("gate_result"),
+        "outcome": term.get("outcome"),
+        "terminal_node": term.get("node_id"),
+        "order_type": d.get("order_type"),
+        "order_direction": d.get("order_direction"),
+        "entry": d.get("entry_price"),
+        "stop": d.get("stop_loss_price"),
+        "tp1": d.get("take_profit_price"),
+        "tp2": d.get("take_profit_price_2"),
+        "trade_confidence": d.get("trade_confidence"),
+        "trade_confidence_reasoning": d.get("trade_confidence_reasoning"),
+        "model_trade_confidence_reasoning": model_conf,
+        "estimated_win_rate": d.get("estimated_win_rate"),
+        "adjustments": adjustments,
+        "next_cycle_direction": ncp.get("direction"),
+        "usage": rec.get("usage_total"),
+        "exception": exc.get("category") if isinstance(exc, dict) else exc,
+    }
+
+
+def recent_record_files(base: Path, since_epoch: float) -> list[Path]:
+    files = [p for p in base.glob("headless_out_*_live/records/pending/*.json")
+             if p.is_file() and p.stat().st_mtime >= since_epoch]
+    return sorted(files, key=lambda p: p.stat().st_mtime)
+
+
+# ── 其他运行文件 ──────────────────────────────────────────────────────────────
+
+def tail_lines(path: Path, n: int) -> list[str]:
+    """文件最后 n 行（内存只保留 n 行）。"""
+    if not path.is_file():
+        return []
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return list(collections.deque(f, maxlen=n))
+
+
+def config_version(base: Path):
+    try:
+        text = (base / "auto_trade_cycle.py").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    m = re.search(r'^CONFIG_VERSION = "([^"]+)"', text, re.M)
+    return m.group(1) if m else None
+
+
+def git_head(base: Path):
+    try:
+        r = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=str(base),
+                           capture_output=True, text=True, timeout=20)
+        return r.stdout.strip() or None
+    except Exception:
+        return None
+
+
+def okx_json(*args, base: Path = ROOT):
+    """与周期脚本相同的 okx CLI 调用；失败返回 None。"""
+    try:
+        r = subprocess.run(["okx", "--profile", "live", "--json", *args], cwd=str(base),
+                           capture_output=True, text=True, timeout=60)
+        return json.loads(r.stdout)
+    except Exception:
+        return None
+
+
+def _inst_of(symbol) -> str | None:
+    if not symbol:
+        return None
+    s = str(symbol)
+    return s if "-" in s else f"{s}-USDT-SWAP"
+
+
+# ── 导出 ──────────────────────────────────────────────────────────────────────
+
+def export(base: Path, out_root: Path, hours: float, log_lines: int = 40000,
+           now: float | None = None, okx=okx_json) -> Path:
+    now = time.time() if now is None else now
+    since = now - hours * 3600
+    out = out_root / datetime.fromtimestamp(now).strftime("%Y-%m-%d_%H%M%S")
+    (out / "candles").mkdir(parents=True, exist_ok=True)
+    counts: dict[str, int] = {}
+
+    summaries = []
+    for p in recent_record_files(base, since):
+        try:
+            rec = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        summaries.append(summarize_record(rec, p.name))
+    with gzip.open(out / "decisions.jsonl.gz", "wt", encoding="utf-8") as f:
+        for s in summaries:
+            f.write(json.dumps(s, ensure_ascii=False) + "\n")
+    counts["decisions"] = len(summaries)
+
+    insts = {_inst_of(s.get("symbol")) for s in summaries}
+    for fname in ("trade_journal.jsonl", "tier2b_shadow.jsonl"):
+        src = base / fname
+        lines = src.read_text(encoding="utf-8").splitlines() if src.is_file() else []
+        (out / fname).write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+        counts[fname] = len(lines)
+        for line in lines:
+            try:
+                row = json.loads(line)
+            except Exception:
+                continue
+            insts.add(row.get("inst"))
+
+    log = tail_lines(base / "auto_trade.log", log_lines)
+    with gzip.open(out / "auto_trade.log.gz", "wt", encoding="utf-8") as f:
+        f.writelines(log)
+    counts["log_lines"] = len(log)
+
+    ph = okx("account", "positions-history", "--instType", "SWAP", "--limit", "100")
+    (out / "positions_history.json").write_text(
+        json.dumps(ph, ensure_ascii=False, indent=1), encoding="utf-8")
+    rows = ph if isinstance(ph, list) else ((ph or {}).get("data") or [] if isinstance(ph, dict) else [])
+    counts["positions_history"] = len(rows)
+    for row in rows:
+        if isinstance(row, dict):
+            insts.add(row.get("instId"))
+
+    n_candles = 0
+    for inst in sorted(i for i in insts if i):
+        data = okx("market", "candles", inst, "--bar", "5m", "--limit", "300")
+        if data:
+            (out / "candles" / f"{inst}_5m.json").write_text(json.dumps(data), encoding="utf-8")
+            n_candles += 1
+    counts["candle_files"] = n_candles
+
+    manifest = {
+        "exported_at": datetime.fromtimestamp(now).isoformat(timespec="seconds"),
+        "window_hours": hours,
+        "config_version": config_version(base),
+        "code_commit": git_head(base),
+        "counts": counts,
+    }
+    (out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=1),
+                                       encoding="utf-8")
+    return out
+
+
+# ── 上传到数据仓库（GitHub contents API，Bearer）────────────────────────────────
+
+def github_put_file(repo: str, path: str, content: bytes, token: str, message: str,
+                    opener=urllib.request.urlopen) -> int:
+    url = f"https://api.github.com/repos/{repo}/contents/{urllib.parse.quote(path)}"
+    body = json.dumps({"message": message,
+                       "content": base64.b64encode(content).decode("ascii")}).encode("utf-8")
+    req = urllib.request.Request(url, data=body, method="PUT", headers={
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "Content-Type": "application/json",
+        "User-Agent": "okx-pa-export",
+    })
+    with opener(req, timeout=120) as resp:
+        return int(getattr(resp, "status", 0) or resp.getcode())
+
+
+def upload_dir(export_dir: Path, repo: str, token: str, opener=urllib.request.urlopen) -> int:
+    n = 0
+    for p in sorted(x for x in export_dir.rglob("*") if x.is_file()):
+        rel = p.relative_to(export_dir.parent).as_posix()   # 例：2026-11-30_060000/decisions.jsonl.gz
+        status = github_put_file(repo, rel, p.read_bytes(), token, f"数据导出 {rel}", opener=opener)
+        if status not in (200, 201):
+            raise RuntimeError(f"上传失败 {rel}: HTTP {status}")
+        n += 1
+    return n
+
+
+def vault_token(credential: str) -> str:
+    """与 run_pa_with_vault.py 相同的方式取保险库占位符（不是真 token，由出口代理替换）。"""
+    sys.path.insert(0, VAULT_BIN)
+    from dynamic_credentials import dynamic_credential_entry  # noqa: E402
+    return dynamic_credential_entry(credential, "access_token")["surrogate"]
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="导出运行数据供本地分析（只读，不打印密钥）")
+    ap.add_argument("--base", default=str(ROOT))
+    ap.add_argument("--out", default="/tmp/okx-export")
+    ap.add_argument("--hours", type=float, default=24)
+    ap.add_argument("--log-lines", type=int, default=40000)
+    ap.add_argument("--upload", action="store_true")
+    ap.add_argument("--repo", default="tx1ang0303-cloud/PA_MUSE_DATA")
+    ap.add_argument("--credential", default="custom.github-data")
+    args = ap.parse_args(argv)
+
+    out = export(Path(args.base), Path(args.out), args.hours, args.log_lines,
+                 okx=lambda *a: okx_json(*a, base=Path(args.base)))
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    print(f"已导出：{out}")
+    print(json.dumps(manifest, ensure_ascii=False))
+    if args.upload:
+        n = upload_dir(out, args.repo, vault_token(args.credential))
+        print(f"已上传 {n} 个文件到 {args.repo}/{out.name}/")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
