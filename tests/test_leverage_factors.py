@@ -10,7 +10,18 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from auto_trade_cycle import lev_multiplier  # noqa: E402
-from pa_agent_bridge_live_soxl import dynamic_leverage  # noqa: E402
+import pa_agent_bridge_live_soxl as bridge  # noqa: E402
+
+
+def dynamic_leverage(*args, threshold=70, **kwargs):
+    """按指定的满档信心门槛算杠杆（默认 70，即 2026-11-29 之前的原公式），用来测试公式本身。
+    验证期的实际门槛（FULL_LEVERAGE_MIN_CONFIDENCE=101）另见文件末尾的测试。"""
+    old = bridge.FULL_LEVERAGE_MIN_CONFIDENCE
+    bridge.FULL_LEVERAGE_MIN_CONFIDENCE = threshold
+    try:
+        return bridge.dynamic_leverage(*args, **kwargs)
+    finally:
+        bridge.FULL_LEVERAGE_MIN_CONFIDENCE = old
 
 
 def test_lev_multiplier_strong_trend_wide_stop():
@@ -79,6 +90,16 @@ def test_dynamic_leverage_mult_default():
     # 不传 mult 默认 1.0，与旧行为一致
     assert dynamic_leverage(True, 100.0, 99.5, 80) == "15"
     assert dynamic_leverage(False, 100.0, 99.5, 80) == "8"
+
+
+def test_validation_period_keeps_reduced_leverage():
+    # 2026-11-29 审查：验证期满档门槛不可达，信心 80 也按 ×0.7，与改动前的实际杠杆一致
+    assert bridge.FULL_LEVERAGE_MIN_CONFIDENCE > 100
+    assert bridge.dynamic_leverage(True, 100.0, 99.5, 80) == "10"   # 15 × 0.7
+    assert bridge.dynamic_leverage(True, 100.0, 99.5, 60) == "10"
+    assert bridge.dynamic_leverage(False, 100.0, 99.5, 80) == "5"   # 8 × 0.7
+    # 极紧止损仍封顶 50
+    assert bridge.dynamic_leverage(True, 100.0, 99.8, 80, mult=1.44) == "50"
 
 
 if __name__ == "__main__":
