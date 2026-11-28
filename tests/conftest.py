@@ -1,0 +1,47 @@
+"""okx-demo-setup 顶层测试的公共设置（2026-11-29 审查新增）。
+
+- 先导入 pa_headless_run：它会注入 PyQt6 空壳（pa_agent.util 的 __init__ 会导入 Qt 事件总线），
+  并把 PA_Agent 加进 sys.path；
+- 用空壳替换 trade_guard：测试绝不触碰真实的 OKX 查询、撤单、平仓；
+- 把仓库根目录加进 sys.path，便于导入 auto_trade_cycle 等顶层脚本。
+
+运行（仓库根目录）：.venv-pa/bin/python -m pytest -q tests
+"""
+from __future__ import annotations
+
+import sys
+import types
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+import pa_headless_run  # noqa: E402,F401  副作用：PyQt6 空壳 + PA_Agent 进 sys.path
+
+
+def _not_stubbed(name):
+    def _fail(*args, **kwargs):
+        raise AssertionError(f"测试调用了未打桩的 trade_guard.{name}")
+    return _fail
+
+
+_trade_guard_stub = types.ModuleType("trade_guard")
+for _name in (
+    "open_orders", "live_price", "close_position_market", "cancel_stale_orders",
+    "reconcile_algos", "move_sl_to_breakeven", "close_stale_positions",
+    "attach_missing_oco", "breaker_tripped", "recent_losing_closes",
+):
+    setattr(_trade_guard_stub, _name, _not_stubbed(_name))
+sys.modules["trade_guard"] = _trade_guard_stub
+
+# 下面 4 个是独立检查脚本（模块顶层直接执行检查并 sys.exit），不是 pytest 测试，不收集：
+# 被收集时 sys.exit 会让整个 pytest 报错，部署关卡就永远过不去；
+# 其中 test_us_session.py 还会调用真实的 get_selection()，美股时段运行会请求 OKX 并改写当天的选标缓存。
+# 需要时在 VM 上手动运行：.venv-pa/bin/python tests/test_xxx.py（建议在休市时段）
+collect_ignore = [
+    "test_tier2_neutral.py",
+    "test_trend_filter.py",
+    "test_us_session.py",
+    "test_weekend_crypto.py",
+]

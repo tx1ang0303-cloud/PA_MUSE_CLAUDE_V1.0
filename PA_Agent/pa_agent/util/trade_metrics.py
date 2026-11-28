@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import os
 from typing import Any
 
 
@@ -238,16 +239,51 @@ def adjust_decision_stop_for_tp1_rr_cap(
     return True
 
 
+# 往返交易成本（手续费 + 滑点）占入场价的比例（2026-11-29 审查）。
+# OKX 永续普通费率约 maker 0.02% / taker 0.05%：限价入场 + 止损/止盈触发市价出场约 0.07%，
+# 加滑点按 0.1% 计。提示词（decision_stance 的信心标尺与 10.3、prompt_assembler 的 10.3、
+# 二元决策.txt 的 10.3）写的也是「入场价×0.1%」，改这里要同步改提示词（有测试检查）。
+ROUND_TRIP_COST_PCT = 0.001
+# 只有设置了这个环境变量，validate_order_trade_metrics 才按扣成本后的方程校验。
+# 线上启动器 run_pa_with_vault.py 会设为 1；GUI 与原项目测试不设，保持原来的毛方程。
+EQUATION_COSTS_ENV = "PA_EQUATION_INCLUDE_COSTS"
+
+
+def equation_costs_enabled() -> bool:
+    """True when the trader equation should subtract round-trip costs."""
+    return str(os.environ.get(EQUATION_COSTS_ENV, "")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def round_trip_cost(entry: object) -> float:
+    """Round-trip trading cost in price units for one unit at *entry* (0 if invalid)."""
+    try:
+        e = float(entry)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(e) or e <= 0:
+        return 0.0
+    return e * ROUND_TRIP_COST_PCT
+
+
 def passes_trader_equation(
     win_rate_pct: float,
     risk: float,
     reward: float,
+    cost: float = 0.0,
 ) -> bool:
-    """Brooks equation: win_rate × reward > (1 - win_rate) × risk."""
+    """Brooks equation: win_rate × (reward − cost) > (1 − win_rate) × (risk + cost).
+
+    *cost* is the round-trip trading cost in the same price units as risk/reward;
+    the default 0 keeps the original gross equation for existing callers.
+    """
     if risk <= 0 or reward <= 0:
         return False
+    cost = max(0.0, float(cost or 0.0))
+    net_reward = reward - cost
+    if net_reward <= 0:
+        return False
     p = max(0.0, min(100.0, float(win_rate_pct))) / 100.0
-    return p * reward > (1.0 - p) * risk
+    return p * net_reward > (1.0 - p) * (risk + cost)
 
 
 def _parse_win_rate(value: object) -> float | None:
@@ -472,14 +508,19 @@ def validate_order_trade_metrics(
         )
 
     win_rate = _parse_win_rate(decision.get("estimated_win_rate"))
+    cost = round_trip_cost(entry) if equation_costs_enabled() else 0.0
     if win_rate is None:
         errors.append(
             "decision.estimated_win_rate: required integer 0–100 when placing an order"
         )
-    elif not passes_trader_equation(win_rate, risk, reward):
-        ev = win_rate / 100.0 * reward - (1.0 - win_rate / 100.0) * risk
+    elif not passes_trader_equation(win_rate, risk, reward, cost):
+        ev = win_rate / 100.0 * (reward - cost) - (1.0 - win_rate / 100.0) * (risk + cost)
+        cost_note = (
+            f" after ~{ROUND_TRIP_COST_PCT:.1%} round-trip cost (cost={cost:.4g})"
+            if cost > 0 else ""
+        )
         errors.append(
-            f"decision prices: trader equation fails at {win_rate:.0f}% win rate "
+            f"decision prices: trader equation fails at {win_rate:.0f}% win rate{cost_note} "
             f"(risk={risk:.4g}, reward={reward:.4g}, expectancy≈{ev:.4g}); "
             "10.3 must be 否 and order_type=不下单 unless prices are fixed"
         )

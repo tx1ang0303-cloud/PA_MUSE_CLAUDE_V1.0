@@ -43,6 +43,42 @@ def stance_label_zh(stance: str | None) -> str:
     return STANCE_LABELS_ZH.get(normalize_stance(stance), "保守")
 
 
+# trade_confidence 统一标尺（各档通用）。档位只决定「多少分可以下单」，不改变打分方式。
+# 2026-11-29：原文各档把信心写死在 25–59 的低分段（极度激进「可低至 25–40」等），
+# 模型照着打分，trade 信号平均 43、只有 6% 到 50（见 信心分布记录.csv）。
+# 按本算法满分 80；改 Tier 门槛（auto_trade_cycle.MIN_CONFIDENCE 等）时请一起复核分段含义。
+_CONFIDENCE_SCALE = (
+    "trade_confidence 统一标尺（各档通用；档位只决定多少分可以下单，不改变打分方式）：\n"
+    "- **含义**：衡量本下单方案按成交后计的质量与把握（0–100 整数，本算法最高 80）。"
+    "它不等于 estimated_win_rate：胜率 46%、RR 2.0 且顺势的方案，"
+    "信心应高于胜率 52%、RR 1.0 的边际方案。\n"
+    "- **算法**：基础 30 分，按下列各项加减：\n"
+    "  ① 结构清晰 +10：所处结构（趋势/通道/区间）判断无歧义，"
+    "entry/stop 锚定在明确的波段点或边界；多空结构冲突、突破成败未定或可两解 → +0。\n"
+    "  ② 顺势 +10：方向与 §2.4 Always In 一致且明确，且不逆 HTF/长程背景；"
+    "弱 AIL/AIS、neutral 仅顺 §2.4 一侧、或逆长程背景 → +5；逆 Always In → +0。\n"
+    "  ③ 关键位 +10：entry 在区间/通道边界、强支撑阻力或 EMA 回撤位；"
+    "区间中部、或在区间上三分之一做多 / 下三分之一做空 → +0。\n"
+    "  ④ 方程余量：用最终写入 decision 的三价与 estimated_win_rate，扣除往返成本后计算。"
+    "先算 c = 成本 ÷ 风险点数（成本 = 入场价×0.1%，单位 R），"
+    "再算 E = 胜率×(RR − c) − 败率×(1 + c)。"
+    "E≥0.3 → +10；0.1≤E<0.3 → +5；E<0.1（边际通过）→ −5。"
+    "胜率低于 50% 但 RR 足够大时 E 仍可很高，不得仅因胜率<50% 判为边际。\n"
+    "  ⑤ 信号棒：已收盘的顺向信号棒，合格 +5、强 +10；"
+    "§9.0P 计划型限价 / 无信号棒 +0（不扣分）。\n"
+    "  ⑥ 状态转换：transition_risk=medium −5，high −10。\n"
+    "- **不另扣分**：区间中部、逆长程、边际通过、K1 弱棒等已计入上面各项，不得重复扣分；"
+    "「限价可能不成交 / 价格尚未到位」不扣分（不成交没有亏损）；"
+    "档位本身（含极度激进的强制产出）不加减分。\n"
+    "- **校验**：①–④ 全部满足的强信号应落在 60–80（含转换期扣分也不低于 60），"
+    "**不得**出于谨慎惯性压低；弱信号 / 结构歧义 / 多项瑕疵叠加才落在 30–49。\n"
+    "- **trade_confidence_reasoning** 先写算式再写主要风险，例如"
+    "「30 +结构10 +顺势5 +关键位10 +余量10 −转换期5 = 60；风险：上方 1.5R 处有前高」。\n"
+    "- **不下单时**：按被放弃的最佳候选方案同标尺打分（完全没有候选方案时填 0），"
+    "**禁止**用该分数表达对观望决定本身的把握（如「观望把握较高」给高分）。\n"
+)
+
+
 def build_decision_stance_guidance(stance: str | None) -> str:
     """Return Stage-2-only guidance block for the current trading stance."""
     normalized = normalize_stance(stance)
@@ -53,8 +89,13 @@ def build_decision_stance_guidance(stance: str | None) -> str:
         "- 仍必须完整输出 decision_trace，按 §9–§11、§14 走适用节点，不得伪造 trace。\n"
         "- 节点 10.3 须基于已拟定的 entry/stop/target 做数值判断；禁止无止损、无目标。\n"
         "- **定价**：先定结构 entry/TP1/TP2，再定结构 stop；RR≥1.0。"
-        "若 RR>1.0 程序会自动向外扩 stop（保持 TP 不变）。"
-        "RR<1.0 时收紧 stop 或调整 entry，禁止向外扩 stop。禁止缩小 TP 凑 RR。\n"
+        # 「RR>2.0 才扩 stop」须与 pa_agent/util/trade_metrics.py 的
+        # MAX_TP1_RISK_REWARD_RATIO 一致（2026-11-28 已从 1.0 改为 2.0，原提示词未同步）。
+        "RR 在 1.0–2.0 之间时保持结构 stop 原样，不要自行向外扩；"
+        "仅当 TP1 的 RR>2.0 时，程序会把 stop 向外扩到 RR=2.0（保持 TP 不变）。"
+        "RR<1.0 时收紧 stop 或调整 entry，禁止向外扩 stop。禁止缩小 TP 凑 RR。"
+        # 「0.3%」须与 auto_trade_cycle.py 的 MIN_RISK_PCT 一致（顶层 tests/ 有测试检查）。
+        "entry 到 stop 的距离须 ≥ 入场价的 0.3%，更近的止损程序不会执行（往返成本会吃掉大半个 R）。\n"
         "- **突破单不可行时尝试限价单**：无合格突破锚点/信号已失效时，若结构位可挂限价且 "
         "10.3 方程可通过（期望为正），应输出限价单而非默认观望。\n"
         "- **§9.0 / §9.0P 计划型限价**：宽通道/区间/通道靠边界、或顺势回撤到结构位时，"
@@ -87,7 +128,8 @@ def build_decision_stance_guidance(stance: str | None) -> str:
             "- §10：止损必须明确且不过大；10.3 交易者方程边际情况倾向判「否」。"
             "RR 须 ≥1.0 且方程通过。\n"
             "- §14：从严扫描；有疑虑即不下单。\n"
-            "- trade_confidence：40–59 或结构存在明显歧义时，优先 order_type=不下单。\n"
+            "- trade_confidence（统一标尺）：<50 或结构存在明显歧义时，优先 order_type=不下单；"
+            "50–59 仅在 setup 典型、无歧义时下单；≥60 按决策树正常执行。\n"
             "- 交易区间/通道 **中部**、方向中性、信号棒质量一般时，默认观望；"
             "靠近支撑/阻力/通道边界时不在此列。\n"
         )
@@ -107,7 +149,8 @@ def build_decision_stance_guidance(stance: str | None) -> str:
             "- §10：10.3 边际可通过时，若方程为正且结构清晰，可判「是」；"
             "须在 trade_confidence_reasoning 写明假设。\n"
             "- §14：仅明确触犯才不下单；不要因「不够完美」单独放弃。\n"
-            "- trade_confidence：35–49 且入场逻辑完整时，可给出下单方案（在 reasoning 说明风险克制）。\n"
+            "- trade_confidence（统一标尺）：≥40 且入场逻辑完整即可给出下单方案；"
+            "低于 50 时在 reasoning 说明风险克制。\n"
             "- 顺势通道/尖峰延续、区间边界反弹：方向与周期一致时可优先考虑限价单，而非默认等待。\n"
         )
     elif normalized == "aggressive":
@@ -118,8 +161,8 @@ def build_decision_stance_guidance(stance: str | None) -> str:
             "- §10：10.3 在 entry/stop/target 已明确时，若方程略偏边际但方向与周期位置一致，"
             "可判「是」；须在 reasoning 强调风险克制。\n"
             "- §14：仅硬性禁止项触发不下单；不要因为「理想目标位更远」而放弃可执行方案。\n"
-            "- trade_confidence：30–44 且逻辑链完整时，仍可输出具体下单类型；"
-            "用 watch_points / invalidation_condition 补足不确定性。\n"
+            "- trade_confidence（统一标尺）：≥30 且逻辑链完整即可输出具体下单类型；"
+            "低于 50 时用 watch_points / invalidation_condition 补足不确定性。\n"
             "- 趋势延续、突破回踩、区间边界：只要阶段一 gate_result=proceed，"
             "应主动寻找可下单方案，而不是先找理由观望。\n"
         )
@@ -136,20 +179,26 @@ def build_decision_stance_guidance(stance: str | None) -> str:
             "terminal.outcome=reject 或 wait；"
             "若主因是方程不通过，terminal.node_id 建议为 10.3。\n"
             "- **强制选定方向**（仅拟下单时）：综合阶段一、HTF 与最近 K 线，"
-            "在多空之间选一个更优方向；neutral 时根据区间位置与近 3–5 根 K 线二选一。\n"
+            "在多空之间选一个更优方向；neutral 时只能选 §2.4 Always In 一侧"
+            "（§2.4 非 Always In → 走不下单路径，程序校验同样会拦）。\n"
             "- §9：信号不完美也可判「是」，但须在 reason 写明接受的瑕疵。\n"
             "- §10.3：突破单须先用依据 K 的极值±1跳动写出 entry，再写 stop/target，用这三价做检验；"
-            "RR 须 ≥1.0 且胜率×回报>败率×风险，否则**必须**判「否」并走不下单路径，"
+            "RR 须 ≥1.0 且胜率×(回报−成本)>败率×(风险+成本)（成本 = 入场价×0.1%），"
+            "否则**必须**判「否」并走不下单路径，"
             "不得保留具体下单价格；trace 中的风险/回报数字须与 decision 三价一致。\n"
             "- 突破单不可行时，优先评估限价单结构位方案，方程通过即可下单。\n"
             "- 可在 10.3 通过时合理估算胜率（约 45–55%），"
             "边际通过须在 trade_confidence_reasoning 说明。\n"
-            "- trade_confidence 可低至 25–40，但仅适用于 **10.3=是** 的下单方案。\n"
+            "- trade_confidence（统一标尺）：本档是否下单只看 10.3 与 §14，不设分数下限；"
+            "分数照标尺如实给出，**禁止**因「强制产出」压分——"
+            "①–④ 全满足的强信号照常给 60–80。\n"
         )
 
     return (
         f"## 交易倾向（当前：{label} / {normalized}）\n\n"
         f"{common_rules}\n"
+        f"{_CONFIDENCE_SCALE}\n"
         f"{profile}\n"
-        "请在 decision.reasoning 与 trade_confidence_reasoning 中体现本档位如何影响最终裁定。"
+        "请在 decision.reasoning 中体现本档位如何影响最终裁定；"
+        "trade_confidence 一律按上方统一标尺打分，档位不改变分数。"
     )

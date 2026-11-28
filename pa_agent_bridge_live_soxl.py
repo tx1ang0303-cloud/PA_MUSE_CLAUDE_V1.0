@@ -9,7 +9,8 @@ PA Agent -> OKX 实盘永续桥接（dry-run 为默认，实盘专用）
   多空方向：由 PA 决策定（order_direction），桥接只执行、不改方向
   杠杆：不写死，按止损距离和信心动态定（dynamic_leverage）——
         止损紧（<1%）多 15x / 空 8x，1–2% 多 10x / 空 5x，
-        2–3.5% 多 6x / 空 3x，>3.5% 多 3x / 空 2x；信心 <70 降一档；
+        2–3.5% 多 6x / 空 3x，>3.5% 多 3x / 空 2x；
+        信心低于 FULL_LEVERAGE_MIN_CONFIDENCE 降一档（×0.7；2026-11-29 起验证期设为 101，即一律降档）；
         上限多 20x / 空 10x，下限多 3x / 空 2x
   对冲：账户是对冲模式，可同时持有多空；反向信号来时开成对冲仓，
         同方向已有仓位时不加仓（周期脚本里拦）
@@ -64,13 +65,19 @@ STATE_FILE = BASE / "trade_state.json"
 # 杠杆上限/下限；每单实际杠杆按止损距离和信心动态定（见 dynamic_leverage）
 LONG_MAX_LEVER, LONG_MIN_LEVER = 50, 3  # 用户 2026-11-28 20:42：最大放宽到 50x（SOXL/MSTR 的 OKX 上限正好 50x，BTC/ETH 100x）
 SHORT_MAX_LEVER, SHORT_MIN_LEVER = 50, 2
+# 满档杠杆所需的最低信心（2026-11-29 审查）。信心低于它时杠杆 ×0.7。
+# 原来写死 70：旧标尺下模型几乎打不到 70，所以实盘里所有单其实都是 ×0.7 的降档杠杆。
+# PA 信心改成统一标尺后，强信号会打到 70–80，这些单会第一次拿到满档杠杆（杠杆变成 1.43 倍）。
+# 验证期先设为不可达的 101，保持和改动前完全一样的实际杠杆；
+# 等 Tier 1 的单统计出正期望，再按需改回 70–75。
+FULL_LEVERAGE_MIN_CONFIDENCE = 101
 
 
 def dynamic_leverage(is_long: bool, entry: float, sl: float, confidence, mult=1.0):
     """按实际情况定杠杆（用户 2026-11-28 04:59：不写死 10x/3x）。
     逻辑：止损距离越紧，可用杠杆越高——因为同样保证金下，触及止损的亏损
     约 = 保证金 × 杠杆 × 止损距离，档位把单笔止损亏损控制在约 4.5–9 USDT
-    （总额度 200 的约 2–4.5%）；信心 <70 再降一档。
+    （总额度 200 的约 2–4.5%）；信心低于 FULL_LEVERAGE_MIN_CONFIDENCE 再降一档（×0.7）。
     2026-11-28 20:42 用户定最大放宽到 50x：只给极紧止损（<0.3%）用 50x，
     其余档位不动——50x 配 0.3% 止损，亏损约 9 USDT（多）/ 4.5 USDT（空），
     仍在控制内；放宽 <1% 那档会直接把止损亏损翻倍，不做。
@@ -91,7 +98,7 @@ def dynamic_leverage(is_long: bool, entry: float, sl: float, confidence, mult=1.
         lev = lev * float(mult or 1.0)
     except (TypeError, ValueError):
         pass
-    if (confidence or 0) < 70:
+    if (confidence or 0) < FULL_LEVERAGE_MIN_CONFIDENCE:
         lev = max(floor, int(lev * 0.7))
     lev = int(lev)
     return str(min(max(lev, floor), cap))

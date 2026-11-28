@@ -13,6 +13,9 @@ from dynamic_credentials import dynamic_credential_entry
 entry = dynamic_credential_entry("custom.deepseek", "access_token")
 os.environ["PA_LLM_API_KEY"] = entry["surrogate"]
 os.environ["PA_LLM_MODEL"] = "deepseek-flash"
+# 2026-11-29 审查：线上交易者方程按扣往返成本后校验（见 PA_Agent/pa_agent/util/trade_metrics.py
+# 的 ROUND_TRIP_COST_PCT）。GUI 与原项目测试不设这个变量，仍是原来的毛方程。
+os.environ["PA_EQUATION_INCLUDE_COSTS"] = "1"
 symbol = sys.argv[1] if len(sys.argv) > 1 else "BTC-USD"
 out_dir = sys.argv[2] if len(sys.argv) > 2 else "headless_out"
 source = sys.argv[3] if len(sys.argv) > 3 else "okx"
