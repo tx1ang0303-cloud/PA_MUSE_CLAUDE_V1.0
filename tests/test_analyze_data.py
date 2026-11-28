@@ -218,3 +218,27 @@ def test_funnel_patterns_still_match_cycle_log_texts():
                  "对冲已关闭", "计划信心 {conf} 不在", "趋势确认否决", "桥接校验未通过", "进入本轮 PA",
                  "=== 周期开始 === 配置版本"):
         assert text in src, text
+
+
+def test_cost_trigger_keeps_assumption_when_fees_match_and_capture_ratio(tmp_path):
+    # 实盘常见的挂单进 + 吃单出 ≈0.07%：加 0.02% 滑点余量 ≈0.09%，和假设 0.10% 相符 → 不改
+    positions, candles = [], []
+    for i in range(20):
+        ct = (T0 + 3600 * i) * 1000
+        positions.append({"instId": "BTC-USDT-SWAP", "direction": "long", "posSide": "long", "lever": "10",
+                          "openAvgPx": "60000", "closeAvgPx": "60060", "closeTotalPos": "1",
+                          "pnl": "0.6", "fee": "-0.42", "realizedPnl": "0.18", "pnlRatio": "0.003",
+                          "fundingFee": "0", "cTime": str(int(ct)), "uTime": str(int(ct + 1800000))})
+        # 持仓期间最高到 60300（浮盈 0.5%），最终只保住 0.1% → 保住比例 20%
+        candles += [[str(int(ct + 300000 * k)), "60000", "60300" if k == 2 else "60050", "59990", "60040",
+                     "1", "1", "1", "1"] for k in range(6)]
+    _export(tmp_path, "2026-11-30_060000", positions=positions, decisions=[_dec("a", "t", epoch=T0)],
+            candles={"BTC-USDT-SWAP": candles},
+            manifest={"config_version": "2026-11-29-r2.3", "exported_at_epoch": T0 + 86400})
+    m = an.analyze(tmp_path, repo=None, now=T0 + 86400)
+    t1 = {x["id"]: x for x in m["triggers"]}["T1"]
+    assert t1["status"] == "未命中" and "相符" in t1["detail"]
+    pa = m["positions_all"]
+    assert pa["fee_rate_maker_share"] == 1.0
+    assert pa["capture"]["n"] == 20 and pa["capture"]["p50"] == pytest.approx(0.2)
+    assert "浮盈保住比例" in an.render(m)

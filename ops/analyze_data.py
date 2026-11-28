@@ -520,6 +520,8 @@ def position_metrics(p: dict, ct_val: dict, candles: dict, journal_row=None) -> 
         m["notional"] = notional
         m["fee_rate"] = -fee / notional
     bars = [b for b in candles.get(inst, []) if ct and ut and ct <= b[0] < ut]
+    if entry and close:
+        m["final_pct"] = (close - entry) * sign / entry
     if entry and bars:
         hi, lo = max(b[2] for b in bars), min(b[3] for b in bars)
         m["mfe_pct"] = ((hi - entry) if sign > 0 else (entry - lo)) / entry
@@ -578,6 +580,12 @@ def position_stats(items: list) -> dict:
     covered = [m for m in items if m.get("mfe_pct") is not None]
     out["mfe_covered"] = len(covered)
     out["giveback_pct"] = sum(1 for m in covered if m["mfe_pct"] >= 0.003 and m["realized"] <= 0)
+    # 浮盈保住了多少：最终毛波幅 ÷ 最大浮盈（只看最大浮盈 ≥0.3% 的单；1 = 全保住，<0 = 由盈转亏）
+    big = [m for m in covered if m["mfe_pct"] >= 0.003 and m.get("final_pct") is not None]
+    out["capture"] = summary(m["final_pct"] / m["mfe_pct"] for m in big)
+    rates = [m["fee_rate"] for m in items if m["fee_rate"] is not None]
+    out["fee_rate_maker_share"] = (round(sum(1 for r in rates if r < 0.00085) / len(rates), 4)
+                                   if rates else None)
     linked = [m for m in items if m.get("net_r") is not None]
     out["linked"] = len(linked)
     if linked:
@@ -679,11 +687,21 @@ def triggers(m: dict, consts: dict, cur: str) -> list:
             f"有费率的平仓 {fr.get('n', 0)} 笔（需 ≥20）；当前假设 {pct(cost, 3)}"
             + (f"，实测中位数 {pct(fr['p50'], 3)}" if fr.get("n") else ""))
     else:
-        dev = abs(fr["p50"] - cost) / cost
-        sug = min(0.0015, max(0.0007, round(fr["p75"] + SLIPPAGE_ALLOWANCE, 4)))
-        add("T1", "成本假设校准（ROUND_TRIP_COST_PCT）", "命中" if dev > 0.25 else "未命中",
-            f"实测往返费率中位数 {pct(fr['p50'], 3)}、p75 {pct(fr['p75'], 3)}，假设 {pct(cost, 3)}，"
-            f"偏差 {dev:.0%}（>25% 命中）；建议值 {pct(sug, 3)}（p75 + 滑点余量 0.02%，限 0.07%–0.15%）")
+        # 费率是两档：挂单进 + 吃单出 ≈0.07%，吃单进出 ≈0.10%；按中位数 + 滑点余量（止损是市价）比较
+        typical = fr["p50"] + SLIPPAGE_ALLOWANCE
+        sug = min(0.0015, max(0.0007, round(typical, 4)))
+        if cost < typical - 0.0001:
+            status, why = "命中", "低估了成本（扣费后为负的单会被放进来），建议上调（收紧）"
+        elif cost > typical + 0.0003:
+            status, why = "命中", "高估了成本（会多否掉一些单），可以下调（属于放宽）"
+        else:
+            status, why = "未命中", "假设与实测相符"
+        maker = all_pos.get("fee_rate_maker_share")
+        add("T1", "成本假设校准（ROUND_TRIP_COST_PCT）", status,
+            f"实测往返费率中位数 {pct(fr['p50'], 3)}"
+            + (f"（挂单进场≈0.07% 的占 {maker:.0%}，其余≈0.10%）" if maker is not None else "")
+            + f"，加滑点余量 0.02% 为 {pct(typical, 3)}；假设 {pct(cost, 3)}：{why}；建议值 {pct(sug, 3)}"
+            "（限 0.07%–0.15%）")
 
     cur_pos = m["positions_by_version"].get(cur) or {"n": 0}
     tiers = cur_pos.get("by_tier") or {}
@@ -917,6 +935,12 @@ def render(m: dict) -> str:
         L.append("")
         L.append(f"- 按标的：" + "，".join(f"{s} {x['n']} 笔 净 {x['realized']:+.2f}（费 {x['fee']:.2f}）"
                                        for s, x in pa["by_symbol"].items()))
+        cap = pa.get("capture") or {}
+        if cap.get("n"):
+            L.append(f"- 浮盈保住比例：最大浮盈 ≥0.3% 的 {cap['n']} 笔，最终毛波幅 ÷ 最大浮盈 中位数 {cap['p50']:.0%}"
+                     f"（最低 {cap['min']:.0%}；1 = 全保住，负数 = 由盈转亏）")
+        if pa.get("fee_rate_maker_share") is not None:
+            L.append(f"- 费率两档：挂单进场（≈0.07%）占 {pa['fee_rate_maker_share']:.0%}，其余是吃单进出（≈0.10%）")
         L.append(f"- 浮盈回吐：曾浮盈 ≥0.3% 最终亏损 {pa['giveback_pct']}/{pa['mfe_covered']} 笔（有 K 线覆盖的）"
                  + (f"；曾浮盈 ≥1R 最终净亏 {pa['giveback_1r']}/{pa['mfe_r_covered']} 笔" if pa.get("linked") else ""))
         if pa.get("by_tier"):
