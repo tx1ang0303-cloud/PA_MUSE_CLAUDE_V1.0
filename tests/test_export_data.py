@@ -78,6 +78,10 @@ def test_export_end_to_end(tmp_path):
         + "2026-11-29 20:49:00 已有同向挂单 1234567890123456789 @ 70.4，可用 812.35，跳过\n",
         encoding="utf-8")
     (base / "auto_trade_cycle.py").write_text('CONFIG_VERSION = "2026-11-29-r2.1"\n', encoding="utf-8")
+    (base / "deploy_history.jsonl").write_text(
+        json.dumps({"epoch": 1.0, "from": "v1", "to": "v2", "result": "ok"}) + "\nnot json\n",
+        encoding="utf-8")
+    (base / "auto_deploy.log").write_text("部署 v1 -> v2 订单 1234567890123\n", encoding="utf-8")
 
     def fake_okx(*args):
         if args[:2] == ("account", "positions-history"):
@@ -94,9 +98,16 @@ def test_export_end_to_end(tmp_path):
     assert m["counts"]["trade_journal.jsonl"] == 1
     assert m["counts"]["log_lines"] == 10
     assert m["counts"]["positions_history"] == 1
+    # r2.3：部署记录、部署输出、导出 epoch、决策记录的 epoch
+    assert m["counts"]["deploy_history.jsonl"] == 1 and m["counts"]["auto_deploy_log_lines"] == 1
+    assert m["exported_at_epoch"] == round(now, 1) and "utc_offset_hours" in m
+    assert m["deployed_tag"] is None                 # 测试目录不是 git 仓库
+    assert json.loads((out / "deploy_history.jsonl").read_text(encoding="utf-8"))["to"] == "v2"
+    assert "<id>" in (out / "auto_deploy.log").read_text(encoding="utf-8")
     with gzip.open(out / "decisions.jsonl.gz", "rt", encoding="utf-8") as f:
         rows = [json.loads(line) for line in f]
     assert rows[0]["file"] == "new.json"
+    assert abs(rows[0]["epoch"] - (pend / "new.json").stat().st_mtime) < 1
     assert sorted(p.name for p in (out / "candles").iterdir()) == [
         "BTC-USDT-SWAP_5m.json", "ETH-USDT-SWAP_5m.json", "SOL-USDT-SWAP_5m.json"]
     assert (out / "tier2b_shadow.jsonl").read_text(encoding="utf-8") == ""

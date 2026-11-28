@@ -55,3 +55,6 @@ PA_Agent/config/tv_symbol_aliases.json
 # ops_crontab.txt：VM 上没有 crontab 命令，文件里只是一句报错。
 /trade_state.json
 /ops_crontab.txt
+
+# ── 2026-11-29 r2.3：自动部署的输出（部署记录 deploy_history.jsonl 已被上面的 /*.jsonl 覆盖）──
+/auto_deploy.log

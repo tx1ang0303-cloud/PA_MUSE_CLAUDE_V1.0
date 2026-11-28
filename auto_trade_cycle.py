@@ -3,13 +3,15 @@
 
 由调度每 5 分钟跑一次（VM 上没有 crontab）。下面是当前配置（改动历史看 git log）。版本号见 CONFIG_VERSION。
   交易模式（active_modes，2026-11-29 r2.2 用户选方案 A）：
-    stocks：美股常规时段（美东 09:30–16:00），股票/ETF 永续
+    stocks：美股常规时段（美东 09:30–16:00；休市日不做、提前收盘日到 13:00，见 US_MARKET_HOLIDAYS），股票/ETF 永续
     crypto：全天 24 小时（CRYPTO_ALL_DAY=True），固定 BTC/ETH/SOL
-    美股时段两个模式同时生效；PA 周期统一 15m，只在每个 15 分钟块的前 5 分钟跑一次，其余轮次只做防护
+    美股时段两个模式同时生效（最多 3 股票 + 3 币）；PA 周期统一 15m，只在每个 15 分钟块的前 5 分钟跑一次，
+    其余轮次只做防护
     跑 PA 前预筛：连续亏损暂停的、15m ATR 低于 PA_SKIP_ATR_PCT 的跳过（省 token）；
     PA 并行跑，每批最多 MAX_PARALLEL_PA 个，避免长时间占锁耽误防护
   选标：股票池 SOXL/TQQQ/NVDA/TSLA/PLTR/MSTR/COIN/QQQ，按 24h 振幅取前 MAX_SLOTS 个，
-    同一相关组（CORRELATION_GROUPS）最多 1 个；每天北京时间首轮重排，selection.json 缓存一天。
+    同一相关组（CORRELATION_GROUPS）最多 1 个；每个美股交易日开盘后首轮重排，整个时段内不换
+    （r2.3 起按美东日期缓存；原来按北京日期，北京 0 点正好在美股盘中，会盘中换票），selection.json 缓存。
     落选但有持仓/挂单/算法单的池内标的，防护照常管。
   Tier 分流（信心为 PA 统一标尺，最高 80，强信号 60–80）：
     Tier 1：outcome=trade 且信心 >= MIN_CONFIDENCE，全仓限价；逆 1H 趋势否决；反向持仓先市价平掉再开
@@ -23,7 +25,8 @@
   风控：每单保证金见 POOL（多/空），单标的上限 cap，总额度 MAX_TOTAL_MARGIN；
     入场到止损 < MIN_RISK_PCT 不做；2 小时内 2 次亏损平仓暂停该标的；每日熔断阈值见 trade_guard
   防护（每轮先跑，见 trade_guard）：撤过期/偏离挂单、保护单对账、保本、时间止损、裸仓补保护单
-  记录：每次调用桥接下单写 trade_journal.jsonl（带 CONFIG_VERSION 与 Tier），供按版本、按 Tier 统计盈亏
+  记录：每次调用桥接下单写 trade_journal.jsonl（带 CONFIG_VERSION 与 Tier；r2.3 起带 epoch，
+    便于和 OKX 平仓记录按时间对上），供按版本、按 Tier 统计盈亏；进入 PA 的标的在日志里记 15m 波动
 本脚本不打印、不保存任何 API Key / Secret / Passphrase。
 """
 import json
@@ -63,7 +66,7 @@ MIN_RISK_PCT = 0.003
 # 2026-11-29 审查新增的开关与记录：
 ALLOW_HEDGE = False  # False：已有反向仓位时 Tier 2a/2b 不开对冲仓，直接跳过（Tier 1 仍是先平反向仓再开）
 TIER2B_MODE = "shadow"  # "shadow" 只记录本来会下的单、不下单；回放验证期望为正后再改 "live"
-CONFIG_VERSION = "2026-11-29-r2.2"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
+CONFIG_VERSION = "2026-11-29-r2.3"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 TIER2B_SHADOW_LOG = BASE / "tier2b_shadow.jsonl"  # Tier 2b 影子单记录
 
@@ -247,9 +250,23 @@ def beijing_today():
     return time.strftime("%Y-%m-%d", t), t.tm_wday
 
 
+# 美股休市日与提前收盘日（2026-11-29 r2.3）：正股不交易时 OKX 的股票永续只有永续自己在成交，
+# 流动性薄、没有正股的价格发现，和周末一样不开新仓。按 NYSE 官方日历，每年底补下一年
+# （过了 US_CALENDAR_LAST_DATE 自动审查会提醒；没补时休市日会被当成普通交易日）。
+US_MARKET_HOLIDAYS = frozenset({
+    "2026-01-01", "2026-01-19", "2026-02-16", "2026-04-03", "2026-05-25", "2026-06-19",
+    "2026-07-03", "2026-09-07", "2026-11-26", "2026-12-25",
+    "2027-01-01", "2027-01-18", "2027-02-15", "2027-03-26", "2027-05-31", "2027-06-18",
+    "2027-07-05", "2027-09-06", "2027-11-25", "2027-12-24",
+})
+US_EARLY_CLOSES = frozenset({"2026-11-27", "2026-12-24", "2027-11-26"})  # 美东 13:00 收盘
+US_CALENDAR_LAST_DATE = "2027-12-31"
+
+
 def in_us_session(now_utc=None):
     """美股常规时段门（用户 2026-11-28 17:25 定：只在美股时段开新仓，赚回 token 费）。
-    以美东时间为准：周一至周五 09:30–16:00（EST/EDT，zoneinfo 自动处理夏令时）。
+    以美东时间为准：周一至周五 09:30–16:00（EST/EDT，zoneinfo 自动处理夏令时）；
+    休市日不开，提前收盘日到 13:00（2026-11-29 r2.3）。
     北京时间对应 22:30–05:00（冬令时）/ 21:30–04:00（夏令时）。
     时区数据不可用时返回 False（保守：不开新仓，只防护）。
     防护/熔断不受此门限制，全天照常。"""
@@ -261,7 +278,22 @@ def in_us_session(now_utc=None):
         return False
     if now_et.weekday() >= 5:  # 周六、周日
         return False
-    return dtime(9, 30) <= now_et.time() < dtime(16, 0)
+    day = now_et.date().isoformat()
+    if day in US_MARKET_HOLIDAYS:
+        return False
+    close = dtime(13, 0) if day in US_EARLY_CLOSES else dtime(16, 0)
+    return dtime(9, 30) <= now_et.time() < close
+
+
+def us_session_date(now_utc=None):
+    """美东日期（YYYY-MM-DD）。一个美股常规时段从开盘到收盘都在同一个美东日期里，
+    用作选标缓存的键（2026-11-29 r2.3）。时区数据不可用时退回北京日期。"""
+    try:
+        from zoneinfo import ZoneInfo
+        return (now_utc or datetime.now(timezone.utc)).astimezone(
+            ZoneInfo("America/New_York")).date().isoformat()
+    except Exception:
+        return beijing_today()[0]
 
 
 def in_weekend_gap(now_utc=None):
@@ -375,6 +407,8 @@ def pick_uncorrelated(ranked, n):
 def get_selection(mode="stocks"):
     """当日选标的：缓存一天（selection.json），每天北京时间 0 点后第一次跑时重排。
     股票/ETF 合约：股票组按振幅取前 MAX_SLOTS 个，同一相关组最多 1 个（2026-11-29 审查）。
+    2026-11-29 r2.3：缓存按美东日期（一个交易时段一份），开盘后首轮重排、整个时段内不换。
+    原来按北京日期，北京 0 点正好在美股盘中（开盘后 1.5 小时），每天都会盘中换一次票。
     币组不再参与选标，只留防护/熔断口径。返回 POOL 条目列表。
     mode='crypto'（周末缺口，用户 2026-11-28 20:07 定）：固定 BTC、ETH，不重排、不写缓存。"""
     if mode == "crypto":
@@ -395,13 +429,14 @@ def get_selection(mode="stocks"):
         except Exception:
             pass
         return [POOL_BY_SYMBOL[n] for n in DEFAULT_STOCK_PICKS[:MAX_SLOTS]]
+    session = us_session_date()
     try:
         cached = json.loads(SELECTION_FILE.read_text(encoding="utf-8"))
-        if cached.get("date") == today:
+        if cached.get("session") == session:
             names = [n for n in cached.get("selected", []) if n in POOL_BY_SYMBOL]
             names = [n for n in names if n in {s["symbol"] for s in POOL_STOCKS}]
             if len(names) == MAX_SLOTS:
-                log(f"[选标] 沿用今日已选：{names}（周末={weekend}）")
+                log(f"[选标] 沿用本交易时段已选：{names}（美东 {session}）")
                 return [POOL_BY_SYMBOL[n] for n in names]
     except Exception:
         pass
@@ -416,12 +451,12 @@ def get_selection(mode="stocks"):
             picked = []
         if len(picked) < MAX_SLOTS:
             picked = DEFAULT_STOCK_PICKS[:MAX_SLOTS]
-    log(f"[选标] {today}（周末={weekend}）股票振幅："
+    log(f"[选标] 美东 {session} 首轮重排（北京 {today}）股票振幅："
         + ", ".join(f"{n} {a:.1%}" if a >= 0 else f"{n} ?" for n, a in stock_rank))
     log(f"[选标] 今日入选：{picked}")
     try:
         SELECTION_FILE.write_text(json.dumps(
-            {"date": today, "weekend": weekend, "selected": picked,
+            {"date": today, "session": session, "weekend": weekend, "selected": picked,
              "stock_rank": stock_rank},
             ensure_ascii=False, indent=2), encoding="utf-8")
     except Exception as e:
@@ -941,6 +976,7 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
     # 事后与 OKX 成交记录按时间/标的/方向对上，就能按版本、按 Tier 统计盈亏。
     _append_jsonl(TRADE_JOURNAL, {
         "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "epoch": round(time.time(), 1),  # r2.3：进程时区不固定，按 epoch 和 OKX 平仓记录对时间
         "config_version": CONFIG_VERSION,
         "tier": tier,
         "inst": inst,
@@ -970,6 +1006,7 @@ def _record_tier2b_shadow(sym, plan, why, live_px):
         f"趋势过滤{'通过' if ok_t else '否决'}（{why_t}）。")
     _append_jsonl(TIER2B_SHADOW_LOG, {
         "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "epoch": round(time.time(), 1),
         "config_version": CONFIG_VERSION,
         "inst": sym["inst"],
         "live_px": live_px,
@@ -1007,9 +1044,12 @@ def symbols_for_pa(selected):
                 continue
             a = atr_pct(s["inst"])
             if a is not None and a < PA_SKIP_ATR_PCT:
-                log(f"[{s['inst']}] 15m 波动 {a:.2%} 低于 {PA_SKIP_ATR_PCT:.2%}，结构止损难以达到最小止损距离，"
+                log(f"[{s['inst']}] 15m 波动 {a:.3%} 低于 {PA_SKIP_ATR_PCT:.2%}，结构止损难以达到最小止损距离，"
                     "跳过本轮 PA（不调用模型，省 token）。")
                 continue
+            # 2026-11-29 r2.3：记下进入 PA 的标的的波动，自动审查据此调 PA_SKIP_ATR_PCT
+            log(f"[{s['inst']}] 15m 波动 {a:.3%}，进入本轮 PA。" if a is not None
+                else f"[{s['inst']}] 15m 波动取不到，照常进入本轮 PA。")
             todo.append(s)
         except Exception as e:
             log(f"[{s['inst']}] 本轮预筛异常：{e}")
