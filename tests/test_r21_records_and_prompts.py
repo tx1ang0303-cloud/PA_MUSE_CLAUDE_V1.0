@@ -93,5 +93,7 @@ def test_exact_one_to_one_not_reported_below_minimum(monkeypatch):
     assert not any("below minimum" in e for e in errors)
 
 
-def test_config_version_is_r21():
-    assert cycle.CONFIG_VERSION == "2026-11-29-r2.1"
+def test_config_version_format():
+    # 版本号每次发版都会变，这里只检查格式：日期-r主版本[.次版本]
+    import re
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}-r\d+(\.\d+)*", cycle.CONFIG_VERSION)

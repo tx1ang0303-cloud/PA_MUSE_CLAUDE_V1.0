@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """多标的自动交易单周期：防护检查 -> 熔断 -> 每标的 PA 分析 -> Tier 分流 -> 桥接执行。
 
-由 cron 每 5 分钟跑一次。下面是当前配置（2026-11-29 审查后整理；改动历史看 git log，
-11-29 之前的逐条改动记录见审查报告）。版本号见 CONFIG_VERSION。
-  交易模式（trading_mode）：
-    stocks：美股常规时段（美东 09:30–16:00），股票/ETF 永续，PA 周期 15m（每 15 分钟块的前 5 分钟跑一次）
-    crypto：周末缺口内的北京时间 18:00–次日 05:00，固定 BTC/ETH/SOL，PA 周期 5m
-    off：其余时段只做防护，不跑 PA、不开新仓
+由调度每 5 分钟跑一次（VM 上没有 crontab）。下面是当前配置（改动历史看 git log）。版本号见 CONFIG_VERSION。
+  交易模式（active_modes，2026-11-29 r2.2 用户选方案 A）：
+    stocks：美股常规时段（美东 09:30–16:00），股票/ETF 永续
+    crypto：全天 24 小时（CRYPTO_ALL_DAY=True），固定 BTC/ETH/SOL
+    美股时段两个模式同时生效；PA 周期统一 15m，只在每个 15 分钟块的前 5 分钟跑一次，其余轮次只做防护
+    跑 PA 前预筛：连续亏损暂停的、15m ATR 低于 PA_SKIP_ATR_PCT 的跳过（省 token）；
+    PA 并行跑，每批最多 MAX_PARALLEL_PA 个，避免长时间占锁耽误防护
   选标：股票池 SOXL/TQQQ/NVDA/TSLA/PLTR/MSTR/COIN/QQQ，按 24h 振幅取前 MAX_SLOTS 个，
     同一相关组（CORRELATION_GROUPS）最多 1 个；每天北京时间首轮重排，selection.json 缓存一天。
     落选但有持仓/挂单/算法单的池内标的，防护照常管。
@@ -31,6 +32,7 @@ import subprocess
 import sys
 import time
 from datetime import datetime, time as dtime, timezone
+from types import SimpleNamespace
 from pathlib import Path
 
 BASE = Path("/home/hatch/workspace/okx-demo-setup")
@@ -61,12 +63,23 @@ MIN_RISK_PCT = 0.003
 # 2026-11-29 审查新增的开关与记录：
 ALLOW_HEDGE = False  # False：已有反向仓位时 Tier 2a/2b 不开对冲仓，直接跳过（Tier 1 仍是先平反向仓再开）
 TIER2B_MODE = "shadow"  # "shadow" 只记录本来会下的单、不下单；回放验证期望为正后再改 "live"
-CONFIG_VERSION = "2026-11-29-r2.1"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
+CONFIG_VERSION = "2026-11-29-r2.2"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 TIER2B_SHADOW_LOG = BASE / "tier2b_shadow.jsonl"  # Tier 2b 影子单记录
 
-TIMEFRAME_STOCKS = "15m"  # 股票/ETF PA 周期（用户 2026-11-29 01:16 定：股票不变，仍 15m）
-TIMEFRAME_CRYPTO = "5m"  # 币 PA 周期（用户 2026-11-29 01:16 定：币回 5m；原 2026-11-28 15:02 从 5m 改回 15m 是为省 token，现只币回 5m 以增成交）
+TIMEFRAME_STOCKS = "15m"  # 股票/ETF PA 周期
+# 2026-11-29 r2.2（用户选方案 A）：币也改为 15m。r2 上线后被否的单，5m 结构止损只有入场价的
+# 0.05%–0.16%，往返成本是风险的 0.6–2.2 倍；15m 结构更宽，更容易满足 0.3% 最小止损，调用次数也降到 1/3。
+TIMEFRAME_CRYPTO = "15m"
+# 2026-11-29 r2.2：币全天 24 小时运行（股票仍只在美股时段）。改回 False 即恢复“周末晚间才做币”。
+CRYPTO_ALL_DAY = True
+# 省 token 的预筛：15m ATR 占价格低于该比例时跳过这一轮 PA（不调用模型）。
+# 结构止损通常是 1–2 个 ATR，ATR 低于 0.15% 时几乎不可能满足 0.3% 的最小止损，调用了也是被否。
+PA_SKIP_ATR_PCT = 0.0015
+# 并行跑 PA：美股时段股票和币同时分析最多 6 个标的，顺序跑要 6 分钟以上，期间周期一直占着锁，
+# 后面每 5 分钟的防护（给刚成交的仓位补保护单、移保本）会被跳过。每批最多 3 个子进程。
+MAX_PARALLEL_PA = 3
+PA_TIMEOUT_SEC = 300
 
 # 动态选标的（用户 2026-11-28 11:12 批准现在做；15:54 用户定只做股票/ETF 合约，不再考虑币，
 # 选标只取股票组振幅前 2，共 2 个标的；为把 token 从约 ¥31/天降到约 ¥5/天）：
@@ -292,15 +305,24 @@ def in_weekend_evening(now_utc=None):
     return t >= dtime(18, 0) or t < dtime(5, 0)
 
 
-def trading_mode(now_utc=None):
-    """本轮交易模式：'stocks'（美股时段，做振幅前 3 股票）/
-    'crypto'（周末晚间 18:00–24:00 北京时间，只做 BTC、ETH、SOL）/
-    'off'（其余时段：周末白天、工作日盘外，只防护不开新仓）。"""
+def active_modes(now_utc=None):
+    """本轮要跑的交易模式（2026-11-29 r2.2，用户选方案 A）：
+    'stocks'：美股常规时段（股票/ETF 永续，盘后流动性薄、开盘跳空，不全天做）；
+    'crypto'：CRYPTO_ALL_DAY=True 时全天 24 小时，否则沿用周末晚间时段。
+    两个模式可以同时生效（美股时段里股票和币一起跑）；空列表表示只做防护。"""
+    modes = []
     if in_us_session(now_utc):
-        return "stocks"
-    if in_weekend_evening(now_utc):
-        return "crypto"
-    return "off"
+        modes.append("stocks")
+    if CRYPTO_ALL_DAY or in_weekend_evening(now_utc):
+        modes.append("crypto")
+    return modes
+
+
+def trading_mode(now_utc=None):
+    """主模式（日志与旧检查脚本用）：有 stocks 时为 'stocks'，否则 'crypto'，都没有为 'off'。
+    实际要跑的模式见 active_modes()。"""
+    modes = active_modes(now_utc)
+    return modes[0] if modes else "off"
 
 
 def fetch_amplitude(inst):
@@ -356,7 +378,7 @@ def get_selection(mode="stocks"):
     币组不再参与选标，只留防护/熔断口径。返回 POOL 条目列表。
     mode='crypto'（周末缺口，用户 2026-11-28 20:07 定）：固定 BTC、ETH，不重排、不写缓存。"""
     if mode == "crypto":
-        log("[选标] 周末缺口，只做 BTC、ETH、SOL")
+        log("[选标] 币模式，固定 BTC、ETH、SOL")
         return [POOL_BY_SYMBOL[n] for n in ("BTC", "ETH", "SOL")]
     today, wday = beijing_today()
     weekend = wday >= 5
@@ -957,14 +979,81 @@ def _record_tier2b_shadow(sym, plan, why, live_px):
     })
 
 
-def trade_one(sym, timeframe) -> None:
+def timeframe_for(sym):
+    """标的的 PA 周期：股票组用 TIMEFRAME_STOCKS，其余（币）用 TIMEFRAME_CRYPTO。"""
+    stock_names = {s["symbol"] for s in POOL_STOCKS}
+    return TIMEFRAME_STOCKS if sym["symbol"] in stock_names else TIMEFRAME_CRYPTO
+
+
+def pa_command(sym, timeframe):
+    out_dir = f"headless_out_{sym['symbol'].lower()}_live"
+    return [str(VENV_PY), "run_pa_with_vault.py", sym["symbol"], out_dir,
+            "okx", "extreme_aggressive", timeframe]
+
+
+def symbols_for_pa(selected):
+    """本轮要跑 PA 的标的：去掉连续亏损暂停的、15m 波动太小的（2026-11-29 r2.2 省 token 预筛）。"""
+    todo = []
+    for s in selected:
+        try:
+            # 连续亏损暂停（2026-11-28 13:40 优化）：2 小时内 2 次亏损平仓就暂停该标的开新仓，
+            # 等记录滑出窗口再恢复；防护照常跑。查询失败按暂停处理（绝不可当成 0 次）。
+            n_lose = trade_guard.recent_losing_closes(s["inst"])
+            if n_lose is None:
+                log(f"[{s['inst']}] 亏损次数查询失败，保守暂停开新仓（防护照常）。")
+                continue
+            if n_lose >= 2:
+                log(f"[{s['inst']}] 2 小时内已亏损平仓 {n_lose} 次，暂停开新仓（防护照常）。")
+                continue
+            a = atr_pct(s["inst"])
+            if a is not None and a < PA_SKIP_ATR_PCT:
+                log(f"[{s['inst']}] 15m 波动 {a:.2%} 低于 {PA_SKIP_ATR_PCT:.2%}，结构止损难以达到最小止损距离，"
+                    "跳过本轮 PA（不调用模型，省 token）。")
+                continue
+            todo.append(s)
+        except Exception as e:
+            log(f"[{s['inst']}] 本轮预筛异常：{e}")
+    return todo
+
+
+def run_pa_parallel(syms, max_parallel=None, timeout=None):
+    """并行跑 PA（2026-11-29 r2.2）：每批最多 max_parallel 个子进程，单批超时 timeout 秒。
+    返回 {symbol: 带 returncode/stdout/stderr 的结果}，与 run() 的返回值用法相同。"""
+    max_parallel = max_parallel or MAX_PARALLEL_PA
+    timeout = timeout or PA_TIMEOUT_SEC
+    results = {}
+    for i in range(0, len(syms), max_parallel):
+        procs = []
+        for s in syms[i:i + max_parallel]:
+            try:
+                p = subprocess.Popen(pa_command(s, timeframe_for(s)), stdout=subprocess.PIPE,
+                                     stderr=subprocess.PIPE, text=True, cwd=str(BASE))
+            except Exception as e:
+                results[s["symbol"]] = SimpleNamespace(returncode=-1, stdout="", stderr=f"启动 PA 失败：{e}")
+                continue
+            procs.append((s, p))
+        deadline = time.time() + timeout
+        for s, p in procs:
+            try:
+                out, err = p.communicate(timeout=max(1.0, deadline - time.time()))
+                rc = p.returncode
+            except subprocess.TimeoutExpired:
+                p.kill()
+                out, err = p.communicate()
+                rc = -9
+                err = (err or "") + f"\nPA 超时（>{timeout} 秒），已终止"
+            results[s["symbol"]] = SimpleNamespace(returncode=rc, stdout=out or "", stderr=err or "")
+    return results
+
+
+def trade_one(sym, timeframe, pa=None) -> None:
     """单个标的的一轮：PA 分析 -> Tier 1 / Tier 2a / Tier 2b -> 护栏 -> 执行。
-    timeframe 由调用方按模式传：股票 15m，币 5m。"""
+    timeframe 由调用方传（2026-11-29 r2.2 起股票和币都是 15m）。
+    pa：并行跑好的 PA 结果（run_pa_parallel 的返回值之一）；为 None 时在这里单独跑 PA。"""
     inst = sym["inst"]
     out_dir = f"headless_out_{sym['symbol'].lower()}_live"
     dec_path = BASE / out_dir / "decision_summary.json"
-    r = run([str(VENV_PY), "run_pa_with_vault.py", sym["symbol"], out_dir,
-             "okx", "extreme_aggressive", timeframe])
+    r = pa if pa is not None else run(pa_command(sym, timeframe))
     if r.returncode != 0:
         log(f"[{inst}] PA 分析失败 rc={r.returncode}，跳过。尾部：{(r.stdout + r.stderr)[-300:]}")
         return
@@ -1124,10 +1213,17 @@ def main():
         log("=== 周期结束（okx CLI 缺失且重装失败，跳过本轮）===")
         return 0
     inst_ids = [s["inst"] for s in POOL]  # 熔断按全部池内标的算已实现盈亏，不只入选的 4 个
-    # 0a. 交易模式：美股时段做股票，周末缺口做 BTC/ETH，其余工作日盘外只防护。
-    mode = trading_mode()
-    log(f"[模式] {mode}（stocks=美股时段做股票，crypto=周末缺口做 BTC/ETH，off=只防护）")
-    selected = get_selection("crypto" if mode == "crypto" else "stocks")
+    # 0a. 交易模式（2026-11-29 r2.2，方案 A）：币全天做，股票只在美股时段做，两者可同时生效。
+    modes = active_modes()
+    log(f"[模式] {'+'.join(modes) if modes else 'off'}"
+        "（stocks=美股时段做股票，crypto=币，off=只防护）")
+    selected = []
+    for m in modes:
+        for s in get_selection(m):
+            if s not in selected:
+                selected.append(s)
+    if not modes:
+        selected = get_selection("stocks")  # 只为防护：沿用当日选标，落选标的的防护在下面另外补
     # 0. 防护检查：入选的 4 个 + 落选但有持仓/挂单的池内标的
     #    （落选标的的挂单成交了要补保护单、过期了要撤，不能扔下不管）
     live = live_pool_insts()
@@ -1169,34 +1265,24 @@ def main():
         log(f"熔断检查异常：{e}（保守处理：本轮不开新仓）")
         log("=== 周期结束（熔断检查失败，跳过开仓）===")
         return 0
-    # 0c. 时段外只防护：off 模式（工作日盘外、非周末缺口）跳过 PA，不花 token。
-    if mode == "off":
-        log("=== 周期结束（美股休市且非周末，本轮只做防护，不开新仓）===")
+    # 0c. 不在任何交易模式里（只有 CRYPTO_ALL_DAY=False 且美股休市时才会出现）：只防护，不花 token。
+    if not modes:
+        log("=== 周期结束（不在交易时段，本轮只做防护，不开新仓）===")
         return 0
-    # 1. 逐标的跑 PA + 执行：美股时段跑今日入选的 3 个股票（15m），周末晚间跑 BTC、ETH、SOL（5m）
-    #    分模式周期（用户 2026-11-29 01:16 定：币回 5m，股票不变 15m）：
-    #    cron 每 5 分钟跑一轮；股票 PA 只在 15 分钟块的前 5 分钟内跑一次（minute % 15 < 5，
-    #    不依赖 cron 对齐到整 15 分），其余轮次股票只防护不跑 PA；币 PA 每轮都跑。
-    tf = TIMEFRAME_CRYPTO if mode == "crypto" else TIMEFRAME_STOCKS
-    if mode == "stocks":
-        now_min = datetime.now(timezone.utc).minute
-        if now_min % 15 >= 5:
-            log(f"[模式] stocks，当前分钟 {now_min} 不在 15 分钟块前 5 分钟内，本轮股票只防护不跑 PA（15m 周期）。")
-            log("=== 周期结束（股票 PA 每 15 分钟跑一次，本轮只做防护）===")
-            return 0
-    for s in selected:
+    # 1. 跑 PA + 执行（2026-11-29 r2.2）：股票和币都是 15m。调度每 5 分钟跑一轮，
+    #    PA 只在每个 15 分钟块的前 5 分钟内跑一次（minute % 15 < 5，不依赖调度对齐到整 15 分），
+    #    其余轮次只做防护。先预筛（连续亏损暂停、波动太小），再并行跑 PA，最后逐个按 Tier 处理。
+    now_min = datetime.now(timezone.utc).minute
+    if now_min % 15 >= 5:
+        log(f"[模式] 当前分钟 {now_min} 不在 15 分钟块前 5 分钟内，本轮只做防护，不跑 PA（15m 周期）。")
+        log("=== 周期结束（PA 每 15 分钟跑一次，本轮只做防护）===")
+        return 0
+    todo = symbols_for_pa(selected)
+    log(f"[PA] 本轮分析 {len(todo)} 个标的：{[s['symbol'] for s in todo]}（并行，每批最多 {MAX_PARALLEL_PA} 个）")
+    results = run_pa_parallel(todo)
+    for s in todo:
         try:
-            # 连续亏损暂停（2026-11-28 13:40 优化）：2 小时内 2 次亏损平仓就暂停
-            # 该标的开新仓，等记录滑出窗口再恢复；防护照常跑。
-            # 查询失败按暂停处理（绝不可当成 0 次，否则暂停会在查不到记录时失明）。
-            n_lose = trade_guard.recent_losing_closes(s["inst"])
-            if n_lose is None:
-                log(f"[{s['inst']}] 亏损次数查询失败，保守暂停开新仓（防护照常）。")
-                continue
-            if n_lose >= 2:
-                log(f"[{s['inst']}] 2 小时内已亏损平仓 {n_lose} 次，暂停开新仓（防护照常）。")
-                continue
-            trade_one(s, tf)
+            trade_one(s, timeframe_for(s), pa=results.get(s["symbol"]))
         except Exception as e:
             log(f"[{s['inst']}] 本轮异常：{e}")
     log("=== 周期结束 ===")
