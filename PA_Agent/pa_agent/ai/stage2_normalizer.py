@@ -716,7 +716,11 @@ def _section14_violated(trace: Any) -> bool:
     return False
 
 
+_NO_PLAN_CONFIDENCE_TEXT = "当前没有有效入场计划"
+
+
 def _clear_decision_to_no_order(decision: dict[str, Any], reason: str = "") -> None:
+    original_conf_reasoning = decision.get("trade_confidence_reasoning")
     decision["order_type"] = "不下单"
     for field in _NO_ORDER_PRICE_FIELDS:
         decision[field] = None
@@ -736,7 +740,17 @@ def _clear_decision_to_no_order(decision: dict[str, Any], reason: str = "") -> N
         decision["reasoning"] = (
             f"当前不下单：{reason}。此前入场建议未生效，等待重新确认入场条件。"
         )
-        decision["trade_confidence_reasoning"] = "当前没有有效入场计划"
+        # 2026-11-29：保留模型原来的信心理由（含打分算式）。原来这里直接覆盖成固定一句，
+        # 程序否决后就无法复盘模型是怎么打分的（信心数值本身保留，即被放弃的候选方案得分）。
+        if (isinstance(original_conf_reasoning, str) and original_conf_reasoning.strip()
+                and not original_conf_reasoning.startswith(_NO_PLAN_CONFIDENCE_TEXT)):
+            decision.setdefault("model_trade_confidence_reasoning_before_no_order",
+                                original_conf_reasoning)
+        kept = decision.get("model_trade_confidence_reasoning_before_no_order")
+        decision["trade_confidence_reasoning"] = (
+            f"{_NO_PLAN_CONFIDENCE_TEXT}（方案已改为不下单，原因见 reasoning）；模型原评分：{kept}"
+            if kept else _NO_PLAN_CONFIDENCE_TEXT
+        )
 
 
 def _set_trace_node_answer(

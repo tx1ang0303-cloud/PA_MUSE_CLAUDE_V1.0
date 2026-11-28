@@ -244,7 +244,12 @@ def adjust_decision_stop_for_tp1_rr_cap(
 # 加滑点按 0.1% 计。提示词（decision_stance 的信心标尺与 10.3、prompt_assembler 的 10.3、
 # 二元决策.txt 的 10.3）写的也是「入场价×0.1%」，改这里要同步改提示词（有测试检查）。
 ROUND_TRIP_COST_PCT = 0.001
-# 只有设置了这个环境变量，validate_order_trade_metrics 才按扣成本后的方程校验。
+# 最小止损距离占入场价的比例（2026-11-29 r2.1）。往返成本约 0.1%，止损 0.3% 时成本约占 0.33R；
+# 实测 r2 上线后被否的三单止损只有 0.05%–0.16%，成本是风险的 0.6–2.2 倍。
+# 必须与 auto_trade_cycle.MIN_RISK_PCT 一致（顶层 tests/ 有测试检查）；提示词里的具体数字由
+# prompt_assembler 按 K1 收盘价现算，不用模型自己算。
+MIN_STOP_DISTANCE_PCT = 0.003
+# 只有设置了这个环境变量，validate_order_trade_metrics 才按扣成本后的方程和最小止损距离校验。
 # 线上启动器 run_pa_with_vault.py 会设为 1；GUI 与原项目测试不设，保持原来的毛方程。
 EQUATION_COSTS_ENV = "PA_EQUATION_INCLUDE_COSTS"
 
@@ -492,7 +497,8 @@ def validate_order_trade_metrics(
     reward = float(rr["reward"])
     min_rr = min_risk_reward_ratio(decision_stance)
 
-    if ratio < min_rr:
+    # 留一点浮点余量：恰好 1:1 的计划会算出 0.99999999，原来会被误报“1.00:1 低于最低 1.00:1”。
+    if ratio < min_rr - 1e-9:
         errors.append(
             f"decision prices: risk_reward {rr['ratio_text']} is below minimum "
             f"{min_rr:.2f}:1 for this stance; adjust take_profit/stop_loss or set "
@@ -507,8 +513,22 @@ def validate_order_trade_metrics(
             "with 10.3=否"
         )
 
+    costs_on = equation_costs_enabled()
+    if costs_on:
+        try:
+            stop_pct = risk / float(entry)
+        except (TypeError, ValueError, ZeroDivisionError):
+            stop_pct = None
+        if stop_pct is not None and stop_pct < MIN_STOP_DISTANCE_PCT - 1e-12:
+            errors.append(
+                f"decision prices: stop distance {stop_pct:.2%} of entry is below minimum "
+                f"{MIN_STOP_DISTANCE_PCT:.2%} (round-trip cost ~{ROUND_TRIP_COST_PCT:.1%} would eat "
+                f"{ROUND_TRIP_COST_PCT / stop_pct:.1f}R); use a structural stop at least "
+                f"{MIN_STOP_DISTANCE_PCT:.2%} away or set order_type=不下单 with 10.3=否"
+            )
+
     win_rate = _parse_win_rate(decision.get("estimated_win_rate"))
-    cost = round_trip_cost(entry) if equation_costs_enabled() else 0.0
+    cost = round_trip_cost(entry) if costs_on else 0.0
     if win_rate is None:
         errors.append(
             "decision.estimated_win_rate: required integer 0–100 when placing an order"
