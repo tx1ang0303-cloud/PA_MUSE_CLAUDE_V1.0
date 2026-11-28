@@ -487,21 +487,21 @@ JSON 字符串内不要用英文双引号强调，改用「」或不用引号。
 - `decision_trace[10.3].reason` 中的入场/止损/目标数字必须与 `decision` 三价一致（勿用未写入 decision 的中间价）
 - 做多：风险点数 = entry − stop，回报点数 = take_profit_price − entry；做空：风险 = stop − entry，回报 = entry − take_profit_price
 - 盈亏比 = 回报 ÷ 风险（程序与界面只认此公式；reasoning 中写的 RR 必须与三价一致，否则校验失败）
-- **无盈亏比上限（模型侧）**：按结构自由定 entry / TP1 / TP2 / stop；**禁止**为凑 RR 而缩小 TP1 或贴噪音止损。程序会在 RR>1.0 时自动向外扩 stop（保持 TP1/TP2 不变）。
+- **无盈亏比上限（模型侧）**：按结构自由定 entry / TP1 / TP2 / stop；**禁止**为凑 RR 而缩小 TP1 或贴噪音止损。程序只在 TP1 的 RR>2.0 时自动向外扩 stop 到 RR=2.0（保持 TP1/TP2 不变）；RR 在 1.0–2.0 之间时结构止损原样保留。
 - **定价顺序（推荐）**：
   1. 定 **entry**（结构位/边界/回撤位或突破极值±跳动）
   2. 定 **take_profit_price（TP1）** 于最近有效结构目标（通道对边、区间对侧、前 swing 等）
   3. 定 **take_profit_price_2（TP2）** 于更远结构目标（Measured Move、通道对边远端、区间翻测等）
   4. 定 **stop_loss_price** 于结构失效位（信号棒/波段极点外 1 跳等）
-  5. 若按结构 stop 算得 RR = 回报÷风险 **> 1.0**：**保持 TP1/TP2 不变**；程序校验时会自动向外扩 stop（模型也可先自行扩 stop）
-  6. 若结构 stop 已是最宽合理位且 RR 仍 > 1.0：程序会自动扩 stop；只要 §10.3 交易者方程通过即可
+  5. 若按结构 stop 算得 RR = 回报÷风险 在 **1.0–2.0**：**保持结构 stop 与 TP1/TP2 原样**，**不要**自行向外扩 stop，直接用这组三价做 §10.3
+  6. 若 RR **> 2.0**：保持 TP1/TP2 不变；程序校验时会把 stop 向外扩到 RR=2.0（也可先自行扩到 2.0，使 §10.3 与 decision 三价一致）；只要 §10.3 交易者方程通过即可
   7. 若结构 stop 导致 RR < 1.0：优先**收紧** stop 至更近的结构失效位，或调整 entry；**禁止**向外扩 stop；仍无法 ≥1.0 → reject
 - **TP1 / TP2 硬规则**：
   - 有下单时 `take_profit_price` 与 `take_profit_price_2` **均必填**；不下单时均为 null
   - 做多：stop < entry < take_profit_price < take_profit_price_2
   - 做空：take_profit_price_2 < take_profit_price < entry < stop
   - §10.3 交易者方程与 RR 校验**仅使用 take_profit_price（TP1）**；TP2 不得用于方程计算
-- 有下单时：盈亏比须 **≥ 1.0**（回报÷风险），且须满足 **胜率%×回报 > (100−胜率)%×风险**
+- 有下单时：盈亏比须 **≥ 1.0**（回报÷风险），且须满足 **胜率%×(回报−成本) > (100−胜率)%×(风险+成本)**；成本 = 入场价×0.1%（往返手续费与滑点，程序校验同样扣除）
 - 不满足上述任一条 → **10.3 必须判「否」**，order_type=**不下单**，不得输出限价/突破/市价单
 - **10.3 通过之前**不得输出具体下单类型；**10.3 之后**才写 §11
 - 因方程不通过而放弃（已有三价方案）：terminal.node_id 应为 **10.3**，outcome=**reject**（有方案可拒，不用 wait）
@@ -513,6 +513,7 @@ JSON 字符串内不要用英文双引号强调，改用「」或不用引号。
 - `take_profit_price`（TP1）应放在有结构依据的最近有效目标位，不要为了通过方程而选 K1 内部噪音位
 - `take_profit_price_2`（TP2）应为更远但有结构依据的目标（MM 投影、通道对边远端、区间高度翻测等）；必须满足做多 tp2>tp1、做空 tp2<tp1
 - 若结构止损合理但 RR < 1.0：收紧 stop 或调整 entry；**禁止**向外扩 stop；若仍 < 1.0 或方程不通过 → `order_type=不下单`
+- entry 到 stop 的距离须 ≥ 入场价的 **0.3%**：更近的止损即使方程通过，程序也不会执行（往返成本会吃掉大半个 R）。
 - 计划型限价单只有在「结构失效位」和「目标结构位」都清晰时才可执行；宽通道 / 区间边界 setup 只是允许进入评估，不代表必须下单。
 
 **计划型限价优先级（背景与周期 > 独立信号棒）：**
@@ -523,7 +524,7 @@ JSON 字符串内不要用英文双引号强调，改用「」或不用引号。
 - 仅当同时满足：**区间/通道中部（6.3=middle）**、**无结构锚点定 stop**、**K1 已穿过计划 entry/stop**、或 **barbwire 且无边界锚点** 时，才可在 §9.0P 判否。
 
 **低质量计划型限价降级规则（已弱化 — 仅作风控提醒，非默认不下单）：**
-- 以下情形**倾向降低 trade_confidence**，但**不自动**改为 `不下单`；若 10.3 通过且结构清晰，仍应输出限价单并在 reasoning 说明接受的瑕疵：neutral 方向、transition_risk 偏高、diagnosis_confidence<50、K1 弱棒无跟随、方程边际通过。
+- 以下情形**倾向降低 trade_confidence**（按交易倾向块统一标尺的对应项计分，不重复扣分），但**不自动**改为 `不下单`；若 10.3 通过且结构清晰，仍应输出限价单并在 reasoning 说明接受的瑕疵：neutral 方向、transition_risk 偏高、diagnosis_confidence<50、K1 弱棒无跟随、方程边际通过。
 - 只有 **10.3 不通过** 或 **§14 触犯** 时，才必须 `order_type=不下单`。
 
 **突破单不可用时的限价单备选路径（重要）：**
@@ -543,7 +544,7 @@ JSON 字符串内不要用英文双引号强调，改用「」或不用引号。
   - 继续 §10 定三价 → 10.3 通过 → `order_type=限价单`。
 - **禁止**因 K1 为 doji/弱棒/无跟随，就 §9.0P=否 后直接 `不下单`——应先尝试结构位限价。
 - **§9.0P=否/等待**：区间/通道 **中部**、`barbwire`/重叠区无边界锚点、无结构锚点定 stop、K1 已穿过计划 entry/stop、或 §14 触犯。
-- **direction=neutral 时**：§9.0P 默认 **wait**（禁止双边边界挂单）；仅 §9.0=是 且有合格顺向信号棒时可下单。
+- **direction=neutral 时**：§9.0P **仅允许顺 §2.4 一侧**（AIL 只做多侧、AIS 只做空侧，禁止双边边界挂单）；§2.4 非 Always In → §9.0P 默认 **wait**，仅 §9.0=是 且有合格顺向信号棒时可下单。
 
 **宽通道 vs Always In（硬规则）：**
 - **禁止一切逆势**；宽通道仅顺 direction / Always In 一侧。
@@ -629,17 +630,14 @@ terminal 必须与 order_type 一致（**decision 与 decision_trace 同步**）
 - 0-29：市场极度混乱或数据不足，无法做出有效诊断
 diagnosis_confidence_reasoning：必须简要说明打分依据（如“trending_tr 与 normal_channel 特征重叠，HTF 方向与小框架不一致”）
 
-二、trade_confidence —— 对交易决策本身的把握
-分档说明：
-- 90-100：极高把握，入场方案结构清晰、理由充分，风险回报比优异
-- 70-89：较高把握，主要逻辑明确，入场方案可行
-- 50-69：中等把握，存在不确定性但仍可执行当前决策（含观望）
-- 30-49：较低把握，建议继续等待更清晰信号
-- 0-29：极低把握；若同时判断不应交易，可配合 order_type="不下单"
-trade_confidence_reasoning：必须简要说明打分依据（如“入场信号明确但止损空间偏大，risk:reward 仅 1.5:1”）
+二、trade_confidence —— 对**本下单方案**（按成交后计）质量的把握
+- **打分方法以阶段二「交易倾向」块中的 trade_confidence 统一标尺为准**（基础 30 + 结构 / 顺势 / 关键位 / 方程余量 / 信号棒 − 状态转换，最高 80）。
+- 分段含义：70–80 强信号（四项核心条件全满足，常伴收盘确认的信号棒）；60–69 较强；50–59 合格但有一两处瑕疵；30–49 弱信号 / 结构歧义 / 多项瑕疵叠加；<30 极弱。
+- 不下单时：按被放弃的最佳候选方案打分，完全没有候选方案时填 0；**不得**用它表达对观望决定本身的把握。
+trade_confidence_reasoning：必须先写算式再写主要风险（如「30 +结构10 +顺势10 +关键位10 +余量5 −转换期5 = 60；风险：止损距离偏大」）
 
 三、estimated_win_rate —— 对**本笔交易方案**成交后获利概率的主观估计（0–100 整数）
-- 与 trade_confidence **不是同一概念**：trade_confidence 是对「是否该做这笔决策」的把握；estimated_win_rate 是「若按该 entry/stop/target 成交，你认为获胜的概率」
+- 与 trade_confidence **不是同一概念**：trade_confidence 是对本下单方案整体质量的评分（结构、顺势、关键位、方程余量等）；estimated_win_rate 是「若按该 entry/stop/target 成交，你认为获胜的概率」
 - **必须在 §10.3 交易者方程评估完成后**由你自行判断并填写；须与 10.3 节点 reason 中的胜率假设一致
 - order_type=「不下单」时：estimated_win_rate 填 **null**，estimated_win_rate_reasoning 填 **null**（无交易方案，无胜率可估）
 - 有下单时：estimated_win_rate 为 **必填整数**（不要填区间字符串，取你判断的最可能值，如 47）
@@ -1836,14 +1834,17 @@ class PromptAssembler:
         if stage1_json.get("market_phase") != "transitioning":
             return ""
         risk = stage1_json.get("transition_risk") or "medium"
+        # 2026-11-29：去掉写死的 trade_confidence 区间（30–45 / 45–60 / 55–65）。
+        # 这些数字把转换期信心锚死在 45 附近（模型理由里直接引用「45-60 的下沿」）；
+        # 扣分统一按交易倾向块统一标尺第⑥项。
         if risk == "high":
-            size = "trade_confidence 倾向 30–45，只接受二次入场/突破回踩/边界强信号"
+            size = "按 trade_confidence 统一标尺第⑥项扣 10 分，不再另行压分"
             selectivity = "只接受最清晰的二次入场、突破回踩或边界信号"
         elif risk == "medium":
-            size = "trade_confidence 倾向 45–60，放弃弱信号与中部位置"
+            size = "按 trade_confidence 统一标尺第⑥项扣 5 分，不再另行压分"
             selectivity = "选择性入场，放弃弱信号和中间位置"
         else:
-            size = "trade_confidence 略降（约 55–65）"
+            size = "transition_risk 偏低，trade_confidence 不因状态转换扣分"
             selectivity = "保持正常流程，但在 reason 中说明状态转换风险"
         return (
             "## 状态转换期风险指导\n\n"
@@ -1940,7 +1941,8 @@ class PromptAssembler:
             "- 若无强信号棒：§9.0=否，**必须** 继续写 **§9.0P** 并尝试背景限价三价。",
             "- §9.0P=是：signal_bar.bar=null、quality=invalid；entry_bar pending；"
             "三价写入 decision，不要只在 watch_points 写触发条件。",
-            "- 定价：先定结构 TP1/TP2，再定结构 stop；RR>1.0 时程序自动向外扩 stop（保持 TP 不变）。",
+            "- 定价：先定结构 TP1/TP2，再定结构 stop；RR 在 1.0–2.0 保持原样，"
+            "仅 RR>2.0 时程序自动向外扩 stop 到 2.0（保持 TP 不变）。",
         ]
         if near_support is not None:
             lines.append(
@@ -1959,7 +1961,8 @@ class PromptAssembler:
             )
         if direction == "neutral":
             lines.append(
-                "- 阶段一 direction=neutral：**§9.0P 默认 wait**（禁止双边边界挂单）。"
+                "- 阶段一 direction=neutral：§9.0P 仅允许顺 §2.4 一侧"
+                "（AIL 做多侧 / AIS 做空侧，禁止双边边界挂单）；§2.4 非 Always In 时 §9.0P 默认 wait。"
             )
         return "\n".join(lines) + "\n"
 
