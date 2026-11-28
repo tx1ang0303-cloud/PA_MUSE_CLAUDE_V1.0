@@ -25,12 +25,18 @@ def _trade_payload(**over):
 def test_reject_terminal_rewrites_reasoning():
     p = _trade_payload()
     p["terminal"] = {"node_id": "10.3", "outcome": "reject", "label": "不通过"}
+    original_conf_reasoning = p["decision"].get("trade_confidence_reasoning")
     out = normalize_stage2(p, kline_frame=make_frame())
     assert out["decision"]["order_type"] == "不下单"
     assert "当前不下单" in out["decision"]["reasoning"]
     assert "买入方向" not in out["decision"]["reasoning"]
     assert out["decision"]["model_reasoning_before_no_order"] == TRADE_TEXT
-    assert out["decision"]["trade_confidence_reasoning"] == "当前没有有效入场计划"
+    # 可见的信心理由以固定说法开头；2026-11-29 起同时保留模型原来的信心理由（含打分算式）
+    assert out["decision"]["trade_confidence_reasoning"].startswith("当前没有有效入场计划")
+    if original_conf_reasoning:
+        assert (out["decision"]["model_trade_confidence_reasoning_before_no_order"]
+                == original_conf_reasoning)
+        assert original_conf_reasoning in out["decision"]["trade_confidence_reasoning"]
 
 
 def test_wait_terminal_rewrites_reasoning():
