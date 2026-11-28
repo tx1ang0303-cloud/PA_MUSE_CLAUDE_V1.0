@@ -1,0 +1,28 @@
+# OKX Agent Trade Kit — 模拟盘配置模板
+# 复制为 ~/.okx/config.toml 后再填入你自己的模拟盘 Key
+# 千万不要把真实 Key 发在聊天里，也不要提交到 Git
+# Secret Key 只在 OKX 创建时显示一次，丢了只能删了重建
+#
+# 创建模拟盘 Key 的路径（OKX 官网）：
+# 登录 OKX > Trade（交易）> Demo Trading（模拟盘）
+#   > Personal Center（个人中心）> Demo Trading API
+#   > Create Demo Account API key
+# 权限只开 Read + Trade，不要开 Withdraw
+# 实盘 Key 在模拟盘里不能用，模拟盘 Key 在实盘里也不能用，两套是分开的
+
+default_profile = "demo"
+
+[profiles.demo]
+api_key    = "你的模拟盘-API-Key"
+secret_key = "你的模拟盘-Secret-Key"
+passphrase = "你创建 Key 时自己设的 Passphrase"
+demo       = true
+# site 默认 global，一般不用改；如果你账号是 EEA / US 站点再改
+# site = "global"
+
+# 实盘先不要填，等模拟盘跑通、你明确说要上实盘再加
+# [profiles.live]
+# api_key    = "你的实盘-API-Key"
+# secret_key = "你的实盘-Secret-Key"
+# passphrase = "你的实盘-Passphrase"
+# 注意：live 没有 demo = true 这一行，没有这一行就是实盘、真钱

@@ -1,0 +1,568 @@
+#!/usr/bin/env python3
+"""
+PA Agent -> OKX 实盘永续桥接（dry-run 为默认，实盘专用）
+
+多标的通用版（2026-11-28 04:31 起：SOXL / BTC / SOL）。
+品种由 --inst-id / --symbol 指定，合约规格由 --ct-val / --lot-sz 指定。
+
+配置（用户确认）：
+  多空方向：由 PA 决策定（order_direction），桥接只执行、不改方向
+  杠杆：不写死，按止损距离和信心动态定（dynamic_leverage）——
+        止损紧（<1%）多 15x / 空 8x，1–2% 多 10x / 空 5x，
+        2–3.5% 多 6x / 空 3x，>3.5% 多 3x / 空 2x；信心 <70 降一档；
+        上限多 20x / 空 10x，下限多 3x / 空 2x
+  对冲：账户是对冲模式，可同时持有多空；反向信号来时开成对冲仓，
+        同方向已有仓位时不加仓（周期脚本里拦）
+  每单固定保证金：多 40 USDT，空 20 USDT（--long-margin / --short-margin 可改）
+  仓位模式：必须是对冲模式（hedge）才能同时持有多空，
+        否则开空会先平多。本脚本默认不自动改仓位模式，
+        只有加 --allow-hedge 时才会调用 set-position-mode。
+
+安全规则（写死，不要轻易放宽）：
+  1. 只认 terminal_outcome == "trade"，wait / reject 一律跳过。
+  2. trade_confidence < 70 一律跳过（默认 70，可用 --min-confidence 改，不低于 50；
+     Tier 2 预期单例外，周期给 Tier 2 传 40——2026-11-28 复查 L6：注释与实际行为不一致，
+     日后勿按注释把桥接下限“修复”到 50，那会灭掉 Tier 2）
+  3. entry / stop_loss / take_profit 任一缺失就跳过
+  4. 只做 --inst-id 指定的品种，其他品种一律跳过
+  5. 只做逐仓 isolated，绝不做全仓
+  6. 下单前拿 OKX 实时价核对：限价单入场价偏离现价超过 2% 就跳过
+     （用户 2026-11-28 11:49 全放宽，从 1% 放到 2%；防护的过期撤单偏离规则同步改）；
+     市价执行（--force-market，Tier 1/2a 用）不设偏离上限，改成计划有效性校验：
+     现价必须在止损和 TP1 之间，否则计划已失效，不做。
+     注意：市价执行 2026-11-28 11:46 已停用（周期脚本不再传 --force-market），
+     因实测 LINK 市价 9.226 成交时 TP1 只差 0.002，半仓立刻止盈出局。
+     例外（2026-11-28 13:40 优化）：对冲单改市价执行（--force-market +
+     --recompute-protection），保护单按实际成交价重算（风险取计划风险与
+     成交价 0.3% 的较大值，TP1 2:1、TP2 3:1），跳过计划有效性校验。
+     对冲单是保险、不是方向单，等回踩的限价对冲在下跌趋势里永远成交不了。
+  7. 实盘执行必须同时加 --execute 和 --confirm-live，缺一个就是 dry-run
+  8. 止盈分批：TP1 平一半，TP2 平剩下一半（OKX --tpLevel），止损全仓；
+     若分批挂单被拒，退回三张条件单（TP1 / TP2 / SL 各一张）
+  9. 主单成交后才挂保护单；保护单挂好后把仓位信息写入 trade_state.json，
+     供每轮的防护检查（裸仓补挂）使用
+  10. 本脚本不保存、不打印任何 API Key / Secret / Passphrase，
+      Key 只放在 ~/.okx/config.toml 的 live profile 里，由 okx CLI 读取
+
+用法：
+  dry-run（默认，只打印命令）：
+    python3 pa_agent_bridge_live_soxl.py --decision headless_out_soxl/decision_summary.json
+  真正执行（Key 建好、用户确认决策后才用）：
+    python3 pa_agent_bridge_live_soxl.py --decision <decision.json> --execute --confirm-live [--allow-hedge]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+BASE = Path("/home/hatch/workspace/okx-demo-setup")
+STATE_FILE = BASE / "trade_state.json"
+# 杠杆上限/下限；每单实际杠杆按止损距离和信心动态定（见 dynamic_leverage）
+LONG_MAX_LEVER, LONG_MIN_LEVER = 50, 3  # 用户 2026-11-28 20:42：最大放宽到 50x（SOXL/MSTR 的 OKX 上限正好 50x，BTC/ETH 100x）
+SHORT_MAX_LEVER, SHORT_MIN_LEVER = 50, 2
+
+
+def dynamic_leverage(is_long: bool, entry: float, sl: float, confidence, mult=1.0):
+    """按实际情况定杠杆（用户 2026-11-28 04:59：不写死 10x/3x）。
+    逻辑：止损距离越紧，可用杠杆越高——因为同样保证金下，触及止损的亏损
+    约 = 保证金 × 杠杆 × 止损距离，档位把单笔止损亏损控制在约 4.5–9 USDT
+    （总额度 200 的约 2–4.5%）；信心 <70 再降一档。
+    2026-11-28 20:42 用户定最大放宽到 50x：只给极紧止损（<0.3%）用 50x，
+    其余档位不动——50x 配 0.3% 止损，亏损约 9 USDT（多）/ 4.5 USDT（空），
+    仍在控制内；放宽 <1% 那档会直接把止损亏损翻倍，不做。
+    2026-11-28 20:45 用户定按趋势强弱和波动率调杠杆：mult（周期算好传进来，
+    趋势因子 × 波动因子，各 0.8–1.2，合计 0.64–1.44）先乘到档位杠杆上，
+    再按信心降档，最后封顶/保底。mult 缺省 1.0（不调）。
+    多：<0.3%→50x，<1%→15x，1–2%→10x，2–3.5%→6x，>3.5%→3x（上限 50x，下限 3x）
+    空：<0.3%→50x，<1%→8x，1–2%→5x，2–3.5%→3x，>3.5%→2x（上限 50x，下限 2x）"""
+    dist = abs(entry - sl) / entry if entry else 0.05
+    if is_long:
+        tiers = [(0.003, 50), (0.01, 15), (0.02, 10), (0.035, 6), (1.0, 3)]
+        cap, floor = LONG_MAX_LEVER, LONG_MIN_LEVER
+    else:
+        tiers = [(0.003, 50), (0.01, 8), (0.02, 5), (0.035, 3), (1.0, 2)]
+        cap, floor = SHORT_MAX_LEVER, SHORT_MIN_LEVER
+    lev = next(l for d, l in tiers if dist <= d)
+    try:
+        lev = lev * float(mult or 1.0)
+    except (TypeError, ValueError):
+        pass
+    if (confidence or 0) < 70:
+        lev = max(floor, int(lev * 0.7))
+    lev = int(lev)
+    return str(min(max(lev, floor), cap))
+
+
+def parse_float(v):
+    try:
+        if v is None or str(v).strip() == "":
+            return None
+        return float(str(v).strip())
+    except (ValueError, TypeError):
+        return None
+
+
+def find_last(obj):
+    """从 okx --json 输出里抠出 last 最新价，找不到返回 None。"""
+    if isinstance(obj, dict):
+        if "last" in obj:
+            return parse_float(obj.get("last"))
+        for v in obj.values():
+            r = find_last(v)
+            if r is not None:
+                return r
+    elif isinstance(obj, list):
+        for v in obj:
+            r = find_last(v)
+            if r is not None:
+                return r
+    return None
+
+
+def okx_json(*args, timeout=30):
+    try:
+        r = subprocess.run(["okx", "--profile", "live", "--json", *args],
+                           capture_output=True, text=True, timeout=timeout)
+        return json.loads(r.stdout)
+    except Exception:
+        return None
+
+
+def live_price(inst_id: str):
+    return find_last(okx_json("market", "ticker", inst_id))
+
+
+def position_exists(inst_id: str, pos_side: str, timeout_s=60) -> bool:
+    """轮询确认对应方向的仓位已成交（sz>0）。限价单未成交就返回 False。
+    注意：okx --json 返回的是裸 JSON 数组，不是 {"data": [...]}。
+    只确认有仓位，不核对张数（张数由 _actual_position_size 单独重读，见 H2）。"""
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        data = okx_json("account", "positions", "--instId", inst_id)
+        entries = data if isinstance(data, list) else \
+            (data.get("data") or [] if isinstance(data, dict) else [])
+        for e in entries:
+            if e.get("posSide") == pos_side and parse_float(e.get("pos")):
+                return True
+        time.sleep(10)
+    return False
+
+
+def _actual_position_size(inst_id: str, pos_side: str):
+    """成交后重读该方向实际持仓张数。查不到返回 None。
+    （2026-11-28 复查 H2：保护单和 state 必须用实际成交张数，不用计划张数。）"""
+    try:
+        data = okx_json("account", "positions", "--instId", inst_id)
+        entries = data if isinstance(data, list) else \
+            (data.get("data") or [] if isinstance(data, dict) else [])
+        for e in entries:
+            if e.get("posSide") == pos_side:
+                return parse_float(e.get("pos")) or 0.0
+    except Exception:
+        pass
+    return None
+
+
+def check_decision(d: dict, symbol: str, min_confidence: int):
+    """返回 (ok, reason)。不通过就跳过，绝不下单。"""
+    if d.get("symbol") not in (symbol, f"{symbol}-USDT", f"{symbol}-USDT-SWAP"):
+        return False, f"symbol={d.get('symbol')}，不是 {symbol}，跳过"
+    term = (d.get("stage2_terminal") or {}).get("outcome")
+    if term != "trade":
+        return False, f"terminal outcome={term}，不是 trade，跳过"
+    dec = d.get("stage2_decision") or {}
+    conf = dec.get("trade_confidence") or 0
+    if conf < min_confidence:
+        return False, f"trade_confidence={conf} < {min_confidence}，跳过"
+    if not parse_float(dec.get("entry_price")):
+        return False, "entry_price 缺失，跳过"
+    if not parse_float(dec.get("stop_loss_price")):
+        return False, "stop_loss_price 缺失，跳过"
+    if not parse_float(dec.get("take_profit_price")):
+        return False, "take_profit_price 缺失，跳过"
+    if dec.get("order_type") == "不下单":
+        return False, "order_type=不下单，跳过"
+    if dec.get("order_direction") not in ("做多", "做空", "long", "short"):
+        return False, f"order_direction={dec.get('order_direction')} 无法识别，跳过"
+    return True, "校验通过"
+
+
+def floor_lot(x: float, lot: float) -> float:
+    if lot <= 0:
+        return x
+    # 2026-11-28 复查 L2：加 1e-9 epsilon，0.3/0.1=2.999… 时不被少算一手。
+    return round(int(x / lot + 1e-9) * lot, 8)
+
+
+def size_from_margin(margin_usdt: float, lever: int, price: float,
+                     ct_val: float, lot_sz: float) -> float:
+    """保证金 -> 张数：张数 = 保证金×杠杆 / 价格 / 每张合约面值，向下取到 lot 倍数。"""
+    if not price or price <= 0 or not ct_val:
+        return 0.0
+    return floor_lot(margin_usdt * lever / price / ct_val, lot_sz)
+
+
+def split_tp(sz: float, tp1: float, tp2, lot_sz: float):
+    """止盈分批：TP1 平一半，TP2 平剩下一半。返回 [(price, sz), ...]。"""
+    if tp2 is None:
+        return [(tp1, sz)]
+    half = floor_lot(sz / 2.0, lot_sz)
+    if half <= 0:
+        return [(tp1, sz)]
+    return [(tp1, half), (tp2, round(sz - half, 8))]
+
+
+def build_fallback_cmds(inst_id: str, pos_side: str, sl: float, tp_levels):
+    """分批挂单被拒时的退路：TP1 / TP2 / SL 各一张条件单。"""
+    is_long = pos_side == "long"
+    side = "sell" if is_long else "buy"
+    cmds = []
+    for px, s in tp_levels:
+        cmds.append(["okx", "--profile", "live", "swap", "algo", "place",
+                     "--instId", inst_id, "--side", side,
+                     "--posSide", pos_side, "--ordType", "conditional",
+                     "--sz", str(s), "--tdMode", "isolated", "--reduceOnly",
+                     "--tpTriggerPx", str(px), "--tpOrdPx=-1"])
+    total = round(sum(s for _, s in tp_levels), 8)
+    cmds.append(["okx", "--profile", "live", "swap", "algo", "place",
+                 "--instId", inst_id, "--side", side,
+                 "--posSide", pos_side, "--ordType", "conditional",
+                 "--sz", str(total), "--tdMode", "isolated", "--reduceOnly",
+                 "--slTriggerPx", str(sl), "--slOrdPx=-1"])
+    return cmds
+
+
+def place_protection(inst_id: str, pos_side: str, sz: float, sl: float,
+                     tp1: float, tp2, lot_sz: float, execute: bool):
+    """挂保护单：三张条件单（TP1 / TP2 / SL 各一张）。返回 (ok, method)。
+    注意：OCO + --tpLevel 在 OKX 服务端报 51000（tpTriggerPx error），
+    conditional + tpLevel 会静默丢弃止盈腿（tpTriggerPx 为空，只剩止损），
+    所以分批止盈只能用三张条件单。dry-run 时只打印。"""
+    levels = split_tp(sz, tp1, tp2, lot_sz)
+    cmds = build_fallback_cmds(inst_id, pos_side, sl, levels)
+    for c in cmds:
+        print("保护单：", " ".join(c), flush=True)
+    if not execute:
+        return True, "dry-run"
+    for c in cmds:
+        if not run_cmd(c):
+            print("保护单挂单失败：", " ".join(c), flush=True)
+            return False, "failed"
+    # 复查（2026-11-28 复查）：run_cmd 只看进程退出码，OKX 拒单时 CLI 仍可能返回 0，
+    # 必须复查算法单确实存在，否则系统会误以为已保护。复查失败返回 False，防护下轮补挂。
+    try:
+        rows = okx_json("swap", "algo", "orders", "--instId", inst_id)
+        entries = rows if isinstance(rows, list) else \
+            (rows.get("data") or [] if isinstance(rows, dict) else [])
+        legs = [e for e in entries
+                if e.get("posSide") == pos_side
+                and (e.get("state") or "effective") in ("effective", "live")]
+        has_sl = any(parse_float(e.get("slTriggerPx")) for e in legs)
+        tp_legs = [e for e in legs if parse_float(e.get("tpTriggerPx"))]
+        if not has_sl or len(tp_legs) < (2 if tp2 else 1):
+            print("保护单复查：止损/止盈腿不全，视为挂单失败。", flush=True)
+            return False, "verify-failed"
+    except Exception as e:
+        print(f"保护单复查异常 {e}，视为挂单失败。", flush=True)
+        return False, "verify-failed"
+    return True, "conditional-x3"
+
+
+def round_tick(px: float, tick: float) -> float:
+    """价格按 tick 取整（向下取整方向由调用方在 PA 计划里定好，这里只修掉
+    超出 tick 精度的小数位，否则 OKX 会拒单；2026-11-28 动态选标的加入
+    XRP（0.0001）/ DOGE（0.00001）后必须有这一步）。"""
+    import math
+    if not px or tick <= 0:
+        return px
+    decimals = max(0, -int(math.floor(math.log10(tick)))) if tick < 1 else 0
+    return round(math.floor(px / tick + 1e-9) * tick, decimals)
+
+
+def plan_still_valid(is_long: bool, live: float, sl: float,
+                     tp1: float | None) -> tuple[bool, str]:
+    """市价执行的计划有效性校验（代替 1% 偏离规则）：现价必须在止损和 TP1 之间，
+    否则计划已经失效（跌破止损 / 涨过 TP1），不做。"""
+    if is_long:
+        if live <= sl:
+            return False, f"现价 {live} 已跌破止损 {sl}，计划失效"
+        if tp1 is not None and live >= tp1:
+            return False, f"现价 {live} 已越过 TP1 {tp1}，计划失效"
+    else:
+        if live >= sl:
+            return False, f"现价 {live} 已涨破止损 {sl}，计划失效"
+        if tp1 is not None and live <= tp1:
+            return False, f"现价 {live} 已跌破 TP1 {tp1}，计划失效"
+    return True, "计划有效"
+
+
+def build_commands(dec: dict, inst_id: str, long_margin: float,
+                   short_margin: float, ct_val: float, lot_sz: float,
+                   tick_sz: float = 0.01, force_market: bool = False,
+                   live_px: float | None = None,
+                   recompute_protection: bool = False,
+                   lev_mult: float = 1.0):
+    entry = round_tick(parse_float(dec.get("entry_price")), tick_sz)
+    is_long = dec.get("order_direction") in ("做多", "long")
+    sl = round_tick(parse_float(dec.get("stop_loss_price")), tick_sz)
+    tp = round_tick(parse_float(dec.get("take_profit_price")), tick_sz)
+    tp2 = round_tick(parse_float(dec.get("take_profit_price_2")), tick_sz)
+    # 市价执行（用户 2026-11-28 11:42 全员 5m + 市价执行）：实际入场就是现价，
+    # 杠杆和张数按现价到止损的距离算，state 里记的入场也用现价（实际成交价以 avgPx 为准）。
+    eff_entry = round_tick(live_px, tick_sz) if (force_market and live_px) else entry
+    if force_market and recompute_protection:
+        # 对冲市价执行（2026-11-28 13:40 优化）：对冲单的意义是立刻对冲，不是等回踩，
+        # 计划的止损止盈是按计划入场价算的，市价成交价一错位就失效（11:46 LINK 教训：
+        # 市价 9.226 成交，计划 TP1 9.224 只差 0.002，半仓立刻止盈出局）。
+        # 所以对冲单的保护单按实际成交价重算：风险取计划风险与 0.15% 下限的较大值，
+        # TP1 2:1、TP2 3:1。2026-11-29 用户定改：原来 0.3% 下限会把止盈推太远
+        # （计划风险 0.15% 时 TP1 到 0.6% 开外，够不着）；0.15% 与最小风险过滤
+        # MIN_RISK_PCT 一致，等于直接用计划风险，不再额外推远。
+        risk = max(abs(entry - sl), 0.0015 * eff_entry)
+        if is_long:
+            sl = round_tick(eff_entry - risk, tick_sz)
+            tp = round_tick(eff_entry + 2 * risk, tick_sz)
+            tp2 = round_tick(eff_entry + 3 * risk, tick_sz)
+        else:
+            sl = round_tick(eff_entry + risk, tick_sz)
+            tp = round_tick(eff_entry - 2 * risk, tick_sz)
+            tp2 = round_tick(eff_entry - 3 * risk, tick_sz)
+    lever = dynamic_leverage(is_long, eff_entry, sl, dec.get("trade_confidence"),
+                             mult=lev_mult)
+    margin = long_margin if is_long else short_margin
+    sz = size_from_margin(margin, int(lever), eff_entry, ct_val, lot_sz)
+    side = "buy" if is_long else "sell"
+    pos_side = "long" if is_long else "short"
+    ord_type = "market" if force_market else (
+        "limit" if dec.get("order_type") in ("限价单", "突破单") else "market")
+    cmds = []
+    cmds.append(["okx", "--profile", "live", "swap", "leverage",
+                 "--instId", inst_id, "--lever", lever,
+                 "--mgnMode", "isolated", "--posSide", pos_side])
+    cmd = ["okx", "--profile", "live", "swap", "place",
+           "--instId", inst_id, "--side", side, "--posSide", pos_side,
+           "--ordType", ord_type, "--sz", str(sz), "--tdMode", "isolated"]
+    if ord_type == "limit":
+        cmd += ["--px", str(entry)]
+    cmds.append(cmd)
+    return cmds, {"instId": inst_id, "side": side, "posSide": pos_side,
+                  "lever": lever, "margin_usdt": margin, "sz": sz,
+                  "entry_price": eff_entry, "stop_loss_price": sl,
+                  "take_profit_price": tp, "take_profit_price_2": tp2,
+                  "trade_confidence": dec.get("trade_confidence")}
+
+
+def run_cmd(cmd):
+    print("执行：", " ".join(cmd), flush=True)
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    print(r.stdout)
+    if r.stderr:
+        print(r.stderr, file=sys.stderr)
+    return r.returncode == 0
+
+
+def record_protection(detail: dict):
+    """保护单挂好后，把仓位保护信息写入 state，供每轮裸仓检查使用。"""
+    try:
+        state = json.loads(STATE_FILE.read_text(encoding="utf-8")) \
+            if STATE_FILE.exists() else {}
+    except Exception:
+        state = {}
+    positions = state.get("positions") or {}
+    key = f"{detail['instId']}|{detail['posSide']}"
+    positions[key] = {
+        "instId": detail["instId"], "posSide": detail["posSide"],
+        "sz": detail["sz"], "entry": detail["entry_price"],
+        "sl": detail["stop_loss_price"],
+        "tp1": detail["take_profit_price"],
+        "tp2": detail.get("take_profit_price_2"),
+        "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    state["positions"] = positions
+    STATE_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2),
+                          encoding="utf-8")
+
+
+def record_plan(detail: dict):
+    """下单时就把计划记入 state，供防护补挂时取用（2026-11-29 修复）。
+    之前只在成交挂保护单后才记 state，限价单两轮之间成交时，防护只能用
+    “最新决策”的价位——跟下单的计划完全是两回事，ETH 空单因此止盈被推远。
+    按订单记：键 = 标的|方向|入场价，入场价唯一对应一笔单；防护按入场价取用。"""
+    try:
+        state = json.loads(STATE_FILE.read_text(encoding="utf-8")) \
+            if STATE_FILE.exists() else {}
+    except Exception:
+        state = {}
+    plans = state.get("plans") or {}
+    key = f"{detail['instId']}|{detail['posSide']}|{detail['entry_price']}"
+    plans[key] = {
+        "instId": detail["instId"], "posSide": detail["posSide"],
+        "entry": detail["entry_price"],
+        "sl": detail["stop_loss_price"],
+        "tp1": detail["take_profit_price"],
+        "tp2": detail.get("take_profit_price_2"),
+        "placed_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    state["plans"] = plans
+    STATE_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2),
+                          encoding="utf-8")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--decision", required=True, help="decision_summary.json 路径")
+    ap.add_argument("--inst-id", default="SOXL-USDT-SWAP")
+    ap.add_argument("--symbol", default="SOXL")
+    ap.add_argument("--ct-val", type=float, default=1.0, help="每张合约面值（基础币）")
+    ap.add_argument("--lot-sz", type=float, default=0.01)
+    ap.add_argument("--tick-sz", type=float, default=0.01, help="最小价格变动单位，入场/止损/止盈按它取整")
+    ap.add_argument("--min-confidence", type=int, default=70)
+    ap.add_argument("--long-margin", type=float, default=10.0)
+    ap.add_argument("--short-margin", type=float, default=5.0)
+    ap.add_argument("--lev-mult", type=float, default=1.0,
+                    help="杠杆倍数（周期按趋势强弱×波动率算好传进来，默认 1.0；"
+                         "只调倍数，不改档位和上限 50x）")
+    ap.add_argument("--execute", action="store_true")
+    ap.add_argument("--confirm-live", action="store_true",
+                    help="二次确认：真的要下实盘单")
+    ap.add_argument("--allow-hedge", action="store_true",
+                    help="允许把仓位模式改成 hedge（同时持多空才需要）")
+    ap.add_argument("--force-market", action="store_true",
+                    help="市价执行（Tier 1/2a 用，用户 2026-11-28 11:42 定）："
+                         "不论 PA 计划是限价单还是突破单，一律按现价市价进场；"
+                         "杠杆按现价到止损的距离算；1% 偏离规则改成计划有效性校验")
+    ap.add_argument("--recompute-protection", action="store_true",
+                    help="对冲市价执行时按实际成交价重算保护单（2026-11-28 13:40 优化）："
+                         "只和 --force-market 联用；风险取计划风险与成交价 0.3% 的较大值，"
+                         "TP1 2:1、TP2 3:1；跳过计划有效性校验（计划价位已过期，保护单按成交价算）")
+    args = ap.parse_args()
+
+    execute = args.execute and args.confirm_live
+    if args.execute and not args.confirm_live:
+        print("只加了 --execute，没加 --confirm-live：按 dry-run 处理，不下单。", flush=True)
+    print("dry-run 模式：只打印命令，不下单。" if not execute
+          else f"⚠️  实盘执行模式：{args.inst_id}，逐仓。", flush=True)
+
+    d = json.loads(Path(args.decision).read_text(encoding="utf-8"))
+    ok, reason = check_decision(d, args.symbol, args.min_confidence)
+    dec = d.get("stage2_decision") or {}
+    print(f"{d.get('symbol')} {dec.get('order_direction')} "
+          f"{dec.get('order_type')} 信心={dec.get('trade_confidence')} -> {reason}",
+          flush=True)
+    if not ok:
+        return 0
+
+    if args.allow_hedge:
+        hedge_cmd = ["okx", "--profile", "live", "account", "set-position-mode",
+                     "--posMode", "hedge"]
+        print("仓位模式：", " ".join(hedge_cmd), flush=True)
+        if execute:
+            run_cmd(hedge_cmd)
+    else:
+        print("注意：未加 --allow-hedge，不改仓位模式。"
+              "若账户是净头寸模式，开反向单会先平掉同方向仓位。", flush=True)
+
+    # 市价执行要先拿实时价：杠杆/张数按现价到止损算，拿不到价就不做。
+    live_px = None
+    if args.force_market:
+        live_px = live_price(args.inst_id)
+        if live_px is None:
+            print("市价执行拿不到实时价，保守跳过，不下单。", flush=True)
+            return 0
+        print(f"市价执行：实时价 {live_px}（计划入场 {dec.get('entry_price')}）", flush=True)
+    cmds, detail = build_commands(dec, args.inst_id, args.long_margin,
+                                  args.short_margin, args.ct_val, args.lot_sz,
+                                  args.tick_sz, force_market=args.force_market,
+                                  live_px=live_px,
+                                  recompute_protection=args.recompute_protection,
+                                  lev_mult=args.lev_mult)
+    print("决策详情：", json.dumps(detail, ensure_ascii=False), flush=True)
+    if detail["sz"] <= 0:
+        print("算出的张数 <= 0（保证金相对价格太小），跳过，不下单。", flush=True)
+        return 0
+    if execute:
+        if args.force_market and not args.recompute_protection:
+            # 计划有效性校验（代替 1% 偏离规则）：现价必须在止损和 TP1 之间。
+            # 对冲重算模式跳过：保护单按成交价重算，计划价位是否过期不重要，
+            # 方向信号本身是本轮新鲜 PA 给的。
+            ok_v, why_v = plan_still_valid(
+                detail["posSide"] == "long", live_px,
+                detail["stop_loss_price"], detail["take_profit_price"])
+            print(f"计划有效性：{why_v}", flush=True)
+            if not ok_v:
+                print("计划已失效，跳过，不下单。", flush=True)
+                return 0
+        elif not args.force_market:
+            # 规则 6：拿 OKX 实时价核对，入场价偏离现价超过 1% 就跳过
+            px = live_price(args.inst_id)
+            entry = detail["entry_price"]
+            if px is None:
+                print("拿不到实时价，保守跳过，不下单。", flush=True)
+                return 0
+            dev = abs(entry - px) / px
+            print(f"实时价 {px}，入场价 {entry}，偏离 {dev:.2%}", flush=True)
+            if dev > 0.02:
+                print("偏离超过 2%，跳过，不下单。", flush=True)
+                return 0
+    for c in cmds:
+        print("OKX 命令：", " ".join(c), flush=True)
+    if execute:
+        # 顺序执行：设杠杆 -> 主单 ->（确认成交后）-> 保护单
+        # 主单若是限价单未成交，绝不挂保护单，否则可能在没有仓位的情况下挂出反向单
+        for i, c in enumerate(cmds):
+            ok_run = run_cmd(c)
+            if i == 0 and not ok_run:
+                # 2026-11-28 复查 M4：杠杆设置失败不能静默忽略，否则主单按
+                # 账户现有杠杆执行，实际保证金会被放大（计划 15x、实际 3x 时
+                # 40 USDT 的单实际占用 200 USDT）。设不上杠杆就不下单。
+                print("杠杆设置失败，停止，不下主单。", flush=True)
+                return 0
+            if i == 1:  # 主单刚下完
+                if not ok_run:
+                    print("主单下单失败，停止，不挂止盈止损。", flush=True)
+                    return 0
+                # 2026-11-29 修复：下单成功就记计划（不管 60 秒内成没成交），
+                # 否则限价单两轮之间成交时，防护没有原计划可取，只能用最新决策。
+                record_plan(detail)
+                print("下单计划已记入 trade_state.json（防护补挂时按入场价取用）。", flush=True)
+                if not position_exists(args.inst_id, detail["posSide"]):
+                    print("主单 60 秒内未成交，停止，不挂止盈止损。"
+                          "每轮的防护检查会在它成交后补挂保护单。", flush=True)
+                    return 0
+                print("主单已成交，继续挂保护单。", flush=True)
+        # 2026-11-28 复查 H2：保护单和 state 一律按实际成交张数，不按计划张数——
+        # 部分成交时按计划全量挂，TP 腿超额且永不纠正，state 的张数还会让保本/
+        # 时间止损误判。查不到实际张数时沿用计划张数，防护下轮会纠正。
+        actual_sz = _actual_position_size(args.inst_id, detail["posSide"])
+        if actual_sz is None:
+            print("成交后查不到持仓张数，保护单按计划张数挂，防护下轮会纠正。", flush=True)
+        else:
+            if abs(actual_sz - detail["sz"]) > 1e-9:
+                print(f"实际成交 {actual_sz} 张（计划 {detail['sz']} 张），"
+                      f"保护单按实际张数挂。", flush=True)
+            detail["sz"] = actual_sz
+        ok_prot, method = place_protection(
+            args.inst_id, detail["posSide"], detail["sz"],
+            detail["stop_loss_price"], detail["take_profit_price"],
+            detail.get("take_profit_price_2"), args.lot_sz, execute=True)
+        if ok_prot:
+            record_protection(detail)
+            print(f"保护单已挂（{method}），仓位信息已记入 trade_state.json。", flush=True)
+        else:
+            print("保护单挂单失败！仓位暂时没有止盈止损，"
+                  "每轮防护检查会重试补挂；请留意。", flush=True)
+    else:
+        place_protection(args.inst_id, detail["posSide"], detail["sz"],
+                         detail["stop_loss_price"], detail["take_profit_price"],
+                         detail.get("take_profit_price_2"), args.lot_sz,
+                         execute=False)
+        print("dry-run：未下单。确认无误后加 --execute --confirm-live 再跑。", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

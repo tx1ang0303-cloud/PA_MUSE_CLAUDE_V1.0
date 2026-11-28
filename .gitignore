@@ -1,0 +1,51 @@
+# okx-demo-setup 仓库的忽略规则（2026-11-29 审查新增）。
+# PA_Agent/.gitignore（原项目自带）如果存在会继续生效；下面把它的关键规则也带上 PA_Agent/ 前缀重复一遍，
+# 防止 VM 上的 PA_Agent 不是 git 克隆而来、没有那个文件。
+
+# ── 运行环境 ──
+.venv-pa/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# ── 运行时输出与状态：只留在 VM 上，不进仓库 ──
+/headless_out*/
+/auto_trade.log
+/auto_trade.log.*
+/auto_trade.lock
+/selection.json
+/*.jsonl
+/trade_records/
+# trade_guard / 桥接自己的状态文件名不确定：首次提交前用 git status 检查，看到就补在这里，例如：
+# /*_state.json
+*.bak
+*.bak_*
+*.orig
+*.tmp
+
+# ── PA_Agent 的运行数据（同原项目规则）──
+PA_Agent/logs/*
+!PA_Agent/logs/.gitkeep
+PA_Agent/records/**/*
+!PA_Agent/records/**/
+!PA_Agent/records/**/.gitkeep
+PA_Agent/experience/**/*
+!PA_Agent/experience/**/
+!PA_Agent/experience/**/.gitkeep
+PA_Agent/trade_records/*
+!PA_Agent/trade_records/.gitkeep
+
+# ── 密钥与本机配置：绝不能进仓库 ──
+.env
+.env.*
+*.pem
+*.key
+.okx/
+PA_Agent/config/settings.json*
+PA_Agent/config/settings.local.json*
+PA_Agent/config/secret.key*
+PA_Agent/config/feishu.json*
+PA_Agent/config/exception_state.json
+PA_Agent/config/tv_symbol_aliases.json

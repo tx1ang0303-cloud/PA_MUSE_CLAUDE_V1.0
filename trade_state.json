@@ -1,0 +1,67 @@
+{
+  "positions": {
+    "XRP-USDT-SWAP|short": {
+      "instId": "XRP-USDT-SWAP",
+      "posSide": "short",
+      "sz": 0.39,
+      "entry": 0.9461,
+      "sl": 0.946,
+      "tp1": 0.9401,
+      "tp2": 0.9371,
+      "updated_at": "2026-11-28 05:59:12",
+      "breakeven": true
+    },
+    "BTC-USDT-SWAP|short": {
+      "instId": "BTC-USDT-SWAP",
+      "posSide": "short",
+      "sz": 0.12,
+      "entry": 59388.4,
+      "sl": 59982.3,
+      "tp1": 58200.6,
+      "tp2": 57606.7,
+      "updated_at": "2026-11-28 15:54:43"
+    },
+    "SOL-USDT-SWAP|short": {
+      "instId": "SOL-USDT-SWAP",
+      "posSide": "short",
+      "sz": 23.39,
+      "entry": 70.52,
+      "sl": 70.52,
+      "tp1": 70.34,
+      "tp2": 70.16,
+      "updated_at": "2026-11-28 18:45:29",
+      "breakeven": true
+    },
+    "ETH-USDT-SWAP|short": {
+      "instId": "ETH-USDT-SWAP",
+      "posSide": "short",
+      "sz": 5.0,
+      "entry": 1648.8,
+      "sl": 1648.8,
+      "tp1": 1644.6,
+      "tp2": 1642.4,
+      "updated_at": "2026-11-28 18:50:48",
+      "breakeven": true
+    }
+  },
+  "plans": {
+    "SOL-USDT-SWAP|short|70.52": {
+      "instId": "SOL-USDT-SWAP",
+      "posSide": "short",
+      "entry": 70.52,
+      "sl": 70.63,
+      "tp1": 70.34,
+      "tp2": 70.16,
+      "placed_at": "2026-11-28 17:46:59"
+    },
+    "ETH-USDT-SWAP|short|1648.8": {
+      "instId": "ETH-USDT-SWAP",
+      "posSide": "short",
+      "entry": 1648.8,
+      "sl": 1651.3,
+      "tp1": 1644.6,
+      "tp2": 1642.4,
+      "placed_at": "2026-11-28 18:01:31"
+    }
+  }
+}

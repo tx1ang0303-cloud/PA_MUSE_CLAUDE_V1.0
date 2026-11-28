@@ -1,0 +1,96 @@
+"""杠杆趋势/波动率因子测试（用户 2026-11-28 20:45：按趋势强弱和波动率调杠杆，上限 50x）。
+覆盖：lev_multiplier（趋势因子 × 波动因子）、dynamic_leverage 的 mult 参数
+（先乘倍数、再按信心降档、最后封顶/保底）。
+运行：python3 -m pytest tests/test_leverage_factors.py -q
+或 python3 tests/test_leverage_factors.py
+"""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from auto_trade_cycle import lev_multiplier  # noqa: E402
+from pa_agent_bridge_live_soxl import dynamic_leverage  # noqa: E402
+
+
+def test_lev_multiplier_strong_trend_wide_stop():
+    # 顺势强趋势（偏离 1.5%）+ 止损 2.5 个 ATR -> 1.2 * 1.2 = 1.44
+    assert abs(lev_multiplier(True, 0.015, 0.002, 0.005) - 1.44) < 1e-9
+
+
+def test_lev_multiplier_moderate_trend():
+    # 顺势中等（0.7%）+ 止损 2.5 ATR -> 1.0 * 1.2 = 1.2
+    assert abs(lev_multiplier(True, 0.007, 0.002, 0.005) - 1.2) < 1e-9
+
+
+def test_lev_multiplier_weak_trend():
+    # 顺势弱（0.2%）+ 止损 2.5 ATR -> 0.9 * 1.2 = 1.08
+    assert abs(lev_multiplier(True, 0.002, 0.002, 0.005) - 1.08) < 1e-9
+
+
+def test_lev_multiplier_counter_trend():
+    # 逆势（弱，-0.2%）+ 止损 2.5 ATR -> 0.8 * 1.2 = 0.96
+    assert abs(lev_multiplier(True, -0.002, 0.002, 0.005) - 0.96) < 1e-9
+
+
+def test_lev_multiplier_tight_stop_vs_atr():
+    # 顺势强 + 止损 0.5 个 ATR（止损在噪音内）-> 1.2 * 0.8 = 0.96
+    assert abs(lev_multiplier(True, 0.015, 0.004, 0.002) - 0.96) < 1e-9
+
+
+def test_lev_multiplier_no_data():
+    # 趋势和波动率都无数据 -> 1.0（不调）
+    assert lev_multiplier(True, None, None, 0.005) == 1.0
+    # 只有趋势无数据时，波动因子仍生效（止损 2.5 个 ATR -> 1.0 * 1.2）
+    assert abs(lev_multiplier(False, None, 0.002, 0.005) - 1.2) < 1e-9
+
+
+def test_lev_multiplier_short_aligned():
+    # 做空 + 趋势向下（dist 为负）= 顺势；偏离 1.5% + 止损 2.5 ATR -> 1.44
+    assert abs(lev_multiplier(False, -0.015, 0.002, 0.005) - 1.44) < 1e-9
+
+
+def test_dynamic_leverage_mult_cap():
+    # 0.2% 多 50x，mult 1.44 -> 72，封顶 50
+    assert dynamic_leverage(True, 100.0, 99.8, 80, mult=1.44) == "50"
+
+
+def test_dynamic_leverage_mult_boost():
+    # 0.5% 多 15x * 1.44 = 21.6 -> 21
+    assert dynamic_leverage(True, 100.0, 99.5, 80, mult=1.44) == "21"
+
+
+def test_dynamic_leverage_mult_reduce():
+    # 0.5% 多 15x * 0.64 = 9.6 -> 9
+    assert dynamic_leverage(True, 100.0, 99.5, 80, mult=0.64) == "9"
+
+
+def test_dynamic_leverage_mult_floor():
+    # 4% 多 3x * 0.64 = 1.92 -> 保底 3
+    assert dynamic_leverage(True, 100.0, 96.0, 80, mult=0.64) == "3"
+
+
+def test_dynamic_leverage_mult_confidence():
+    # 0.5% 多 15x，mult 1.0，信心 <70 -> 15*0.7 = 10
+    assert dynamic_leverage(True, 100.0, 99.5, 60, mult=1.0) == "10"
+
+
+def test_dynamic_leverage_mult_default():
+    # 不传 mult 默认 1.0，与旧行为一致
+    assert dynamic_leverage(True, 100.0, 99.5, 80) == "15"
+    assert dynamic_leverage(False, 100.0, 99.5, 80) == "8"
+
+
+if __name__ == "__main__":
+    fns = [v for k, v in sorted(globals().items())
+           if k.startswith("test_") and callable(v)]
+    failed = 0
+    for fn in fns:
+        try:
+            fn()
+            print(f"PASS {fn.__name__}")
+        except AssertionError as e:
+            failed += 1
+            print(f"FAIL {fn.__name__}: {e}")
+    print(f"{len(fns) - failed}/{len(fns)} 通过")
+    raise SystemExit(1 if failed else 0)
