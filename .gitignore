@@ -49,3 +49,9 @@ PA_Agent/config/secret.key*
 PA_Agent/config/feishu.json*
 PA_Agent/config/exception_state.json
 PA_Agent/config/tv_symbol_aliases.json
+
+# ── 2026-11-29：基线里误提交的运行时文件，改为忽略 ──
+# trade_state.json：桥接/防护的实时持仓与挂单计划，运行中持续变化；
+# ops_crontab.txt：VM 上没有 crontab 命令，文件里只是一句报错。
+/trade_state.json
+/ops_crontab.txt
