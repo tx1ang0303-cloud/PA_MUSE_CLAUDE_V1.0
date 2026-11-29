@@ -35,7 +35,13 @@ RANGE_BARS = [
     (99.4, 99.9, 99.3, 99.8), (99.8, 100.3, 99.7, 100.2), (100.2, 100.5, 100.0, 100.1),
     (100.1, 100.3, 99.8, 99.9), (99.9, 100.2, 99.8, 100.1), (100.1, 100.25, 99.9, 100.0),
 ]
-FILLER = [(100.0, 100.2, 99.8, 100.0)] * 80   # 区间看最近 100 根（用户 2026-11-30 定），前面补平盘 K 线
+FILLER = [(100.0, 100.2, 99.8, 100.0)] * 8
+
+
+def _rows(last=None, blocks=4, shift=0.0, squeeze=1.0):
+    """区间看最近 100 根（用户 2026-11-30 定）：把 24 根的区间重复 4 次，横盘走满整个窗口；last 换掉 K1。"""
+    rows = [tuple(100 + shift + (x - 100) * squeeze for x in b) for b in RANGE_BARS] * blocks
+    return rows[:-1] + [last] if last else rows
 
 
 def _frame(oldest_first, atr=0.5, scale=1.0):
@@ -63,10 +69,11 @@ def pa(monkeypatch):
 
 
 def test_clean_range_gives_both_sides(pa):
-    res = br.decide_range(_frame(RANGE_BARS), 0.01)
+    res = br.decide_range(_frame(_rows()), 0.01)
     assert res["outcome"] == "trade" and res["kind"] == "range" and res["plan"] is None
     assert (res["range"]["high"], res["range"]["low"]) == (101.0, 99.0)
-    assert (res["range"]["touches_high"], res["range"]["touches_low"]) == (4, 3)
+    assert res["range"]["touches_high"] >= 2 and res["range"]["touches_low"] >= 2
+    assert all(res["range"]["spread"].values())                     # 前后半段上下沿都碰过
     lg, sh = res["plans"]["long"], res["plans"]["short"]
     # 入场在边缘往里 15%、止损在边缘外 20%、TP1 中线、TP2 = 对面的挂单价（反手价）
     assert (lg["entry_price"], lg["stop_loss_price"], lg["take_profit_price"], lg["take_profit_price_2"]) \
@@ -80,45 +87,50 @@ def test_clean_range_gives_both_sides(pa):
 
 def test_weak_always_in_is_still_a_range_but_strong_is_not(pa):
     pa["ai"], pa["ai_reason"] = "AIL", "判定为AIL（近端）"
-    assert br.decide_range(_frame(RANGE_BARS), 0.01)["outcome"] == "trade"
+    assert br.decide_range(_frame(_rows()), 0.01)["outcome"] == "trade"
     pa["ai_reason"] = "判定为AIL（结构确认，强AIL）"
-    res = br.decide_range(_frame(RANGE_BARS), 0.01)
+    res = br.decide_range(_frame(_rows()), 0.01)
     assert res["outcome"] == "wait" and "强 AIL" in res["reason"]
 
 
 def test_barbwire_and_narrow_and_untested_ranges_wait(pa):
     pa["barbwire"] = True
-    assert "铁丝网" in br.decide_range(_frame(RANGE_BARS), 0.01)["reason"]
+    assert "铁丝网" in br.decide_range(_frame(_rows()), 0.01)["reason"]
     pa["barbwire"] = False
-    res = br.decide_range(_frame(RANGE_BARS, atr=1.5), 0.01)          # 高度 2.0 只有 1.3 个 ATR
+    res = br.decide_range(_frame(_rows(), atr=1.5), 0.01)          # 高度 2.0 只有 1.3 个 ATR
     assert res["outcome"] == "wait" and "太窄" in res["reason"]
-    stair = [(99.0 + i * 0.08 + 0.2, 99.0 + i * 0.08 + 0.4, 99.0 + i * 0.08, 99.0 + i * 0.08 + 0.2)
-             for i in range(24)]                                         # 一路走高：没有来回碰边
+    stair = [(99.0 + i * 0.02 + 0.2, 99.0 + i * 0.02 + 0.4, 99.0 + i * 0.02, 99.0 + i * 0.02 + 0.2)
+             for i in range(100)]                                        # 一路走高：没有来回碰边
     res = br.decide_range(_frame(stair), 0.01)
     assert res["outcome"] == "wait" and "还没走出来" in res["reason"]
 
 
 def test_k1_closing_outside_waits(pa):
-    bars = RANGE_BARS[:-1] + [(100.8, 101.4, 100.7, 101.3)]
-    res = br.decide_range(_frame(bars), 0.01)
+    res = br.decide_range(_frame(_rows(last=(100.8, 101.4, 100.7, 101.3))), 0.01)
     assert res["outcome"] == "wait" and "区间之外" in res["reason"]
 
 
 def test_price_past_one_entry_keeps_only_the_other_side(pa):
-    bars = RANGE_BARS[:-1] + [(99.5, 99.6, 99.2, 99.25)]               # 现价已在多单挂单价 99.3 下方
-    res = br.decide_range(_frame(bars), 0.01)
+    res = br.decide_range(_frame(_rows(last=(99.5, 99.6, 99.2, 99.25))), 0.01)   # 现价已在多单挂单价 99.3 下方
     assert res["outcome"] == "trade" and list(res["plans"]) == ["short"]
     assert "本轮不挂多单" in res["reason"]
 
 
 @pytest.mark.parametrize("scale, word", [(0.25, "止损"), (0.45, "期望")])
 def test_range_too_small_for_costs_rejects(pa, scale, word):
-    res = br.decide_range(_frame(RANGE_BARS, scale=scale), 0.01)
+    res = br.decide_range(_frame(_rows(), scale=scale), 0.01)
     assert res["outcome"] == "reject" and word in res["reason"] and not res["plans"]
 
 
+def test_trend_inside_the_window_is_not_a_range(pa):
+    # 前半段在 99–100 来回、后半段在 100–101 来回：上下沿都碰过两次以上，但下沿只在前半段、上沿只在后半段
+    rows = _rows(blocks=2, shift=-0.5, squeeze=0.5) + _rows(blocks=2, shift=0.5, squeeze=0.5)
+    res = br.decide_range(_frame(rows), 0.01)
+    assert res["outcome"] == "wait" and "没有横盘走满" in res["reason"]
+
+
 def test_not_enough_bars_waits(pa):
-    short = KlineFrame(symbol="SOXL", timeframe="5m", bars=_frame(RANGE_BARS).bars[:100],
+    short = KlineFrame(symbol="SOXL", timeframe="5m", bars=_frame(_rows()).bars[:100],
                        indicators=IndicatorBundle(ema20=(100.0,) * 100, atr14=(0.5,) * 100), snapshot_ts_local_ms=1)
     assert br.RANGE_LOOKBACK == 100
     assert br.decide_range(short, 0.01)["outcome"] == "wait"
