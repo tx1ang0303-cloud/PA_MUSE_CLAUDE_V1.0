@@ -53,7 +53,9 @@ def test_no_order_keeps_model_confidence_reasoning():
 
 def test_cost_guidance_block_has_concrete_numbers():
     text = PromptAssembler._render_cost_guidance(_frame(59337.0))
-    assert "59.34" in text            # 往返成本 = 59337 × 0.1%
+    assert "29.67" in text            # 盈利出场成本 = 59337 × 0.05%（r2.4 起分两侧）
+    assert "53.4" in text             # 亏损出场成本 = 59337 × 0.09%
+    assert "c赢≈0.17" in text and "c亏≈0.30" in text
     assert "至少 178" in text         # 最小止损 = 59337 × 0.3%
     assert "356" in text              # 两倍最小止损的示例
     assert PromptAssembler._render_cost_guidance(SimpleNamespace(bars=())) == ""
@@ -71,7 +73,7 @@ def test_tight_stop_rejected_with_clear_reason(monkeypatch):
             "take_profit_price_2": 59250.0, "estimated_win_rate": 53}
     errors = tm.validate_order_trade_metrics(plan, apply_rr_cap_adjustment=False)
     assert errors and errors[0].startswith("decision prices: stop distance 0.05%")
-    assert "1.9R" in errors[0]
+    assert "1.7R" in errors[0]        # 亏损成本 0.09% ÷ 止损 0.052%（r2.4 前按 0.1% 是 1.9R）
 
 
 def test_tight_stop_not_checked_without_costs_flag(monkeypatch):

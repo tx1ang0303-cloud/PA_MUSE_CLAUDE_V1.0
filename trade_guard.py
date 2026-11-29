@@ -2,9 +2,9 @@
 """每轮防护检查（防裸奔 + 熔断），供 auto_trade_cycle.py 调用。
 
 1. 清过期挂单：未成交的限价单，超过 120 分钟没成交，或价格偏离现价 >2%，就撤掉，
-   防止下一轮新信号来了、旧单按过时价格成交。
-2. 裸仓补保护单：持仓没有对应的算法单（止盈止损）时，按 state 里记的 SL/TP1/TP2
-   补挂分批止盈 OCO；state 里没有就用下单时记的计划（按入场价取用）；
+   防止下一轮新信号来了、旧单按过时价格成交。止盈限价挂单（平仓方向）不算，不撤（r2.4）。
+2. 裸仓补保护单：持仓缺止损条件单或缺止盈（r2.4 起止盈是限价挂单，也认条件单）时，按 state 里记的
+   SL/TP1/TP2 只补缺的腿（止盈先挂限价，挂不上退回条件单）；state 里没有就用下单时记的计划（按入场价取用）；
    再没有就用 Tier 2b 计划文件；最后用现价 ±1% 止损 / ±2% TP1 / ±3% TP2
    （多/空反向）兜底，宁可紧一点也不裸奔。2026-11-29：不再用“最新决策”
    文件取价位——它每 15 分钟变一次，不能用来保护已有仓位。
@@ -152,9 +152,12 @@ def cancel_stale_orders(inst_id: str, log) -> list[str]:
     if orders is None:
         log(f"[{inst_id}] 查挂单失败，跳过本轮清挂单检查。")
         return []
+    from pa_agent_bridge_live_soxl import is_close_order
     for o in orders:
         if (o.get("ordType") or "") not in ("limit", "post_only"):
             continue
+        if is_close_order(o):
+            continue  # 止盈限价挂单（平仓方向，r2.4）不是过期入场单，不撤；它跟着持仓，由对账清理
         ord_id = o.get("ordId") or o.get("ord_id")
         if not ord_id:
             continue
@@ -188,10 +191,16 @@ def attach_missing_oco(inst_id: str, lot_sz: float, log,
     最新决策不能用来保护已有仓位，见函数内注释。"""
     import sys
     sys.path.insert(0, str(BASE))
-    from pa_agent_bridge_live_soxl import (run_cmd, split_tp, round_tick)
+    from pa_agent_bridge_live_soxl import (run_cmd, split_tp, round_tick, place_tp_legs,
+                                           tp_limit_orders, build_sl_algo_cmd)
     algos = active_algos(inst_id)
     if algos is None:
         log(f"[{inst_id}] 查算法单失败，跳过本轮裸仓检查。")
+        return []
+    # r2.4：止盈可能是限价挂单（不在算法单里），要一起查；查不到就整轮跳过，绝不重复挂
+    orders_all = _ok_rows(_okx_json("swap", "orders", "--instId", inst_id))
+    if orders_all is None:
+        log(f"[{inst_id}] 查挂单失败，跳过本轮裸仓检查。")
         return []
     positions = open_positions(inst_id)
     if positions is None:
@@ -251,7 +260,8 @@ def attach_missing_oco(inst_id: str, lot_sz: float, log,
         side = p["posSide"]
         side_algos = [a for a in algos if a.get("posSide") == side]
         has_sl = any(_f(a.get("slTriggerPx")) for a in side_algos)
-        has_tp = any(_f(a.get("tpTriggerPx")) for a in side_algos)
+        has_tp = any(_f(a.get("tpTriggerPx")) for a in side_algos) \
+            or bool(tp_limit_orders(orders_all, side))
         if has_sl and has_tp:
             continue
         key = f"{inst_id}|{side}"
@@ -304,43 +314,31 @@ def attach_missing_oco(inst_id: str, lot_sz: float, log,
         sl = round_tick(sl, tick_sz)
         tp1 = round_tick(tp1, tick_sz)
         tp2 = round_tick(tp2, tick_sz) if tp2 else None
-        side_dir = "sell" if side == "long" else "buy"
-        cmds = []
-        if not has_sl:
-            cmds.append(["okx", "--profile", "live", "swap", "algo", "place",
-                         "--instId", inst_id, "--side", side_dir, "--posSide", side,
-                         "--ordType", "conditional", "--sz", str(p["pos"]),
-                         "--tdMode", "isolated", "--reduceOnly",
-                         "--slTriggerPx", str(sl), "--slOrdPx=-1"])
-        if not has_tp:
-            for px, s in split_tp(p["pos"], tp1, tp2, lot_sz):
-                cmds.append(["okx", "--profile", "live", "swap", "algo", "place",
-                             "--instId", inst_id, "--side", side_dir, "--posSide", side,
-                             "--ordType", "conditional", "--sz", str(s),
-                             "--tdMode", "isolated", "--reduceOnly",
-                             "--tpTriggerPx", str(px), "--tpOrdPx=-1"])
         missing = ("止损" if not has_sl else "") + ("止盈" if not has_tp else "")
         log(f"[{inst_id}] {side} 仓 {p['pos']} 张缺{missing}腿，按{src}补挂 "
             f"SL {sl} / TP1 {tp1} / TP2 {tp2}")
-        # 逐条执行：不用 all(...)——它会在第一条失败时短路，剩下的腿永远不挂。
-        results = [run_cmd(c) for c in cmds]
-        ok = all(results)
-        if ok:
+        # 先补止损（条件单市价），再补止盈（r2.4：限价挂单，挂不上的腿退回条件单；place_tp_legs 自己复查）。
+        # 止损失败也照样去补止盈：两条腿互不依赖，不能因为一条失败就让另一条也空着。
+        ok_sl_cmd = run_cmd(build_sl_algo_cmd(inst_id, side, sl, p["pos"])) if not has_sl else True
+        ok_tp_place, tp_how = (True, "")
+        if not has_tp:
+            ok_tp_place, tp_how = place_tp_legs(inst_id, side, split_tp(p["pos"], tp1, tp2, lot_sz),
+                                                tick_sz)
+            log(f"[{inst_id}] {side} 仓止盈补挂：{tp_how}")
+        ok = ok_sl_cmd and ok_tp_place
+        if ok and not has_sl:
             # 复查：run_cmd 只看进程退出码，OKX 拒单时 CLI 仍可能返回 0，
             # 必须复查算法单确实存在，否则 state 会误记为已保护。
             after = active_algos(inst_id)
             if after is None:
-                log(f"[{inst_id}] 补挂后查算法单失败，无法确认保护单是否挂上，本轮不记为已修复。")
+                log(f"[{inst_id}] 补挂后查算法单失败，无法确认止损是否挂上，本轮不记为已修复。")
                 ok = False
-            else:
-                legs = [a for a in after if a.get("posSide") == side]
-                ok_sl = has_sl or any(_f(a.get("slTriggerPx")) for a in legs)
-                tp_legs = [a for a in legs if _f(a.get("tpTriggerPx"))]
-                ok_tp = has_tp or (len(tp_legs) >= (2 if tp2 else 1))
-                if not (ok_sl and ok_tp):
-                    log(f"[{inst_id}] 补挂后复查：止损腿{'在' if ok_sl else '缺'}、"
-                        f"止盈腿{'在' if ok_tp else '缺'}，疑似 OKX 拒单，下轮重试。")
-                    ok = False
+            elif not any(_f(a.get("slTriggerPx")) for a in after if a.get("posSide") == side):
+                log(f"[{inst_id}] 补挂后复查：止损腿缺，疑似 OKX 拒单，下轮重试。")
+                ok = False
+        elif not ok:
+            log(f"[{inst_id}] 补挂后复查：止损{'在' if ok_sl_cmd else '缺'}、"
+                f"止盈{'在' if ok_tp_place else '缺'}，下轮重试。")
         if ok:
             fixed.append(side)
             saved[key] = {"instId": inst_id, "posSide": side, "sz": p["pos"],
@@ -401,6 +399,29 @@ def reconcile_algos(inst_id: str, log, lot_sz: float | None = None):
     if algos is None:
         log(f"[{inst_id}] 查算法单失败，跳过本轮保护单对账。")
         return
+    from pa_agent_bridge_live_soxl import tp_limit_orders, place_tp_legs
+    # r2.4：止盈限价挂单不在算法单里，要单独对账。查不到挂单时只跳过挂单这部分，算法单照常对账。
+    orders_all = _ok_rows(_okx_json("swap", "orders", "--instId", inst_id))
+    if orders_all is None:
+        log(f"[{inst_id}] 查挂单失败，本轮不对账止盈挂单（算法单照常）。")
+    cancelled_ids = set()
+    if orders_all is not None:
+        for side_any in ("long", "short"):
+            for o in tp_limit_orders(orders_all, side_any):
+                why = None
+                if side_any not in positions:
+                    why = f"{side_any} 已无持仓"
+                else:
+                    o_time, p_time = _f(o.get("cTime")), _f(positions[side_any].get("cTime"))
+                    if o_time and p_time and o_time < p_time:
+                        why = f"{side_any} 已是新仓，挂单早于开仓时间"
+                if why:
+                    ok, out = _okx("swap", "cancel", inst_id, "--ordId", str(o.get("ordId")))
+                    if ok:
+                        cancelled_ids.add(str(o.get("ordId")))
+                        log(f"[{inst_id}] 撤孤儿止盈挂单 {o.get('ordId')} @ {o.get('px')}（{why}）")
+                    else:
+                        log(f"[{inst_id}] 撤孤儿止盈挂单失败 {o.get('ordId')}：{out[-200:]}")
     for a in algos:
         side = a.get("posSide")
         if side not in positions:
@@ -444,6 +465,37 @@ def reconcile_algos(inst_id: str, log, lot_sz: float | None = None):
                     log(f"[{inst_id}] 止损单 {a.get('algoId')} 张数 {cur} -> {p['pos']}（跟随持仓）")
                 else:
                     log(f"[{inst_id}] 止损单改张数失败 {a.get('algoId')}：{out[-200:]}")
+        # r2.4：止盈是限价挂单时，按“止盈腿合计剩余张数 = 持仓张数”对账。限价单会部分成交，
+        # 不能像条件单那样逐腿按一半改；合计对不上（持仓因分批成交长大、或被别的单减小）才整体重挂：
+        # 撤掉这一方向的全部止盈腿（限价和条件单），按原价位用当前持仓重新分两腿挂。
+        lim = []
+        if orders_all is not None and lot_sz:
+            lim = [o for o in tp_limit_orders(orders_all, side)
+                   if str(o.get("ordId")) not in cancelled_ids]
+        if lim:
+            tp_algos = [x for x in algos_now if x.get("posSide") == side and _f(x.get("tpTriggerPx"))]
+            remaining = sum(max(0.0, (_f(o.get("sz")) or 0) - (_f(o.get("accFillSz")) or 0)) for o in lim) \
+                + sum(_f(x.get("sz")) or 0 for x in tp_algos)
+            if abs(remaining - p["pos"]) > max(lot_sz * 0.5, 1e-9):
+                prices = sorted({_f(o.get("px")) for o in lim if _f(o.get("px"))}
+                                | {_f(x.get("tpTriggerPx")) for x in tp_algos},
+                                reverse=(side == "short"))  # TP1 在前（离入场近的价格）
+                log(f"[{inst_id}] {side} 仓止盈腿合计 {remaining} 张、持仓 {p['pos']} 张，按原价位 {prices[:2]} 重挂。")
+                cancelled_all = True
+                for o in lim:
+                    ok, out = _okx("swap", "cancel", inst_id, "--ordId", str(o.get("ordId")))
+                    cancelled_all = cancelled_all and ok
+                for x in tp_algos:
+                    ok, out = _okx("swap", "algo", "cancel", "--instId", inst_id, "--algoId", str(x.get("algoId")))
+                    cancelled_all = cancelled_all and ok
+                if cancelled_all and prices:
+                    from pa_agent_bridge_live_soxl import split_tp as _split_tp
+                    levels = _split_tp(p["pos"], prices[0], prices[1] if len(prices) > 1 else None, lot_sz)
+                    ok_tp, how = place_tp_legs(inst_id, side, levels)
+                    log(f"[{inst_id}] {side} 仓止盈重挂：{how if ok_tp else '未完成，下轮裸仓检查补挂'}")
+                elif not cancelled_all:
+                    log(f"[{inst_id}] {side} 仓止盈腿撤单有失败，本轮不重挂，下轮再对账。")
+            continue  # 有限价止盈腿时不走下面条件单的逐腿跟随
         # TP 腿张数跟随（2026-11-28 复查 H2）：TP1 = 当前持仓一半，TP2 = 剩下的一半；
         # 只剩一条 TP 腿时（TP1 已成交）把它改成全部剩余持仓。TP 腿价格不动，只改张数。
         if lot_sz:

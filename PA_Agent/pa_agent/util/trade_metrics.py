@@ -239,11 +239,18 @@ def adjust_decision_stop_for_tp1_rr_cap(
     return True
 
 
-# 往返交易成本（手续费 + 滑点）占入场价的比例（2026-11-29 审查）。
-# OKX 永续普通费率约 maker 0.02% / taker 0.05%：限价入场 + 止损/止盈触发市价出场约 0.07%，
-# 加滑点按 0.1% 计。提示词（decision_stance 的信心标尺与 10.3、prompt_assembler 的 10.3、
-# 二元决策.txt 的 10.3）写的也是「入场价×0.1%」，改这里要同步改提示词（有测试检查）。
-ROUND_TRIP_COST_PCT = 0.001
+# 往返交易成本（手续费 + 滑点）占入场价的比例，按盈利、亏损两种出场分开算（2026-11-29 r2.4，
+# 用户批准止盈改挂单）。OKX 永续普通费率 maker 0.02% / taker 0.05%，实测往返两档 0.07% / 0.10%：
+#   盈利出场：限价入场 0.02% + 止盈限价挂单 0.02%；TP1 后剩下一半可能保本止损（市价），
+#            挂单偶尔挂不上会退回市价止盈，再留余量 → 0.05%
+#   亏损出场：限价入场 0.02% + 止损触发市价 0.05% + 滑点约 0.02% → 0.09%
+# 方程：胜率×(回报 − 盈利成本) > 败率×(风险 + 亏损成本)。r2.4 之前两边都按 0.1% 扣（止盈也是市价）。
+# 提示词（decision_stance 的信心标尺④与 10.3、prompt_assembler 的 10.3 与成本块、二元决策.txt 的 10.3）
+# 写的是同样的两个数字，改这里要同步改提示词（有测试检查）。
+COST_WIN_PCT = 0.0005
+COST_LOSS_PCT = 0.0009
+# 旧名字保留：等于亏损一侧的成本（最小止损的提示、旧调用方用它）。
+ROUND_TRIP_COST_PCT = COST_LOSS_PCT
 # 最小止损距离占入场价的比例（2026-11-29 r2.1）。往返成本约 0.1%，止损 0.3% 时成本约占 0.33R；
 # 实测 r2 上线后被否的三单止损只有 0.05%–0.16%，成本是风险的 0.6–2.2 倍。
 # 必须与 auto_trade_cycle.MIN_RISK_PCT 一致（顶层 tests/ 有测试检查）；提示词里的具体数字由
@@ -260,7 +267,9 @@ def equation_costs_enabled() -> bool:
 
 
 def round_trip_cost(entry: object) -> float:
-    """Round-trip trading cost in price units for one unit at *entry* (0 if invalid)."""
+    """Round-trip trading cost in price units for one unit at *entry* (0 if invalid).
+
+    This is the loss-side cost (stop exit); see trade_costs() for both sides."""
     try:
         e = float(entry)
     except (TypeError, ValueError):
@@ -270,25 +279,36 @@ def round_trip_cost(entry: object) -> float:
     return e * ROUND_TRIP_COST_PCT
 
 
+def trade_costs(entry: object) -> tuple[float, float]:
+    """(win-side cost, loss-side cost) in price units at *entry*; (0, 0) if invalid."""
+    loss = round_trip_cost(entry)
+    if loss <= 0:
+        return 0.0, 0.0
+    return loss * COST_WIN_PCT / COST_LOSS_PCT, loss
+
+
 def passes_trader_equation(
     win_rate_pct: float,
     risk: float,
     reward: float,
     cost: float = 0.0,
+    cost_loss: float | None = None,
 ) -> bool:
-    """Brooks equation: win_rate × (reward − cost) > (1 − win_rate) × (risk + cost).
+    """Brooks equation net of costs: win_rate × (reward − cost) > (1 − win_rate) × (risk + cost_loss).
 
-    *cost* is the round-trip trading cost in the same price units as risk/reward;
-    the default 0 keeps the original gross equation for existing callers.
+    *cost* is the round-trip cost of a winning trade and *cost_loss* that of a losing trade, in the
+    same price units as risk/reward (cost_loss defaults to *cost*). The default 0 keeps the original
+    gross equation for existing callers.
     """
     if risk <= 0 or reward <= 0:
         return False
     cost = max(0.0, float(cost or 0.0))
+    cost_loss = cost if cost_loss is None else max(0.0, float(cost_loss or 0.0))
     net_reward = reward - cost
     if net_reward <= 0:
         return False
     p = max(0.0, min(100.0, float(win_rate_pct))) / 100.0
-    return p * net_reward > (1.0 - p) * (risk + cost)
+    return p * net_reward > (1.0 - p) * (risk + cost_loss)
 
 
 def _parse_win_rate(value: object) -> float | None:
@@ -522,22 +542,23 @@ def validate_order_trade_metrics(
         if stop_pct is not None and stop_pct < MIN_STOP_DISTANCE_PCT - 1e-12:
             errors.append(
                 f"decision prices: stop distance {stop_pct:.2%} of entry is below minimum "
-                f"{MIN_STOP_DISTANCE_PCT:.2%} (round-trip cost ~{ROUND_TRIP_COST_PCT:.1%} would eat "
+                f"{MIN_STOP_DISTANCE_PCT:.2%} (round-trip cost ~{ROUND_TRIP_COST_PCT:.2%} would eat "
                 f"{ROUND_TRIP_COST_PCT / stop_pct:.1f}R); use a structural stop at least "
                 f"{MIN_STOP_DISTANCE_PCT:.2%} away or set order_type=不下单 with 10.3=否"
             )
 
     win_rate = _parse_win_rate(decision.get("estimated_win_rate"))
-    cost = round_trip_cost(entry) if costs_on else 0.0
+    cost, cost_loss = trade_costs(entry) if costs_on else (0.0, 0.0)
     if win_rate is None:
         errors.append(
             "decision.estimated_win_rate: required integer 0–100 when placing an order"
         )
-    elif not passes_trader_equation(win_rate, risk, reward, cost):
-        ev = win_rate / 100.0 * (reward - cost) - (1.0 - win_rate / 100.0) * (risk + cost)
+    elif not passes_trader_equation(win_rate, risk, reward, cost, cost_loss):
+        ev = win_rate / 100.0 * (reward - cost) - (1.0 - win_rate / 100.0) * (risk + cost_loss)
         cost_note = (
-            f" after ~{ROUND_TRIP_COST_PCT:.1%} round-trip cost (cost={cost:.4g})"
-            if cost > 0 else ""
+            f" after ~{COST_WIN_PCT:.2%}/{COST_LOSS_PCT:.2%} round-trip cost on win/loss "
+            f"(cost={cost:.4g}/{cost_loss:.4g})"
+            if cost_loss > 0 else ""
         )
         errors.append(
             f"decision prices: trader equation fails at {win_rate:.0f}% win rate{cost_note} "

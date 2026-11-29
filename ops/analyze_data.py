@@ -40,6 +40,7 @@ DEFAULT_CT_VAL = {"BTC": 0.01, "ETH": 0.1, "SOL": 1.0, "XRP": 100.0, "DOGE": 100
                   "LINK": 1.0, "AVAX": 1.0}
 DEFAULT_CONSTANTS = {
     "CONFIG_VERSION": None, "ROUND_TRIP_COST_PCT": 0.001, "MIN_STOP_DISTANCE_PCT": 0.003,
+    "COST_WIN_PCT": None, "COST_LOSS_PCT": None,
     "MIN_CONFIDENCE": 60, "TIER2_MIN_CONFIDENCE": 50, "PA_SKIP_ATR_PCT": 0.0015,
     "STALE_MINUTES": 120, "TIME_STOP_HOURS": 8, "US_CALENDAR_LAST_DATE": None,
 }
@@ -66,6 +67,8 @@ FUNNEL = [
     ("影子单记录", r"Tier 2b 影子模式"),
     ("下单成功", r"placed: .*\(OK\)"),
     ("限价未成交撤单", r"秒内未成交"),
+    ("止盈挂单挂上", r"止盈限价挂单已挂上"),          # r2.4：桥接输出（周期日志里的“桥接执行输出”）
+    ("止盈退回条件单", r"止盈退回条件单"),
     ("熔断", r"周期结束（熔断"),
     ("okx CLI 重装", r"okx CLI 缺失"),
     ("异常", r"Traceback|异常："),
@@ -196,6 +199,9 @@ def read_repo(repo) -> dict:
             if isinstance(s, dict) and s.get("symbol") and _f(s.get("ct_val")):
                 ct_val[s["symbol"]] = float(s["ct_val"])
         target = _read_json(repo / "ops" / "deploy_target.json")
+    # r2.4 之前没有分盈亏两侧的成本：两侧都按 ROUND_TRIP_COST_PCT
+    consts["COST_WIN_PCT"] = consts.get("COST_WIN_PCT") or consts["ROUND_TRIP_COST_PCT"]
+    consts["COST_LOSS_PCT"] = consts.get("COST_LOSS_PCT") or consts["ROUND_TRIP_COST_PCT"]
     return {"constants": consts, "ct_val": ct_val, "deploy_target": target}
 
 
@@ -586,6 +592,9 @@ def position_stats(items: list) -> dict:
     rates = [m["fee_rate"] for m in items if m["fee_rate"] is not None]
     out["fee_rate_maker_share"] = (round(sum(1 for r in rates if r < 0.00085) / len(rates), 4)
                                    if rates else None)
+    # r2.4 起止盈是挂单：挂单进、挂单出 ≈0.04%
+    out["fee_rate_maker_maker_share"] = (round(sum(1 for r in rates if r < 0.00055) / len(rates), 4)
+                                         if rates else None)
     linked = [m for m in items if m.get("net_r") is not None]
     out["linked"] = len(linked)
     if linked:
@@ -611,7 +620,8 @@ def position_stats(items: list) -> dict:
 
 
 def replay_plan(plan: dict, start_ms: float, bars: list, cost_pct: float,
-                fill_bars: int = 24, hold_bars: int = 96) -> dict:
+                fill_bars: int = 24, hold_bars: int = 96, cost_loss_pct: float | None = None) -> dict:
+    """cost_pct 是盈利出场的往返成本，cost_loss_pct 是亏损出场的（不给就与 cost_pct 相同）。"""
     entry, stop, tp = (_f(plan.get(k)) for k in ("entry_price", "stop_loss_price", "take_profit_price"))
     is_long = plan.get("order_direction") in ("做多", "long")
     if None in (entry, stop, tp) or entry <= 0 or entry == stop:
@@ -626,17 +636,18 @@ def replay_plan(plan: dict, start_ms: float, bars: list, cost_pct: float,
     if fill is None:
         return {"result": "未成交" if len(after) >= fill_bars else "数据不足"}
     cost_r = entry * cost_pct / risk
+    loss_r = entry * (cost_pct if cost_loss_pct is None else cost_loss_pct) / risk
     seg = after[fill:fill + hold_bars]
     for j, b in enumerate(seg):
         if (b[3] <= stop) if is_long else (b[2] >= stop):
-            return {"result": "止损", "r": round(-1 - cost_r, 3)}
+            return {"result": "止损", "r": round(-1 - loss_r, 3)}
         if j > 0 and ((b[2] >= tp) if is_long else (b[3] <= tp)):   # 成交那根不算止盈（先后不明）
             return {"result": "止盈", "r": round(abs(tp - entry) / risk - cost_r, 3)}
     if len(seg) < hold_bars:
         return {"result": "数据不足"}
     last = seg[-1][4]
     move = (last - entry) if is_long else (entry - last)
-    return {"result": "到时平仓", "r": round(move / risk - cost_r, 3)}
+    return {"result": "到时平仓", "r": round(move / risk - loss_r, 3)}
 
 
 def shadow_stats(shadow: list, candles: dict, consts: dict) -> dict:
@@ -650,7 +661,8 @@ def shadow_stats(shadow: list, candles: dict, consts: dict) -> dict:
             res["无时间戳（r2.3 前）"] += 1
             continue
         out = replay_plan(row.get("plan") or {}, e * 1000, candles.get(row.get("inst"), []),
-                          consts.get("ROUND_TRIP_COST_PCT") or 0.001, fill_bars, hold_bars)
+                          consts.get("COST_WIN_PCT") or 0.001, fill_bars, hold_bars,
+                          cost_loss_pct=consts.get("COST_LOSS_PCT") or 0.001)
         res[out["result"]] += 1
         if "r" in out:
             rs.append(out["r"])
@@ -680,28 +692,34 @@ def triggers(m: dict, consts: dict, cur: str) -> list:
     add("T0", "数据与部署健康", "命中" if issues else "正常", "；".join(issues) or "无异常", False)
 
     all_pos = m["positions_all"]
-    fr = all_pos.get("fee_rate") or {}
-    cost = consts.get("ROUND_TRIP_COST_PCT") or 0.001
-    if fr.get("n", 0) < 20:
-        add("T1", "成本假设校准（ROUND_TRIP_COST_PCT）", "样本不足",
-            f"有费率的平仓 {fr.get('n', 0)} 笔（需 ≥20）；当前假设 {pct(cost, 3)}"
-            + (f"，实测中位数 {pct(fr['p50'], 3)}" if fr.get("n") else ""))
+    # 成本校准（r2.4 起分盈亏两侧）：只用当前版本的平仓——不同版本的出场方式不同
+    # （r2.4 前止盈也是市价单），混在一起会把成本算高。
+    cur_items = [x for x in m.get("positions", []) if x.get("version") == cur and x.get("fee_rate") is not None]
+    cw, cl = consts.get("COST_WIN_PCT") or 0.001, consts.get("COST_LOSS_PCT") or 0.001
+    wins = sorted(x["fee_rate"] for x in cur_items if x["realized"] > 0)
+    losses = sorted(x["fee_rate"] for x in cur_items if x["realized"] <= 0)
+    if len(cur_items) < 20:
+        add("T1", "成本假设校准（COST_WIN_PCT / COST_LOSS_PCT）", "样本不足",
+            f"当前版本有费率的平仓 {len(cur_items)} 笔（需 ≥20）；假设：盈利 {pct(cw, 3)}、亏损 {pct(cl, 3)}"
+            + (f"；全部版本实测中位数 {pct((all_pos.get('fee_rate') or {}).get('p50'), 3)}"
+               if (all_pos.get("fee_rate") or {}).get("n") else ""))
     else:
-        # 费率是两档：挂单进 + 吃单出 ≈0.07%，吃单进出 ≈0.10%；按中位数 + 滑点余量（止损是市价）比较
-        typical = fr["p50"] + SLIPPAGE_ALLOWANCE
-        sug = min(0.0015, max(0.0007, round(typical, 4)))
-        if cost < typical - 0.0001:
-            status, why = "命中", "低估了成本（扣费后为负的单会被放进来），建议上调（收紧）"
-        elif cost > typical + 0.0003:
-            status, why = "命中", "高估了成本（会多否掉一些单），可以下调（属于放宽）"
-        else:
-            status, why = "未命中", "假设与实测相符"
-        maker = all_pos.get("fee_rate_maker_share")
-        add("T1", "成本假设校准（ROUND_TRIP_COST_PCT）", status,
-            f"实测往返费率中位数 {pct(fr['p50'], 3)}"
-            + (f"（挂单进场≈0.07% 的占 {maker:.0%}，其余≈0.10%）" if maker is not None else "")
-            + f"，加滑点余量 0.02% 为 {pct(typical, 3)}；假设 {pct(cost, 3)}：{why}；建议值 {pct(sug, 3)}"
-            "（限 0.07%–0.15%）")
+        notes, status = [], "未命中"
+        for name, rates, assumed, slip in (("盈利", wins, cw, 0.0), ("亏损", losses, cl, SLIPPAGE_ALLOWANCE)):
+            if len(rates) < 5:
+                notes.append(f"{name}单 {len(rates)} 笔，样本不足")
+                continue
+            typical = rates[len(rates) // 2] + slip
+            sug = min(0.0015, max(0.0003, round(typical, 4)))
+            if assumed < typical - 0.0001:
+                status, why = "命中", f"低估（建议上调到 {pct(sug, 3)}，收紧）"
+            elif assumed > typical + 0.0003:
+                status, why = "命中", f"高估（可下调到 {pct(sug, 3)}，属于放宽）"
+            else:
+                why = "相符"
+            notes.append(f"{name}单 {len(rates)} 笔，实测中位数 {pct(rates[len(rates) // 2], 3)}"
+                         + (f" + 滑点 {pct(slip, 2)}" if slip else "") + f"，假设 {pct(assumed, 3)}：{why}")
+        add("T1", "成本假设校准（COST_WIN_PCT / COST_LOSS_PCT）", status, "；".join(notes))
 
     cur_pos = m["positions_by_version"].get(cur) or {"n": 0}
     tiers = cur_pos.get("by_tier") or {}
@@ -866,7 +884,8 @@ def render(m: dict) -> str:
     h = m["health"]
     cur = m["current_version"]
     L = [f"# PA 系统数据分析（自动生成，{m['generated_at']} 北京时间）", "",
-         f"数据：{h['exports']} 份导出；当前版本 {cur}；代码里的假设：往返成本 {pct(c['ROUND_TRIP_COST_PCT'], 2)}、"
+         f"数据：{h['exports']} 份导出；当前版本 {cur}；代码里的假设：往返成本 盈利 {pct(c['COST_WIN_PCT'], 2)} / "
+         f"亏损 {pct(c['COST_LOSS_PCT'], 2)}、"
          f"最小止损 {pct(c['MIN_STOP_DISTANCE_PCT'], 2)}、全仓信心 ≥{c['MIN_CONFIDENCE']}、半仓 ≥{c['TIER2_MIN_CONFIDENCE']}、"
          f"波动预筛 {pct(c['PA_SKIP_ATR_PCT'], 2)}。", "",
          "## 1. 数据与部署健康", ""]
@@ -889,7 +908,8 @@ def render(m: dict) -> str:
     L += ["", "## 2. 下单漏斗（周期日志，按配置版本）", ""]
     cols = ["周期数", "决策 trade", "决策 wait", "决策 reject", "PA 失败/超时", "预筛：波动太小", "预筛：连亏暂停",
             "计划风险低于下限", "信心不在 Tier 区间", "趋势否决", "已有同向挂单/仓位", "额度或余额不足",
-            "有反向仓不开对冲", "桥接校验未通过", "执行桥接", "下单成功", "限价未成交撤单", "影子单记录", "熔断"]
+            "有反向仓不开对冲", "桥接校验未通过", "执行桥接", "下单成功", "限价未成交撤单", "止盈挂单挂上",
+            "止盈退回条件单", "影子单记录", "熔断"]
     rows = []
     for v, f in m["funnel_by_version"].items():
         rows.append([short_version(v)] + [f.get(k, 0) for k in cols])
@@ -940,7 +960,10 @@ def render(m: dict) -> str:
             L.append(f"- 浮盈保住比例：最大浮盈 ≥0.3% 的 {cap['n']} 笔，最终毛波幅 ÷ 最大浮盈 中位数 {cap['p50']:.0%}"
                      f"（最低 {cap['min']:.0%}；1 = 全保住，负数 = 由盈转亏）")
         if pa.get("fee_rate_maker_share") is not None:
-            L.append(f"- 费率两档：挂单进场（≈0.07%）占 {pa['fee_rate_maker_share']:.0%}，其余是吃单进出（≈0.10%）")
+            mm = pa.get("fee_rate_maker_maker_share") or 0
+            L.append(f"- 费率分档：挂单进出（≈0.04%，r2.4 起止盈挂单）占 {mm:.0%}，"
+                     f"挂单进、吃单出（≈0.07%）占 {pa['fee_rate_maker_share'] - mm:.0%}，"
+                     f"其余是吃单进出（≈0.10%）")
         L.append(f"- 浮盈回吐：曾浮盈 ≥0.3% 最终亏损 {pa['giveback_pct']}/{pa['mfe_covered']} 笔（有 K 线覆盖的）"
                  + (f"；曾浮盈 ≥1R 最终净亏 {pa['giveback_1r']}/{pa['mfe_r_covered']} 笔" if pa.get("linked") else ""))
         if pa.get("by_tier"):

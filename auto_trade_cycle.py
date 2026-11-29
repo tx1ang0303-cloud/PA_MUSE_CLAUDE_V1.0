@@ -4,7 +4,8 @@
 由调度每 5 分钟跑一次（VM 上没有 crontab）。下面是当前配置（改动历史看 git log）。版本号见 CONFIG_VERSION。
   交易模式（active_modes，2026-11-29 r2.2 用户选方案 A）：
     stocks：美股常规时段（美东 09:30–16:00；休市日不做、提前收盘日到 13:00，见 US_MARKET_HOLIDAYS），股票/ETF 永续
-    crypto：全天 24 小时（CRYPTO_ALL_DAY=True），固定 BTC/ETH/SOL
+    crypto：全天 24 小时（CRYPTO_ALL_DAY=True）；r2.4 起每个 PA 轮次从币池按 15m 波动取前 3 个分析
+            （CRYPTO_ROTATE），防护的基础集合仍是 BTC/ETH/SOL
     美股时段两个模式同时生效（最多 3 股票 + 3 币）；PA 周期统一 15m，只在每个 15 分钟块的前 5 分钟跑一次，
     其余轮次只做防护
     跑 PA 前预筛：连续亏损暂停的、15m ATR 低于 PA_SKIP_ATR_PCT 的跳过（省 token）；
@@ -66,7 +67,7 @@ MIN_RISK_PCT = 0.003
 # 2026-11-29 审查新增的开关与记录：
 ALLOW_HEDGE = False  # False：已有反向仓位时 Tier 2a/2b 不开对冲仓，直接跳过（Tier 1 仍是先平反向仓再开）
 TIER2B_MODE = "shadow"  # "shadow" 只记录本来会下的单、不下单；回放验证期望为正后再改 "live"
-CONFIG_VERSION = "2026-11-29-r2.3"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
+CONFIG_VERSION = "2026-11-29-r2.4"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 TIER2B_SHADOW_LOG = BASE / "tier2b_shadow.jsonl"  # Tier 2b 影子单记录
 
@@ -83,6 +84,13 @@ PA_SKIP_ATR_PCT = 0.0015
 # 后面每 5 分钟的防护（给刚成交的仓位补保护单、移保本）会被跳过。每批最多 3 个子进程。
 MAX_PARALLEL_PA = 3
 PA_TIMEOUT_SEC = 300
+# 2026-11-29 r2.4（用户批准「1和2都修改」）：币按 15m 波动轮换。每个 PA 轮次从币池 POOL_CRYPTO 里
+# 按 15m 波动从大到小，依次过预筛（连亏暂停、波动低于 PA_SKIP_ATR_PCT 的不要），取前 CRYPTO_SLOTS 个分析。
+# 原来固定 BTC/ETH/SOL，其中一个波动太小就白占名额（周末 BTC 15m 波动 0.14% 每轮被跳过）。
+# 每轮最多 3 个币，token 上限不变（原来被跳过的名额现在会被顶上，平均会略多）。
+# 防护的基础集合仍是 BTC/ETH/SOL；轮换到的其他币有挂单/持仓时，防护照常管（live_pool_insts）。
+CRYPTO_ROTATE = True
+CRYPTO_SLOTS = 3
 
 # 动态选标的（用户 2026-11-28 11:12 批准现在做；15:54 用户定只做股票/ETF 合约，不再考虑币，
 # 选标只取股票组振幅前 2，共 2 个标的；为把 token 从约 ¥31/天降到约 ¥5/天）：
@@ -412,7 +420,10 @@ def get_selection(mode="stocks"):
     币组不再参与选标，只留防护/熔断口径。返回 POOL 条目列表。
     mode='crypto'（周末缺口，用户 2026-11-28 20:07 定）：固定 BTC、ETH，不重排、不写缓存。"""
     if mode == "crypto":
-        log("[选标] 币模式，固定 BTC、ETH、SOL")
+        if CRYPTO_ROTATE:
+            log(f"[选标] 币模式：防护基础 BTC、ETH、SOL；分析按 15m 波动从币池轮换（每轮最多 {CRYPTO_SLOTS} 个）")
+        else:
+            log("[选标] 币模式，固定 BTC、ETH、SOL")
         return [POOL_BY_SYMBOL[n] for n in ("BTC", "ETH", "SOL")]
     today, wday = beijing_today()
     weekend = wday >= 5
@@ -884,7 +895,10 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
     if orders is None:
         log(f"[{inst}] {tier}：查挂单失败（OKX 查询异常），为防重复下单，本轮跳过。")
         return
+    from pa_agent_bridge_live_soxl import is_close_order
     for o in orders:
+        if is_close_order(o):
+            continue  # 止盈限价挂单（平仓方向，r2.4）不是入场挂单，不挡新单
         if (o.get("posSide") or "") == side and (o.get("ordType") or "") in ("limit", "post_only"):
             log(f"[{inst}] {tier}：已有同向挂单 {o.get('ordId')} @ {o.get('px')}，不重复下单，跳过。")
             return
@@ -1028,10 +1042,13 @@ def pa_command(sym, timeframe):
             "okx", "extreme_aggressive", timeframe]
 
 
-def symbols_for_pa(selected):
-    """本轮要跑 PA 的标的：去掉连续亏损暂停的、15m 波动太小的（2026-11-29 r2.2 省 token 预筛）。"""
+def symbols_for_pa(selected, limit=None):
+    """本轮要跑 PA 的标的：去掉连续亏损暂停的、15m 波动太小的（2026-11-29 r2.2 省 token 预筛）。
+    limit（r2.4 币轮换用）：按顺序收够 limit 个就停，后面的不再查、不记日志。"""
     todo = []
     for s in selected:
+        if limit is not None and len(todo) >= limit:
+            break
         try:
             # 连续亏损暂停（2026-11-28 13:40 优化）：2 小时内 2 次亏损平仓就暂停该标的开新仓，
             # 等记录滑出窗口再恢复；防护照常跑。查询失败按暂停处理（绝不可当成 0 次）。
@@ -1054,6 +1071,24 @@ def symbols_for_pa(selected):
         except Exception as e:
             log(f"[{s['inst']}] 本轮预筛异常：{e}")
     return todo
+
+
+def rotate_crypto(n=None):
+    """本轮要分析的币（2026-11-29 r2.4）：币池按 15m 波动从大到小排，依次过预筛，取前 n 个。
+    波动取不到的排最后（只在前面不够 n 个时才轮到它们）。"""
+    n = n or CRYPTO_SLOTS
+    scored = []
+    for s in POOL_CRYPTO:
+        try:
+            a = atr_pct(s["inst"])
+        except Exception:
+            a = None
+        scored.append((a if a is not None else -1.0, s))
+    scored.sort(key=lambda x: -x[0])
+    log("[选标] 币按 15m 波动排序：" + ", ".join(
+        f"{s['symbol']} {a:.3%}" if a >= 0 else f"{s['symbol']} ?" for a, s in scored)
+        + f"（依次过预筛，取前 {n} 个）")
+    return symbols_for_pa([s for _, s in scored], limit=n)
 
 
 def run_pa_parallel(syms, max_parallel=None, timeout=None):
@@ -1317,7 +1352,11 @@ def main():
         log(f"[模式] 当前分钟 {now_min} 不在 15 分钟块前 5 分钟内，本轮只做防护，不跑 PA（15m 周期）。")
         log("=== 周期结束（PA 每 15 分钟跑一次，本轮只做防护）===")
         return 0
-    todo = symbols_for_pa(selected)
+    if CRYPTO_ROTATE and "crypto" in modes:
+        # r2.4：股票按当日选标；币从币池按 15m 波动轮换（不用固定的 BTC/ETH/SOL）
+        todo = symbols_for_pa([s for s in selected if s in POOL_STOCKS]) + rotate_crypto()
+    else:
+        todo = symbols_for_pa(selected)
     log(f"[PA] 本轮分析 {len(todo)} 个标的：{[s['symbol'] for s in todo]}（并行，每批最多 {MAX_PARALLEL_PA} 个）")
     results = run_pa_parallel(todo)
     for s in todo:

@@ -35,7 +35,7 @@ def test_gross_equation_unchanged_without_env(monkeypatch):
 
 
 def test_costs_reject_tight_one_to_one(monkeypatch):
-    # 止损 0.3%、1:1、胜率 55%：成本 0.1% ≈ 0.33R，扣费后期望约 −0.23R
+    # 止损 0.3%、1:1、胜率 55%：盈利成本 0.05% ≈ 0.17R、亏损成本 0.09% ≈ 0.3R，扣费后期望约 −0.13R（r2.4）
     monkeypatch.setenv(tm.EQUATION_COSTS_ENV, "1")
     errors = _equation_errors(_plan(100.0, 99.7, 100.3, 55))
     assert errors and "round-trip cost" in errors[0]
@@ -63,5 +63,5 @@ def test_prompt_numbers_match_code(stance):
     text = build_decision_stance_guidance(stance)
     assert "trade_confidence 统一标尺" in text
     assert f"RR>{tm.MAX_TP1_RISK_REWARD_RATIO:.1f}" in text
-    assert f"入场价×{tm.ROUND_TRIP_COST_PCT:.1%}" in text
+    assert f"入场价×{tm.COST_WIN_PCT:.2%}" in text and f"入场价×{tm.COST_LOSS_PCT:.2%}" in text
     assert f"入场价的 {cycle.MIN_RISK_PCT:.1%}" in text
