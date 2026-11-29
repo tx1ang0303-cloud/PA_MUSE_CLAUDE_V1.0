@@ -60,8 +60,10 @@ def _frame(oldest_first, atr=0.5, scale=1.0):
 def pa(monkeypatch):
     """PA_Agent 的判断换成可控的假结果，只测区间引擎自己的逻辑。"""
     monkeypatch.setenv("PA_EQUATION_INCLUDE_COSTS", "1")
-    state = {"ai": None, "ai_reason": "", "barbwire": False, "dir": "neutral", "mom": "否"}
+    state = {"ai": None, "ai_reason": "", "barbwire": False, "dir": "neutral", "mom": "否", "vb": 1.0}
     monkeypatch.setattr(dn, "judge_direction", lambda f: (state["dir"], NodeFill("2.3", "是", "x", "K8-K1")))
+    # r3.2 选边用的阳线量 / 阴线量：默认两边一样（不偏），测试里按需要改
+    monkeypatch.setattr(br, "volume_balance", lambda bars, n=20: {"up": 1.0, "down": 1.0, "ratio": state["vb"]})
     monkeypatch.setattr(dn, "judge_momentum_strength", lambda f, direction="neutral": NodeFill(
         "2.5", state["mom"], "x", "K8-K1"))
     monkeypatch.setattr(dn, "check_preflight_data", lambda f: PreflightResult(True, "ok", None))
@@ -73,17 +75,25 @@ def pa(monkeypatch):
 
 
 def test_clean_range_gives_both_sides(pa):
+    # r3.2：两头都能定价，但每个标的同一时间只挂一边（按 K 线状态和成交量选；这里用近端方向定边）
+    pa["dir"] = "bullish"
     res = br.decide_range(_frame(_rows()), 0.01)
     assert res["outcome"] == "trade" and res["kind"] == "range" and res["plan"] is None
     assert (res["range"]["high"], res["range"]["low"]) == (101.0, 99.0)
     assert res["range"]["touches_high"] >= 2 and res["range"]["touches_low"] >= 2
     assert all(res["range"]["spread"].values())                     # 前后半段上下沿都碰过
-    lg, sh = res["plans"]["long"], res["plans"]["short"]
-    # 入场在边缘往里 15%、止损在边缘外 20%、TP1 中线、TP2 = 对面的挂单价（反手价）
-    assert (lg["entry_price"], lg["stop_loss_price"], lg["take_profit_price"], lg["take_profit_price_2"]) \
-        == (99.3, 98.6, 100.0, 100.7)
-    assert (sh["entry_price"], sh["stop_loss_price"], sh["take_profit_price"], sh["take_profit_price_2"]) \
-        == (100.7, 101.4, 100.0, 99.3)
+    assert list(res["plans"]) == ["long"] and "只挂多单（偏多" in res["reason"]
+    assert res["range"]["side_pick"]["pick"] == "long" and res["range"]["side_pick"]["score"] >= 1
+    lg = res["plans"]["long"]
+    pa["dir"] = "bearish"
+    sh = br.decide_range(_frame(_rows()), 0.01)["plans"]["short"]
+    # 入场在边缘往里 15%、止损在边缘外 20%；r3.2 止盈三段：TP1 中线、TP2 走到对面挂单价的 3/4、TP3 对面挂单价
+    assert (lg["entry_price"], lg["stop_loss_price"], lg["take_profit_price"], lg["take_profit_price_2"],
+            lg["take_profit_price_3"]) == (99.3, 98.6, 100.0, 100.35, 100.7)
+    assert (sh["entry_price"], sh["stop_loss_price"], sh["take_profit_price"], sh["take_profit_price_2"],
+            sh["take_profit_price_3"]) == (100.7, 101.4, 100.0, 99.65, 99.3)
+    # 止损 0.7、ATR 0.5：前两段只放得下一段（离入场价 1 个 ATR），加上结构止损共两段
+    assert lg["stop_stages"] == [98.8] and sh["stop_stages"] == [101.2]
     assert lg["order_type"] == "区间单" and lg["tier"] == "区间" and lg["signal_tf"] == "5m"
     assert lg["estimated_win_rate"] == 60 and lg["expectancy_r"] > 0
     assert lg["cost_win_pct"] == pytest.approx(0.0005) and lg["cost_loss_pct"] == pytest.approx(0.0009)  # 挂单入场
@@ -132,8 +142,9 @@ def test_strong_push_pulls_the_order_on_that_edge(pa):
     assert res["outcome"] == "trade" and list(res["plans"]) == ["long"] and "强推不去接" in res["reason"]
     pa["dir"] = "bearish"                                         # 朝下沿冲得猛：下沿先不挂多
     assert list(br.decide_range(_frame(_rows()), 0.01)["plans"]) == ["short"]
-    pa["mom"] = "否"                                              # 惯性不强：两边照挂
-    assert set(br.decide_range(_frame(_rows()), 0.01)["plans"]) == {"long", "short"}
+    pa["mom"] = "否"                                              # 惯性不强：两边都能挂，r3.2 起按偏向只挂一边
+    res = br.decide_range(_frame(_rows()), 0.01)
+    assert list(res["plans"]) == ["short"] and "只挂空单（偏空" in res["reason"]
 
 
 def test_trend_inside_the_window_is_not_a_range(pa):
@@ -835,7 +846,8 @@ def test_volume_push_pulls_the_order_on_that_edge(pa):
     assert res["volume"]["ratio"] == 2.5
     down = _rows(last=(100.1, 100.15, 99.7, 99.8))                      # K1 阴线
     assert list(br.decide_range(_with_k1_volume(_frame(down), 2.5), 0.01)["plans"]) == ["short"]
-    assert set(br.decide_range(_with_k1_volume(_frame(up), 1.9), 0.01)["plans"]) == {"long", "short"}   # 没放量：照挂
+    res = br.decide_range(_with_k1_volume(_frame(up), 1.9), 0.01)    # 没放量：两边都能挂，r3.2 起按偏向只挂一边
+    assert "冲向" not in res["reason"] and len(res["plans"]) == 1
 
 
 # ── r3.1 审查修正（二）─────────────────────────────────────────────────────────────
@@ -987,7 +999,8 @@ def test_journal_links_late_range_fills():
 def test_volume_push_only_counts_when_heading_to_that_edge(pa):
     low_bounce = _rows(last=(99.3, 99.8, 99.25, 99.7))                  # 放量阳线，但收在区间下半部：不算冲上沿
     res = br.decide_range(_with_k1_volume(_frame(low_bounce), 3.0), 0.01)
-    assert "short" in res["plans"] and "冲向上沿" not in res["reason"]
+    assert "冲向上沿" not in res["reason"] and "放量" not in res["reason"]   # 没有因为放量撤掉上沿
+    assert res["outcome"] == "trade" and len(res["plans"]) == 1           # r3.2：只挂一边（按偏向选）
 
 
 def test_thin_market_volume_does_not_trigger():
