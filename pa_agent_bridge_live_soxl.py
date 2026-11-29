@@ -75,6 +75,15 @@ SHORT_LEV_TIERS = ((0.003, 50), (0.01, 12), (0.02, 8), (0.035, 5), (1.0, 3))
 # 维持保证金率按 LIQ_MMR_ALLOWANCE 保守估算；杠杆超过 1 / (LIQ_STOP_MULTIPLE × 止损距离 + LIQ_MMR_ALLOWANCE) 就降下来。
 LIQ_STOP_MULTIPLE = 3
 LIQ_MMR_ALLOWANCE = 0.01
+# 防插针（r3.2，用户 2026-11-30 定“需要防止假空或者假多”）：币的止损、条件触发单按标记价格触发（标记价格
+# 取多家交易所的指数，只在 OKX 上的插针不会触发）；股票合约正股休市时标记价格怎么走还没核实（冻住的话止损
+# 永远不触发），先按最新成交价。止盈不改（插针碰到止盈是好事）。名单要和 auto_trade_cycle.POOL_STOCKS 一致（测试锁着）。
+STOCK_PERP_SYMBOLS = frozenset({"SOXL", "TQQQ", "NVDA", "TSLA", "PLTR", "MSTR", "COIN", "QQQ"})
+
+
+def trigger_px_type(inst_id: str) -> str:
+    """止损 / 条件触发单用什么价格触发：币用标记价格（防插针），股票合约用最新成交价。"""
+    return "last" if str(inst_id).split("-")[0].upper() in STOCK_PERP_SYMBOLS else "mark"
 # 满档杠杆所需的最低信心（2026-11-29 审查）。信心低于它时杠杆 ×0.7。
 # 原来写死 70：旧标尺下模型几乎打不到 70，所以实盘里所有单其实都是 ×0.7 的降档杠杆。
 # PA 信心改成统一标尺后，强信号会打到 70–80，这些单会第一次拿到满档杠杆（杠杆变成 1.43 倍）。
@@ -251,7 +260,7 @@ def build_fallback_cmds(inst_id: str, pos_side: str, sl: float, tp_levels):
                  "--instId", inst_id, "--side", side,
                  "--posSide", pos_side, "--ordType", "conditional",
                  "--sz", str(total), "--tdMode", "isolated", "--reduceOnly",
-                 "--slTriggerPx", str(sl), "--slOrdPx=-1"])
+                 "--slTriggerPx", str(sl), "--slOrdPx=-1", f"--slTriggerPxType={trigger_px_type(inst_id)}"])
     return cmds
 
 
@@ -307,7 +316,7 @@ def build_sl_algo_cmd(inst_id: str, pos_side: str, sl: float, sz: float):
             "--instId", inst_id, "--side", side,
             "--posSide", pos_side, "--ordType", "conditional",
             "--sz", str(sz), "--tdMode", "isolated", "--reduceOnly",
-            "--slTriggerPx", str(sl), "--slOrdPx=-1"]
+            "--slTriggerPx", str(sl), "--slOrdPx=-1", f"--slTriggerPxType={trigger_px_type(inst_id)}"]
 
 
 def query_rows(*args):
@@ -543,7 +552,8 @@ def build_trigger_entry_cmd(inst_id: str, detail: dict):
             "--side", detail["side"], "--posSide", detail["posSide"],
             "--ordType", "trigger", "--sz", str(detail["sz"]),
             f"--triggerPx={detail['entry_price']}", "--orderPx=-1",
-            f"--slTriggerPx={detail['stop_loss_price']}", "--slOrdPx=-1"]
+            f"--slTriggerPx={detail['stop_loss_price']}", "--slOrdPx=-1",
+            f"--triggerPxType={trigger_px_type(inst_id)}", f"--slTriggerPxType={trigger_px_type(inst_id)}"]
 
 
 def parse_algo_id(stdout: str):
@@ -599,7 +609,8 @@ def build_range_entry_cmd(inst_id: str, detail: dict):
             "--instId", inst_id, "--tdMode", "isolated",
             "--side", detail["side"], "--posSide", detail["posSide"],
             "--ordType", "post_only", "--px", str(detail["entry_price"]), "--sz", str(detail["sz"]),
-            f"--slTriggerPx={detail['stop_loss_price']}", "--slOrdPx=-1"]
+            f"--slTriggerPx={detail['stop_loss_price']}", "--slOrdPx=-1",
+            f"--slTriggerPxType={trigger_px_type(inst_id)}"]
 
 
 def place_range_entry(inst_id: str, detail: dict, run=None):
