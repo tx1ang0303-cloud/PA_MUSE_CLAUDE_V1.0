@@ -123,6 +123,8 @@ def test_tunable_parameters_within_bounds():
 # 只在正股不交易的时段（盘前 04:00 到盘后 20:00 美东之外）、离正股开始交易 60 分钟停挂新单、15 分钟平仓
 LOCKED_R30_CYCLE = {"RANGE_MARGIN_FACTOR": 0.25, "RANGE_MAX_SYMBOLS": 3,
                     "RANGE_REPRICE_FRAC": 0.1, "RANGE_REFRESH_TIMEOUT_MIN": 30,
+                    # r3.1（用户 2026-11-30 定“用户选了一个标的自行操作，系统就不再做这个标的”）
+                    "MANUAL_COOLDOWN_MIN": 30,
                     "RANGE_NO_NEW_BEFORE_MIN": 60, "RANGE_FLAT_BEFORE_MIN": 15,
                     "RANGE_UNDERLYING_START": (4, 0), "RANGE_UNDERLYING_END": (20, 0),
                     "RANGE_UNDERLYING_END_EARLY": (17, 0), "RANGE_COOLDOWN_HOURS": 2,

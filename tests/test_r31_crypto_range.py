@@ -160,3 +160,65 @@ def test_analysis_separates_crypto_range():
     assert an.range_stats(rows)["ranges"] == 1
     src = (ROOT / "ops" / "analyze_data.py").read_text(encoding="utf-8")
     assert "币区间系统" in src and 'k != "币-区间"' in src
+
+
+# ── 用户在手动操作的标的，系统不做（用户 2026-11-30 定）────────────────────────────────────
+
+def _account(monkeypatch, positions=(), orders=(), algos=(), triggers=()):
+    def okx_json(*args):
+        if args[:2] == ("account", "positions"):
+            return list(positions)
+        if args[:2] == ("swap", "orders"):
+            return list(orders)
+        if args[:3] == ("swap", "algo", "orders"):
+            return list(triggers) if "trigger" in args else list(algos)
+        return {}
+    monkeypatch.setattr(cycle, "okx_json", okx_json)
+    monkeypatch.setattr(cycle.trade_guard, "is_system_order", lambda o: o.get("tag") in (None, "CLI"))
+    monkeypatch.setattr(cycle.trade_guard, "_ours_algo", lambda a, inst, side: a.get("tag") in (None, "CLI"))
+
+
+def test_manual_busy_detection_and_cooldown(monkeypatch, rsb):
+    monkeypatch.setattr(cycle, "MANUAL_BUSY_FILE", rsb / "manual_busy.json")
+    owners = {SOXL: "manual", ETH: "system"}
+    monkeypatch.setattr(cycle.trade_guard, "position_owner", lambda inst, q: owners[inst])
+    _account(monkeypatch,
+             positions=[{"instId": SOXL, "posSide": "short", "pos": "50", "cTime": "1", "avgPx": "38.4"},
+                        {"instId": ETH, "posSide": "long", "pos": "1", "cTime": "1", "avgPx": "1650"}],
+             orders=[{"instId": "TQQQ-USDT-SWAP", "tag": ""}, {"instId": "SOL-USDT-SWAP", "tag": "CLI"}],
+             algos=[{"instId": "NVDA-USDT-SWAP", "posSide": "long", "tag": ""}],
+             triggers=[{"instId": "BTC-USDT-SWAP", "posSide": "long", "tag": ""},
+                       {"instId": "XRP-USDT-SWAP", "posSide": "long", "tag": "CLI"}])
+    busy = cycle.manual_busy_insts(now=1000.0)
+    assert busy == {SOXL, "TQQQ-USDT-SWAP", "NVDA-USDT-SWAP", "BTC-USDT-SWAP"}
+    assert "系统暂停这个标的" in _log(rsb)
+    _account(monkeypatch)                                              # 用户都撤了：30 分钟内还算在操作
+    assert cycle.manual_busy_insts(now=1000.0 + 29 * 60) == busy
+    assert cycle.manual_busy_insts(now=1000.0 + 31 * 60) == set() and "系统恢复交易" in _log(rsb)
+
+
+def test_manual_busy_keeps_the_last_marks_when_queries_fail(monkeypatch, rsb):
+    monkeypatch.setattr(cycle, "MANUAL_BUSY_FILE", rsb / "manual_busy.json")
+    (rsb / "manual_busy.json").write_text(json.dumps({SOXL: 900.0}), encoding="utf-8")
+    monkeypatch.setattr(cycle, "okx_json", lambda *a: {})                # 全部查询失败
+    assert cycle.manual_busy_insts(now=1000.0) == {SOXL}
+
+
+def test_systems_skip_instruments_the_user_is_trading(monkeypatch, rsb, placer):
+    monkeypatch.setattr(cycle, "MANUAL_BUSY", {ETH})
+    cycle._save_range({ETH: {"orders": {"long": {"ord_id": "E1", "px": 1640.0, "margin": 25.0}}, "filled": {}}})
+    state = cycle.register_range_setups([_res("ETH")], now=1000.0)
+    assert ETH not in state and placer["cancelled"] == ["E1"] and not placer["placed"]   # 区间单撤掉、不挂新的
+    cycle._save_pending({ETH: {"symbol": "ETH", "algo_id": "A1", "side": "long"}})
+    dropped = []
+    monkeypatch.setattr(cycle, "_cancel_trigger", lambda inst, st, why: dropped.append((inst, why)) or True)
+    cycle.process_rule_triggers(now=1000.0)
+    assert dropped == [(ETH, "用户在手动操作这个标的")] and cycle._load_pending() == {}
+    trade = {"symbol": "ETH", "outcome": "trade", "setup": "H2", "system": "crypto",
+             "plan": {"order_direction": "做多", "entry_price": 1650.0, "stop_loss_price": 1640.0,
+                      "take_profit_price": 1665.0, "take_profit_price_2": 1680.0, "tier": "确认"}}
+    monkeypatch.setattr(cycle, "place_rule_trigger", lambda sym, st, reserved=0.0: pytest.fail("不该挂单"))
+    assert ETH not in cycle.register_rule_setups([trade], now=1000.0)
+    src = (ROOT / "auto_trade_cycle.py").read_text(encoding="utf-8")
+    body = src[src.index("def main():"):]
+    assert body.index("MANUAL_BUSY = manual_busy_insts()") < body.index('if SIGNAL_SOURCE == "rules":')

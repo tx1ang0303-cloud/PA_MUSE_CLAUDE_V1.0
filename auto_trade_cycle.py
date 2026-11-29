@@ -146,6 +146,13 @@ RANGE_REPRICE_FRAC = 0.1            # 新算的挂单价与已挂的差超过区
 RANGE_COOLDOWN_HOURS = 2            # 该标的 2 小时内有亏损平仓（多半是真突破打了止损）就先不做
 RANGE_TIMEFRAME = "5m"
 RANGE_TIER_LABEL = "股-区间"
+# r3.1（用户 2026-11-30 定“用户如果选择了一个标的自行操作，系统就不再做这个标的，直到用户不再操作”）：标的上有用户的
+# 手动仓或手动挂单（不带 tag=CLI 的普通挂单、止盈止损、计划委托）就算用户在操作——两套系统都不在这个标的开新单，
+# 已挂着的系统入场单（区间单、触发单）也撤掉；系统原有的仓照常由防护管到平仓。手动仓和手动挂单都没了之后，
+# 再等 MANUAL_COOLDOWN_MIN 分钟才恢复（用户刚平仓可能马上又做）。
+MANUAL_COOLDOWN_MIN = 30
+MANUAL_BUSY_FILE = BASE / "manual_busy.json"
+MANUAL_BUSY = set()   # 本轮用户在手动操作的标的（main 在跑规则前算一次）
 RANGE_REFRESH_TIMEOUT_MIN = 30     # 区间引擎 30 分钟没更新某个标的（比如引擎一直出错）就撤掉它的挂单（r3.1 审查修正）
 # r3.1（用户 2026-11-30 定“直接做到r3.1”）：币也跑区间系统——24 小时都跑（币没有休市，不用收尾平仓，仓位照常受
 # 8 小时时间止损管）；同一套引擎、四分之一仓、最多 RANGE_MAX_SYMBOLS 个币。和币的顺势系统按 K 线状态分工：
@@ -1301,6 +1308,58 @@ def flat_stocks_before_close(now_utc=None):
                 trade_guard.close_position_market(x["inst"], q["posSide"], log)
 
 
+def _manual_rows(d):
+    if d is None or d == {}:
+        return None
+    if isinstance(d, dict) and d.get("code") not in (None, "0"):
+        return None
+    return d if isinstance(d, list) else ((d.get("data") or []) if isinstance(d, dict) else [])
+
+
+def manual_busy_insts(now=None):
+    """用户正在手动操作的标的：有手动仓（防护判为不是系统开的，含混了手动单的仓），或有手动挂单（普通挂单、
+    止盈止损条件单、计划委托里不带 tag=CLI 的）；最后一次看到之后 MANUAL_COOLDOWN_MIN 分钟内也算。
+    全账户查一遍（持仓、挂单、条件单、计划委托各一次）。某项查询失败就只按上次记下的时间算，不当成没有。"""
+    now = time.time() if now is None else now
+    pool = {s["inst"] for s in POOL}
+    try:
+        seen = json.loads(MANUAL_BUSY_FILE.read_text(encoding="utf-8"))
+        seen = seen if isinstance(seen, dict) else {}
+    except Exception:
+        seen = {}
+    active = set()
+    try:
+        for e in _manual_rows(okx_json("account", "positions")) or []:
+            inst = e.get("instId")
+            if inst in pool and float(e.get("pos") or 0) > 0:
+                q = {"posSide": e.get("posSide"), "pos": float(e.get("pos") or 0),
+                     "cTime": float(e.get("cTime") or 0) or None, "avgPx": float(e.get("avgPx") or 0) or None}
+                if _owner(inst, q) == "manual":
+                    active.add(inst)
+        for o in _manual_rows(okx_json("swap", "orders", "--state", "live")) or []:
+            if o.get("instId") in pool and not trade_guard.is_system_order(o):
+                active.add(o["instId"])
+        for args in (("swap", "algo", "orders"), ("swap", "algo", "orders", "--ordType", "trigger")):
+            for a in _manual_rows(okx_json(*args)) or []:
+                inst = a.get("instId")
+                if inst in pool and not trade_guard._ours_algo(a, inst, a.get("posSide")):
+                    active.add(inst)
+    except Exception as e:
+        log(f"[手动] 判断用户手动操作出错：{e}（本轮按上次记下的时间算）")
+    for inst in sorted(active):
+        if inst not in seen:
+            log(f"[{inst}] [手动] 用户在手动操作这个标的，系统暂停这个标的（不开新单、撤掉系统挂着的入场单）")
+        seen[inst] = round(now, 1)
+    for inst in [k for k, t in seen.items() if now - float(t or 0) >= MANUAL_COOLDOWN_MIN * 60]:
+        log(f"[{inst}] [手动] 用户 {MANUAL_COOLDOWN_MIN} 分钟没在这个标的手动操作了，系统恢复交易")
+        seen.pop(inst, None)
+    try:
+        MANUAL_BUSY_FILE.write_text(json.dumps(seen, ensure_ascii=False, indent=1), encoding="utf-8")
+    except Exception as e:
+        log(f"[手动] 写手动操作记录失败：{e}")
+    return set(seen)
+
+
 def _owner(inst, q):
     """这笔仓是不是系统开的（r3.0：防护只管系统单）；判断出错返回 \"unknown\"（按不是系统的处理，不碰）。"""
     try:
@@ -1391,6 +1450,10 @@ def register_rule_setups(results, now=None):
         inst = sym["inst"]
         market = _market_of(sym)
         system = res.get("system") or market        # crypto（1H）/ crypto15 / stocks
+        if inst in MANUAL_BUSY:   # r3.1：用户在手动操作这个标的，系统不做
+            if inst in pend:
+                _drop_pending(pend, inst, "用户在手动操作这个标的")
+            continue
         old = pend.get(inst) or {}
         old_system = old.get("system") or market
         if res.get("outcome") != "trade" or not plan:
@@ -1514,6 +1577,11 @@ def process_rule_triggers(now=None):
     changed = False
     for inst, st in list(pend.items()):
         sym = POOL_BY_SYMBOL.get(st.get("symbol"))
+        if inst in MANUAL_BUSY:   # r3.1：用户在手动操作这个标的：系统的待触发单撤掉
+            log(f"[{inst}] [规则] 用户在手动操作这个标的，撤销系统的待触发突破单")
+            _drop_pending(pend, inst, "用户在手动操作这个标的")
+            changed = True
+            continue
         if st.get("algo_id"):
             res = _check_trigger_order(inst, st, sym, now, now_utc)
             if res == "drop":
@@ -2062,7 +2130,11 @@ def register_range_setups(results, now=None):
         st.setdefault("filled", {})
         plans = res.get("plans") or {}
         try:
-            if res.get("outcome") != "trade" or not plans:
+            if inst in MANUAL_BUSY:   # r3.1：用户在手动操作这个标的，系统不做（挂着的区间单撤掉，已成交的照常管）
+                if st["orders"] and _sync_range(inst, st, now) is not None:
+                    for side, o in list(st["orders"].items()):
+                        _drop_range_order(inst, st, side, o, "用户在手动操作这个标的", now)
+            elif res.get("outcome") != "trade" or not plans:
                 if st["orders"] and _sync_range(inst, st, now) is not None:
                     for side, o in list(st["orders"].items()):
                         _drop_range_order(inst, st, side, o, f"不再是可做的区间：{str(res.get('reason'))[:60]}", now)
@@ -2473,6 +2545,12 @@ def main():
         log("=== 周期结束（熔断检查失败，跳过开仓）===")
         return 0
     # 0b''. 规则策略（r2.6）：每轮先检查待触发的突破单；PA 轮次跑规则引擎、登记新形态，再检查一次。
+    # r3.1：用户在手动操作的标的（两套系统都跳过、撤掉系统挂着的入场单）
+    global MANUAL_BUSY
+    try:
+        MANUAL_BUSY = manual_busy_insts()
+    except Exception as e:
+        log(f"[手动] 判断用户手动操作异常：{e}")
     if SIGNAL_SOURCE == "rules":
         process_rule_triggers()
         pa_round = datetime.now(timezone.utc).minute % 15 < 5
