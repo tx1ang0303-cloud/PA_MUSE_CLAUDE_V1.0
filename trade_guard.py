@@ -92,8 +92,10 @@ def open_orders(inst_id: str):
     for _ in range(2):
         rows = _ok_rows(_okx_json("swap", "orders", "--instId", inst_id))
         if rows is not None:
+            # r3.0：部分成交的挂单也还挂着（剩下的会继续成交），同样要管——原来只认 live，部分成交的单
+            # 既挡不住重复下单、也不会被清过期，区间单部分成交后还会失管、收尾时撤不到
             return [r for r in rows
-                    if (r.get("state") or "live") == "live"]
+                    if (r.get("state") or "live") in ("live", "partially_filled")]
         time.sleep(2)
     return None
 
@@ -143,8 +145,10 @@ def save_state(state: dict):
                           encoding="utf-8")
 
 
-def cancel_stale_orders(inst_id: str, log) -> list[str]:
-    """撤掉过期/偏离的未成交限价单，返回撤掉的 ordId。"""
+def cancel_stale_orders(inst_id: str, log, keep_ids=None) -> list[str]:
+    """撤掉过期/偏离的未成交限价单，返回撤掉的 ordId。
+    keep_ids（r3.0）：区间系统自己管的挂单（按区间重挂、收尾时撤），这里不按年龄和偏离撤。"""
+    keep = {str(x) for x in (keep_ids or ())}
     px_now = live_price(inst_id)
     if px_now is None:
         # 2026-11-28 复查 L3：拿不到现价时本轮只按挂单年龄撤单，不判偏离（dev 会是 0，
@@ -164,6 +168,8 @@ def cancel_stale_orders(inst_id: str, log) -> list[str]:
         ord_id = o.get("ordId") or o.get("ord_id")
         if not ord_id:
             continue
+        if str(ord_id) in keep:
+            continue  # r3.0：区间系统的挂单由它自己管
         px = _f(o.get("px"))
         c_time = _f(o.get("cTime"))
         age_min = (time.time() * 1000 - c_time) / 60000 if c_time else 9999

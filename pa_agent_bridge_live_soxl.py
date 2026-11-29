@@ -538,6 +538,15 @@ def build_trigger_entry_cmd(inst_id: str, detail: dict):
 
 def parse_algo_id(stdout: str):
     """从 --json 输出里取 algoId（成功的 sCode 为 0 或缺省）；取不到返回 None。"""
+    return _parse_result_id(stdout, "algoId")
+
+
+def parse_ord_id(stdout: str):
+    """从 --json 输出里取 ordId（r3.0 区间单）；取不到返回 None。"""
+    return _parse_result_id(stdout, "ordId")
+
+
+def _parse_result_id(stdout: str, key: str):
     try:
         data = json.loads(stdout)
     except (TypeError, ValueError):
@@ -549,8 +558,8 @@ def parse_algo_id(stdout: str):
     else:
         rows = []
     for row in rows:
-        if isinstance(row, dict) and row.get("algoId") and str(row.get("sCode") or "0") == "0":
-            return str(row["algoId"])
+        if isinstance(row, dict) and row.get(key) and str(row.get("sCode") or "0") == "0":
+            return str(row[key])
     return None
 
 
@@ -569,6 +578,35 @@ def place_trigger_entry(inst_id: str, detail: dict, run=None):
     if not algo_id:
         print(f"触发单挂单失败：{out[-500:]}", flush=True)
     return algo_id
+
+
+# ── 区间单入场（2026-11-30 r3.0）──────────────────────────────────────────────────────────────
+# 区间系统在区间两头挂只做挂单（post_only）的限价单，同时附带止损（attachAlgoOrds，同 r2.9 的触发单）：
+# 成交那一刻止损就在；止盈在成交后由每轮防护按计划挂（TP1 区间中线，TP2 对面边缘——也就是反手单的价位）。
+# post_only 在价格已越过挂单价时会被交易所直接撤掉（它会吃单），周期下一轮发现没挂上会重挂。
+def build_range_entry_cmd(inst_id: str, detail: dict):
+    return ["okx", "--profile", "live", "--json", "swap", "place",
+            "--instId", inst_id, "--tdMode", "isolated",
+            "--side", detail["side"], "--posSide", detail["posSide"],
+            "--ordType", "post_only", "--px", str(detail["entry_price"]), "--sz", str(detail["sz"]),
+            f"--slTriggerPx={detail['stop_loss_price']}", "--slOrdPx=-1"]
+
+
+def place_range_entry(inst_id: str, detail: dict, run=None):
+    """挂区间单；返回 ordId 或 None。run 用于测试替换（输入命令，返回 stdout）。"""
+    cmd = build_range_entry_cmd(inst_id, detail)
+    print("区间单：", " ".join(cmd), flush=True)
+    if run is None:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        out = r.stdout or ""
+        if r.stderr:
+            print(r.stderr[-500:], file=sys.stderr)
+    else:
+        out = run(cmd)
+    ord_id = parse_ord_id(out)
+    if not ord_id:
+        print(f"区间单挂单失败：{out[-500:]}", flush=True)
+    return ord_id
 
 
 def record_plan(detail: dict):
@@ -622,6 +660,9 @@ def main():
     ap.add_argument("--trigger-entry", action="store_true",
                     help="条件触发单入场（r2.9）：价格到入场价才按市价成交，同时附带止损；止盈在成交后由每轮防护挂。"
                          "成功时输出 TRIGGER_ALGO_ID=<algoId>")
+    ap.add_argument("--range-entry", action="store_true",
+                    help="区间单入场（r3.0）：只做挂单的限价单，同时附带止损；不等成交，止盈在成交后由每轮防护挂。"
+                         "成功时输出 RANGE_ORD_ID=<ordId>")
     ap.add_argument("--recompute-protection", action="store_true",
                     help="对冲市价执行时按实际成交价重算保护单（2026-11-28 13:40 优化）："
                          "只和 --force-market 联用；风险取计划风险与成交价 0.3% 的较大值，"
@@ -695,6 +736,24 @@ def main():
             if dev > 0.02:
                 print("偏离超过 2%，跳过，不下单。", flush=True)
                 return 0
+    if args.range_entry:
+        # r3.0：设杠杆 → 挂只做挂单的区间单（附带止损）→ 记下单计划（成交后防护按计划挂止盈）。不等成交。
+        print("OKX 命令：", " ".join(cmds[0]), flush=True)
+        print("区间单（预览）：", " ".join(build_range_entry_cmd(args.inst_id, detail)), flush=True)
+        if not execute:
+            print("dry-run：未下单。", flush=True)
+            return 0
+        if not run_cmd(cmds[0]):
+            print("杠杆设置失败，停止，不挂区间单。", flush=True)
+            return 0
+        ord_id = place_range_entry(args.inst_id, detail)
+        if not ord_id:
+            return 0
+        record_plan(detail)
+        print(f"区间单已挂：{detail['side']} {detail['sz']} 张 @ {detail['entry_price']}（只做挂单），"
+              f"附带止损 {detail['stop_loss_price']}；成交后每轮防护按计划挂止盈。", flush=True)
+        print(f"RANGE_ORD_ID={ord_id}", flush=True)
+        return 0
     if args.trigger_entry:
         # r2.9：设杠杆 → 挂条件触发单（附带止损）→ 记下单计划（成交后防护按计划挂止盈）。不在这里挂保护单。
         print("OKX 命令：", " ".join(cmds[0]), flush=True)
