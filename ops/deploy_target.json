@@ -1,8 +1,8 @@
 {
- "tag": "v2026.11.29-r2.4",
+ "tag": "v2026.11.29-r2.5",
  "set_at": "2026-11-29",
  "set_by": "claude",
  "approved_by": "user",
- "approved_message": "批准 r2.4",
- "reason": "止盈改限价挂单、成本分盈亏两侧；币按 15m 波动轮换。包含 r2.3。"
+ "approved_message": "现在发布，2.6也开始写",
+ "reason": "停用 LLM（只做防护，停止 token 开销）；历史 K 线导出。包含 r2.3、r2.4。"
 }
