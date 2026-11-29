@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""规则引擎的运行入口（2026-11-29 r2.6）：拉 OKX K 线 → brooks_rules.decide → 写 JSON。
-不调用模型、不花 token、不下单；周期脚本在影子模式下每个 PA 轮次调用一次（一次跑完本轮全部标的）。
+"""规则引擎的运行入口（2026-11-29 r2.6；r2.7 加盯盘周期、档位、日线均线）：拉 OKX K 线 →
+brooks_rules.decide → 写 JSON。不调用模型、不花 token、不下单；周期脚本每个 PA 轮次按市场各调用一次。
 
-用法：.venv-pa/bin/python pa_rules_run.py --timeframe 15m --out rules_out/latest.json SYMBOL:TICK [SYMBOL:TICK ...]
-  例：pa_rules_run.py --out rules_out/latest.json BTC:0.1 ETH:0.01 SOXL:0.01
+用法：.venv-pa/bin/python pa_rules_run.py --timeframe 1h [--early-timeframe 15m] [--stance 均衡]
+          [--trend-timeframe 1d] --out rules_out/crypto.json SYMBOL:TICK [SYMBOL:TICK ...]
+  币：  --timeframe 1h --early-timeframe 15m --stance 均衡        （均线用 1H 自己的收盘价）
+  股票：--timeframe 15m --stance 均衡 --trend-timeframe 1d          （均线用日线）
 """
 from __future__ import annotations
 
@@ -24,21 +26,45 @@ import pa_headless_run  # noqa: E402  副作用：PyQt6 空壳 + PA_Agent 进 sy
 import brooks_rules  # noqa: E402
 
 
-def run(symbols, timeframe: str = "15m", bars: int = 100, fetch=None) -> list:
+def fetch_closes(sym: str, timeframe: str, n: int = 40) -> list:
+    """最近 n 根已收盘 K 线的收盘价（新到旧），用来算均线（股票日线 520 / 多头排列）。"""
+    from pa_agent.data.okx_source import OKXSource
+    src = OKXSource()
+    src.connect()
+    try:
+        src.subscribe(sym, timeframe)
+        raw = src.latest_snapshot(n)
+    finally:
+        try:
+            src.disconnect()
+        except Exception:
+            pass
+    return [b.close for b in raw if getattr(b, "closed", True)]
+
+
+def run(symbols, timeframe: str = "15m", bars: int = 100, fetch=None, early_timeframe: str | None = None,
+        stance: str = brooks_rules.DEFAULT_STANCE, trend_timeframe: str | None = None, closes=None) -> list:
     fetch = fetch or (lambda sym, tf: pa_headless_run.fetch_frame(sym, tf, bars, "okx")[0])
+    closes = closes or fetch_closes
     out = []
     for spec in symbols:
         sym, _, tick = str(spec).partition(":")
         t0 = time.time()
         try:
             frame = fetch(sym, timeframe)
-            res = brooks_rules.decide(frame, float(tick) if tick else None)
+            early = fetch(sym, early_timeframe) if early_timeframe else None
+            trend = brooks_rules.ma_state(closes(sym, trend_timeframe)) if trend_timeframe else None
+            res = brooks_rules.decide(frame, float(tick) if tick else None, early_frame=early,
+                                      stance=stance, trend_ma=trend)
             res["k1_ts"] = frame.bars[0].ts_open
             res["k1_close"] = frame.bars[0].close
+            if trend:
+                res["trend_ma"] = trend
         except Exception as e:   # 单个标的出错不影响其他标的
-            res = {"engine": brooks_rules.ENGINE_VERSION, "outcome": "error",
+            res = {"engine": brooks_rules.ENGINE_VERSION, "stance": stance, "outcome": "error",
                    "reason": f"{type(e).__name__}: {e}"[:300], "checks": [], "setup": None, "plan": None}
-        res.update({"symbol": sym, "timeframe": timeframe, "elapsed_s": round(time.time() - t0, 2)})
+        res.update({"symbol": sym, "timeframe": timeframe, "early_timeframe": early_timeframe,
+                    "elapsed_s": round(time.time() - t0, 2)})
         out.append(res)
     return out
 
@@ -47,9 +73,13 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Brooks 规则引擎（不调用模型、不下单）")
     ap.add_argument("symbols", nargs="+", help="SYMBOL:TICK，例如 BTC:0.1")
     ap.add_argument("--timeframe", default="15m")
+    ap.add_argument("--early-timeframe", default="")
+    ap.add_argument("--stance", default=brooks_rules.DEFAULT_STANCE, choices=list(brooks_rules.STANCES))
+    ap.add_argument("--trend-timeframe", default="")
     ap.add_argument("--out", required=True)
     args = ap.parse_args(argv)
-    results = run(args.symbols, args.timeframe)
+    results = run(args.symbols, args.timeframe, early_timeframe=args.early_timeframe or None,
+                  stance=args.stance, trend_timeframe=args.trend_timeframe or None)
     p = Path(args.out)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(results, ensure_ascii=False, indent=1), encoding="utf-8")
