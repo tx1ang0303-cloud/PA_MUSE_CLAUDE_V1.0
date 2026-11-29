@@ -1726,7 +1726,7 @@ def _range_foreign(inst, st):
     return None
 
 
-def run_range_rules():
+def run_range_rules(record=True):
     """跑区间引擎：股票池全部标的、5m K 线（pa_rules_run.py --range，不调用模型）；
     结论逐个记日志和 rules_shadow.jsonl（system=stocks_range，两头的计划在 plans 里）。"""
     todo = list(POOL_STOCKS)
@@ -1753,6 +1753,8 @@ def run_range_rules():
         sym = POOL_BY_SYMBOL.get(res.get("symbol")) or {}
         inst = sym.get("inst", res.get("symbol"))
         log(f"[{inst}] [区间] {res.get('outcome')}：{res.get('reason')}")
+        if not record:
+            continue
         _append_jsonl(RULES_SHADOW_LOG, {
             "ts": time.strftime("%Y-%m-%d %H:%M:%S"), "epoch": round(time.time(), 1),
             "config_version": CONFIG_VERSION, "engine": res.get("engine"), "market": "stocks",
@@ -2264,10 +2266,11 @@ def main():
         if modes and pa_round:
             register_rule_setups(run_rules_shadow(selected, modes))
             process_rule_triggers()
-        # r3.0：股票区间系统（正股不交易的时段；离正股开始交易不到 1 小时就不挂新单）
-        if RANGE_ENABLED and pa_round and range_entries_allowed():
+        # r3.0：股票区间系统（正股不交易的时段；离正股开始交易不到 1 小时就不挂新单）。每轮（5 分钟）都按最新 K 线
+        # 重算区间、调整挂单（用户 2026-11-30：挂单价要动态调整），记录只在 PA 轮次写，免得记录文件太大
+        if RANGE_ENABLED and range_entries_allowed():
             try:
-                register_range_setups(run_range_rules())
+                register_range_setups(run_range_rules(record=pa_round))
             except Exception as e:
                 log(f"[区间] 登记异常：{e}")
         log("=== 周期结束（规则策略：本轮已检查待触发突破单）===")

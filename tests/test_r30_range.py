@@ -59,7 +59,10 @@ def _frame(oldest_first, atr=0.5, scale=1.0):
 def pa(monkeypatch):
     """PA_Agent 的判断换成可控的假结果，只测区间引擎自己的逻辑。"""
     monkeypatch.setenv("PA_EQUATION_INCLUDE_COSTS", "1")
-    state = {"ai": None, "ai_reason": "", "barbwire": False}
+    state = {"ai": None, "ai_reason": "", "barbwire": False, "dir": "neutral", "mom": "否"}
+    monkeypatch.setattr(dn, "judge_direction", lambda f: (state["dir"], NodeFill("2.3", "是", "x", "K8-K1")))
+    monkeypatch.setattr(dn, "judge_momentum_strength", lambda f, direction="neutral": NodeFill(
+        "2.5", state["mom"], "x", "K8-K1"))
     monkeypatch.setattr(dn, "check_preflight_data", lambda f: PreflightResult(True, "ok", None))
     monkeypatch.setattr(dn, "judge_always_in", lambda f: NodeFill("2.4", "是" if state["ai"] else "否",
                                                                   state["ai_reason"], "K8-K1", branch=state["ai"]))
@@ -120,6 +123,16 @@ def test_price_past_one_entry_keeps_only_the_other_side(pa):
 def test_range_too_small_for_costs_rejects(pa, scale, word):
     res = br.decide_range(_frame(_rows(), scale=scale), 0.01)
     assert res["outcome"] == "reject" and word in res["reason"] and not res["plans"]
+
+
+def test_strong_push_pulls_the_order_on_that_edge(pa):
+    pa["dir"], pa["mom"] = "bullish", "是"                    # 朝上沿冲得猛：上沿先不挂空
+    res = br.decide_range(_frame(_rows()), 0.01)
+    assert res["outcome"] == "trade" and list(res["plans"]) == ["long"] and "强推不去接" in res["reason"]
+    pa["dir"] = "bearish"                                         # 朝下沿冲得猛：下沿先不挂多
+    assert list(br.decide_range(_frame(_rows()), 0.01)["plans"]) == ["short"]
+    pa["mom"] = "否"                                              # 惯性不强：两边照挂
+    assert set(br.decide_range(_frame(_rows()), 0.01)["plans"]) == {"long", "short"}
 
 
 def test_trend_inside_the_window_is_not_a_range(pa):
@@ -476,6 +489,8 @@ def test_run_range_rules_logs_and_records(monkeypatch, rsb):
             ensure_ascii=False), encoding="utf-8")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
     monkeypatch.setattr(cycle, "run", fake_run)
+    cycle.run_range_rules(record=False)                             # 非 PA 轮次：照常判断，不写记录
+    assert not (rsb / "rules_shadow.jsonl").exists()
     res = cycle.run_range_rules()
     assert [r["system"] for r in res] == ["stocks_range", "stocks_range"]
     assert "--range" in seen[0] and seen[0][seen[0].index("--timeframe") + 1] == "5m"

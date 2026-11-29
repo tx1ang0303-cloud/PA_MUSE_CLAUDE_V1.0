@@ -401,7 +401,8 @@ def decide_range(frame: Any, tick: float | None = None) -> dict:
     顺序：数据（§1.1）→ 铁丝网（§6.4）→ 强 Always In（在走趋势）→ 区间高度 ≥ 2 ATR → K1 没收在区间外
     → 上下沿各碰过 2 次 → 两头定价：入场在边缘往里 15%，止损在边缘外 20%，TP1 中线，TP2 对面挂单价
     （= 反手价）；胜率用同一套 Brooks 经验值，交易者方程按挂单入场的成本算。"""
-    from pa_agent.ai.decision_nodes import check_preflight_data, judge_always_in
+    from pa_agent.ai.decision_nodes import (check_preflight_data, judge_always_in, judge_direction,
+                                            judge_momentum_strength)
     from pa_agent.ai.market_features import compute_simple_market_features
 
     checks: list = []
@@ -473,8 +474,19 @@ def decide_range(frame: Any, tick: float | None = None) -> dict:
     long_stop = round_to_tick(lo - RANGE_STOP_BUFFER * height, tick, up=False)
     short_stop = round_to_tick(hi + RANGE_STOP_BUFFER * height, tick, up=True)
     cw, cl = _costs(0.0)   # 只做挂单入场（maker）：成本就是 trade_metrics 的两侧成本，不加突破单的吃单差额
+    # 不接强推（用户 2026-11-30：挂单要动态调整，不然亏损最大化）：最近几根朝一边冲得猛（§2.3 方向 + §2.5 惯性强），
+    # 那一边的反手单先不挂——Brooks：强突破更可能成功，别去接；冲劲过了下一轮再挂
+    direction, f23 = judge_direction(frame)
+    f25 = judge_momentum_strength(frame, direction=direction)
+    note("2.3", f23.answer, direction)
+    note("2.5", f25.answer, f25.branch or "")
+    push = direction if (f25.answer == "是" and direction in ("bullish", "bearish")) else None
     plans, why = {}, []
     for long, entry, exit_px, stop in ((True, buy_px, sell_px, long_stop), (False, sell_px, buy_px, short_stop)):
+        if (push == "bullish" and not long) or (push == "bearish" and long):
+            why.append(f"{'多' if push == 'bullish' else '空'}头惯性强（§2.3 {direction}、§2.5 是），"
+                       f"{'上沿先不挂空' if push == 'bullish' else '下沿先不挂多'}（强推不去接）")
+            continue
         p, w = _range_plan(long, entry, exit_px, mid, stop, tick, float(k1.close), cw, cl)
         if p:
             plans["long" if long else "short"] = p
