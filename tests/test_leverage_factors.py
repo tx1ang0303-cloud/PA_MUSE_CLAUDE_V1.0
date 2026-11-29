@@ -68,36 +68,36 @@ def test_dynamic_leverage_mult_cap():
 
 def test_dynamic_leverage_mult_boost():
     # 0.5% 多 15x * 1.44 = 21.6 -> 21
-    assert dynamic_leverage(True, 100.0, 99.5, 80, mult=1.44) == "21"
+    assert dynamic_leverage(True, 100.0, 99.5, 80, mult=1.44) == "36"   # r3.2：25 × 1.44
 
 
 def test_dynamic_leverage_mult_reduce():
     # 0.5% 多 15x * 0.64 = 9.6 -> 9
-    assert dynamic_leverage(True, 100.0, 99.5, 80, mult=0.64) == "9"
+    assert dynamic_leverage(True, 100.0, 99.5, 80, mult=0.64) == "16"   # r3.2：25 × 0.64
 
 
 def test_dynamic_leverage_mult_floor():
     # 4% 多 3x * 0.64 = 1.92 -> 保底 3
-    assert dynamic_leverage(True, 100.0, 96.0, 80, mult=0.64) == "3"
+    assert dynamic_leverage(True, 100.0, 96.0, 80, mult=0.64) == "3"    # 5 × 0.64 → 下限 3
 
 
 def test_dynamic_leverage_mult_confidence():
     # 0.5% 多 15x，mult 1.0，信心 <70 -> 15*0.7 = 10
-    assert dynamic_leverage(True, 100.0, 99.5, 60, mult=1.0) == "10"
+    assert dynamic_leverage(True, 100.0, 99.5, 60, mult=1.0) == "17"   # r3.2：25 × 0.7
 
 
 def test_dynamic_leverage_mult_default():
     # 不传 mult 默认 1.0，与旧行为一致
-    assert dynamic_leverage(True, 100.0, 99.5, 80) == "15"
-    assert dynamic_leverage(False, 100.0, 99.5, 80) == "8"
+    assert dynamic_leverage(True, 100.0, 99.5, 80) == "25"   # r3.2
+    assert dynamic_leverage(False, 100.0, 99.5, 80) == "12"
 
 
 def test_validation_period_keeps_reduced_leverage():
     # 2026-11-29 审查：验证期满档门槛不可达，信心 80 也按 ×0.7，与改动前的实际杠杆一致
     assert bridge.FULL_LEVERAGE_MIN_CONFIDENCE > 100
-    assert bridge.dynamic_leverage(True, 100.0, 99.5, 80) == "10"   # 15 × 0.7
-    assert bridge.dynamic_leverage(True, 100.0, 99.5, 60) == "10"
-    assert bridge.dynamic_leverage(False, 100.0, 99.5, 80) == "5"   # 8 × 0.7
+    assert bridge.dynamic_leverage(True, 100.0, 99.5, 80) == "17"   # r3.2：25 × 0.7
+    assert bridge.dynamic_leverage(True, 100.0, 99.5, 60) == "17"
+    assert bridge.dynamic_leverage(False, 100.0, 99.5, 80) == "8"   # 12 × 0.7
     # 极紧止损仍封顶 50
     assert bridge.dynamic_leverage(True, 100.0, 99.8, 80, mult=1.44) == "50"
 
@@ -115,3 +115,22 @@ if __name__ == "__main__":
             print(f"FAIL {fn.__name__}: {e}")
     print(f"{len(fns) - failed}/{len(fns)} 通过")
     raise SystemExit(1 if failed else 0)
+
+
+# ── r3.2：档位上调 + 强平距离保护 ─────────────────────────────────────────────────────
+
+def test_r32_tiers_and_liquidation_buffer():
+    assert bridge.LONG_LEV_TIERS == ((0.003, 50), (0.01, 25), (0.02, 15), (0.035, 10), (1.0, 5))
+    assert bridge.SHORT_LEV_TIERS == ((0.003, 50), (0.01, 12), (0.02, 8), (0.035, 5), (1.0, 3))
+    for long in (True, False):
+        for stop in (0.002, 0.003, 0.005, 0.01, 0.015, 0.02, 0.03, 0.035, 0.05):
+            for mult in (0.64, 1.0, 1.44):
+                lev = int(bridge.dynamic_leverage(long, 100.0, 100.0 * (1 - stop) if long else 100.0 * (1 + stop),
+                                                  60, mult=mult))
+                assert 1 <= lev <= 50
+                # 强平距离（1/杠杆 − 1% 维持保证金）至少是止损距离的 3 倍
+                assert 1.0 / lev - bridge.LIQ_MMR_ALLOWANCE >= 3 * stop - 1e-9, (long, stop, mult, lev)
+    # 止损 3% 的多单：档位 10 × 1.44 × 0.7 = 10，强平保护封顶到 1/(0.09+0.01) = 10
+    assert bridge.dynamic_leverage(True, 100.0, 97.0, 60, mult=1.44) == "10"
+    # 止损 3.4%：档位 10 × 1.44 × 0.7 = 10，强平保护降到 1/(0.102+0.01) = 8
+    assert bridge.dynamic_leverage(True, 100.0, 96.6, 60, mult=1.44) == "8"

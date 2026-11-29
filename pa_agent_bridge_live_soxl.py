@@ -67,6 +67,14 @@ STATE_FILE = BASE / "trade_state.json"
 # 杠杆上限/下限；每单实际杠杆按止损距离和信心动态定（见 dynamic_leverage）
 LONG_MAX_LEVER, LONG_MIN_LEVER = 50, 3  # 用户 2026-11-28 20:42：最大放宽到 50x（SOXL/MSTR 的 OKX 上限正好 50x，BTC/ETH 100x）
 SHORT_MAX_LEVER, SHORT_MIN_LEVER = 50, 2
+# 杠杆档位（止损距离上限, 杠杆）。r3.2（用户 2026-11-30 定“杠杆还是最高50倍，其他的倍数也适当加大”）：
+# 最高 50 倍不变，其余档位上调约一半（多 15/10/6/3 → 25/15/10/5，空 8/5/3/2 → 12/8/5/3）。
+LONG_LEV_TIERS = ((0.003, 50), (0.01, 25), (0.02, 15), (0.035, 10), (1.0, 5))
+SHORT_LEV_TIERS = ((0.003, 50), (0.01, 12), (0.02, 8), (0.035, 5), (1.0, 3))
+# 防爆仓（r3.2）：强平价至少在止损距离的 LIQ_STOP_MULTIPLE 倍以外。逐仓强平距离约 1/杠杆 − 维持保证金率，
+# 维持保证金率按 LIQ_MMR_ALLOWANCE 保守估算；杠杆超过 1 / (LIQ_STOP_MULTIPLE × 止损距离 + LIQ_MMR_ALLOWANCE) 就降下来。
+LIQ_STOP_MULTIPLE = 3
+LIQ_MMR_ALLOWANCE = 0.01
 # 满档杠杆所需的最低信心（2026-11-29 审查）。信心低于它时杠杆 ×0.7。
 # 原来写死 70：旧标尺下模型几乎打不到 70，所以实盘里所有单其实都是 ×0.7 的降档杠杆。
 # PA 信心改成统一标尺后，强信号会打到 70–80，这些单会第一次拿到满档杠杆（杠杆变成 1.43 倍）。
@@ -86,14 +94,14 @@ def dynamic_leverage(is_long: bool, entry: float, sl: float, confidence, mult=1.
     2026-11-28 20:45 用户定按趋势强弱和波动率调杠杆：mult（周期算好传进来，
     趋势因子 × 波动因子，各 0.8–1.2，合计 0.64–1.44）先乘到档位杠杆上，
     再按信心降档，最后封顶/保底。mult 缺省 1.0（不调）。
-    多：<0.3%→50x，<1%→15x，1–2%→10x，2–3.5%→6x，>3.5%→3x（上限 50x，下限 3x）
-    空：<0.3%→50x，<1%→8x，1–2%→5x，2–3.5%→3x，>3.5%→2x（上限 50x，下限 2x）"""
+    r3.2 起档位见 LONG_LEV_TIERS / SHORT_LEV_TIERS（多 50/25/15/10/5，空 50/12/8/5/3；上限 50x，下限多 3x / 空 2x），
+    最后再按强平距离封顶：强平价至少在止损距离 LIQ_STOP_MULTIPLE 倍以外。"""
     dist = abs(entry - sl) / entry if entry else 0.05
     if is_long:
-        tiers = [(0.003, 50), (0.01, 15), (0.02, 10), (0.035, 6), (1.0, 3)]
+        tiers = LONG_LEV_TIERS
         cap, floor = LONG_MAX_LEVER, LONG_MIN_LEVER
     else:
-        tiers = [(0.003, 50), (0.01, 8), (0.02, 5), (0.035, 3), (1.0, 2)]
+        tiers = SHORT_LEV_TIERS
         cap, floor = SHORT_MAX_LEVER, SHORT_MIN_LEVER
     lev = next(l for d, l in tiers if dist <= d)
     try:
@@ -102,8 +110,10 @@ def dynamic_leverage(is_long: bool, entry: float, sl: float, confidence, mult=1.
         pass
     if (confidence or 0) < FULL_LEVERAGE_MIN_CONFIDENCE:
         lev = max(floor, int(lev * 0.7))
-    lev = int(lev)
-    return str(min(max(lev, floor), cap))
+    lev = min(max(int(lev), floor), cap)
+    # 防爆仓（r3.2）：强平价至少在止损距离 LIQ_STOP_MULTIPLE 倍以外；这一条优先于下限（宁可杠杆低）
+    liq_cap = int(1.0 / (LIQ_STOP_MULTIPLE * dist + LIQ_MMR_ALLOWANCE)) if dist > 0 else cap
+    return str(max(1, min(lev, liq_cap)))
 
 
 def parse_float(v):

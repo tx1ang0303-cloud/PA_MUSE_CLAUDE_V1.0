@@ -41,7 +41,11 @@ LOCKED_CYCLE = {
     "TIMEFRAME_CRYPTO": "15m",
 }
 LOCKED_GUARD = {"DAILY_LOSS_LIMIT": 60.0, "STALE_MINUTES": 120, "MAX_DEV": 0.02, "TIME_STOP_HOURS": 8}
-LOCKED_BRIDGE = {"FULL_LEVERAGE_MIN_CONFIDENCE": 101}
+LOCKED_BRIDGE = {"FULL_LEVERAGE_MIN_CONFIDENCE": 101,
+                 # r3.2（用户 2026-11-30 定“杠杆还是最高50倍，其他的倍数也适当加大”）：档位与强平距离保护
+                 "LONG_LEV_TIERS": ((0.003, 50), (0.01, 25), (0.02, 15), (0.035, 10), (1.0, 5)),
+                 "SHORT_LEV_TIERS": ((0.003, 50), (0.01, 12), (0.02, 8), (0.035, 5), (1.0, 3)),
+                 "LIQ_STOP_MULTIPLE": 3, "LIQ_MMR_ALLOWANCE": 0.01}
 LOCKED_STOCKS = ["SOXL", "TQQQ", "NVDA", "TSLA", "PLTR", "MSTR", "COIN", "QQQ"]
 LOCKED_CRYPTO_FIXED = ("BTC", "ETH", "SOL")   # 防护的基础集合（r2.4 起分析按波动从币池轮换）
 LOCKED_CRYPTO_POOL = ["ETH", "LINK", "BTC", "SOL", "XRP", "AVAX", "DOGE", "BNB"]
@@ -68,6 +72,12 @@ WIN_COST_RANGE = (0.0004, 0.0010)           # 盈利侧成本 COST_WIN_PCT：按
 def test_locked_cycle_parameters():
     for k, v in LOCKED_CYCLE.items():
         assert getattr(cycle, k) == v, f"{k} 是锁定参数，改动需要用户批准"
+
+
+def test_locked_leverage_bounds():
+    # 一行赋两个值（LONG_MAX_LEVER, LONG_MIN_LEVER = 50, 3）读不进 _consts，直接导入桥接模块核对
+    import pa_agent_bridge_live_soxl as bridge
+    assert (bridge.LONG_MAX_LEVER, bridge.LONG_MIN_LEVER, bridge.SHORT_MAX_LEVER, bridge.SHORT_MIN_LEVER) == (50, 3, 50, 2)
 
 
 def test_locked_guard_and_bridge_parameters():
@@ -125,6 +135,8 @@ LOCKED_R30_CYCLE = {"RANGE_MARGIN_FACTOR": 0.25, "RANGE_MAX_SYMBOLS": 3,
                     "RANGE_REPRICE_FRAC": 0.1, "RANGE_REFRESH_TIMEOUT_MIN": 30,
                     # r3.1（用户 2026-11-30 定“用户选了一个标的自行操作，系统就不再做这个标的”）
                     "MANUAL_COOLDOWN_MIN": 30,
+                    # r3.2（用户 2026-11-30 定“币也是上限3个”，股票同样）：顺势 + 区间合计
+                    "MAX_SYMBOLS_PER_MARKET": 3,
                     "RANGE_NO_NEW_BEFORE_MIN": 60, "RANGE_FLAT_BEFORE_MIN": 15,
                     "RANGE_UNDERLYING_START": (4, 0), "RANGE_UNDERLYING_END": (20, 0),
                     "RANGE_UNDERLYING_END_EARLY": (17, 0), "RANGE_COOLDOWN_HOURS": 2,

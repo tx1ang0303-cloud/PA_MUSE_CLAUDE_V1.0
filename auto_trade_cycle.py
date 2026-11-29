@@ -80,7 +80,7 @@ MIN_RISK_PCT = 0.003
 # 2026-11-29 审查新增的开关与记录：
 ALLOW_HEDGE = False  # False：已有反向仓位时 Tier 2a/2b 不开对冲仓，直接跳过（Tier 1 仍是先平反向仓再开）
 TIER2B_MODE = "shadow"  # "shadow" 只记录本来会下的单、不下单；回放验证期望为正后再改 "live"
-CONFIG_VERSION = "2026-11-30-r3.1"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
+CONFIG_VERSION = "2026-11-30-r3.2"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 TIER2B_SHADOW_LOG = BASE / "tier2b_shadow.jsonl"  # Tier 2b 影子单记录
 
@@ -151,6 +151,10 @@ RANGE_TIER_LABEL = "股-区间"
 # 已挂着的系统入场单（区间单、触发单）也撤掉；系统原有的仓照常由防护管到平仓。手动仓和手动挂单都没了之后，
 # 再等 MANUAL_COOLDOWN_MIN 分钟才恢复（用户刚平仓可能马上又做）。
 MANUAL_COOLDOWN_MIN = 30
+# r3.2（用户 2026-11-30 定“币也是上限3个”，股票同样）：每个市场同一时间最多 MAX_SYMBOLS_PER_MARKET 个标的在做
+# （顺势系统的待触发单 / 仓位 + 区间系统的挂单 / 仓位合计）；已经在做的不受影响，新标的要等有空位。
+MAX_SYMBOLS_PER_MARKET = 3
+SYSTEM_POS_INSTS = set()   # 本轮有系统仓的标的（manual_busy_insts 顺带算出来）
 MANUAL_BUSY_FILE = BASE / "manual_busy.json"
 MANUAL_BUSY = set()   # 本轮用户在手动操作的标的（main 在跑规则前算一次）
 RANGE_REFRESH_TIMEOUT_MIN = 30     # 区间引擎 30 分钟没更新某个标的（比如引擎一直出错）就撤掉它的挂单（r3.1 审查修正）
@@ -1340,6 +1344,7 @@ def manual_busy_insts(now=None):
                     active.add(inst)
                 elif owner == "system":
                     system_sides.add((inst, e.get("posSide")))
+                    SYSTEM_POS_INSTS.add(inst)
         for o in _manual_rows(okx_json("swap", "orders", "--state", "live")) or []:
             if o.get("instId") in pool and not trade_guard.is_system_order(o):
                 active.add(o["instId"])
@@ -1363,6 +1368,21 @@ def manual_busy_insts(now=None):
     except Exception as e:
         log(f"[手动] 写手动操作记录失败：{e}")
     return set(seen)
+
+
+def _system_active_insts(market):
+    """这个市场里系统正在做的标的：顺势系统的待触发单、区间系统的挂单 / 仓位、系统的仓位（r3.2 合计上限用）。"""
+    pool = {x["inst"] for x in (POOL_STOCKS if market == "stocks" else POOL_CRYPTO)}
+    insts = {k for k in _load_pending() if k in pool}
+    insts |= {k for k, v in _load_range().items() if k in pool and (v.get("orders") or v.get("filled"))}
+    insts |= {k for k in SYSTEM_POS_INSTS if k in pool}
+    return insts
+
+
+def _market_full(inst):
+    """这个标的的市场已经有 MAX_SYMBOLS_PER_MARKET 个别的标的在做（它自己不算）。"""
+    market = "stocks" if any(x["inst"] == inst for x in POOL_STOCKS) else "crypto"
+    return len(_system_active_insts(market) - {inst}) >= MAX_SYMBOLS_PER_MARKET
 
 
 def _owner(inst, q):
@@ -1472,6 +1492,10 @@ def register_rule_setups(results, now=None):
             continue   # r3.1：同一个币同一时间只走一套
         if system == "crypto15" and inst in pend and old_system == "crypto":
             continue   # 同一标的已有 1H 的单：优先 1H，15m 的不登记
+        if inst not in pend and inst not in SYSTEM_POS_INSTS and _market_full(inst):
+            log(f"[{inst}] [规则] 已有 {MAX_SYMBOLS_PER_MARKET} 个{'股票' if market == 'stocks' else '币'}在做"
+                "（顺势 + 区间合计上限），本轮不加")
+            continue   # r3.2：每个市场最多 3 个标的
         if market == "stocks" and stock_entries_closed(now_utc):
             log(f"[{inst}] [规则] 收盘前 1 小时不开新仓，不登记。")
             _drop_pending(pend, inst, "股票收盘前 1 小时")
@@ -2144,11 +2168,11 @@ def register_range_setups(results, now=None):
                 if st["orders"] and _sync_range(inst, st, now) is not None:
                     for side, o in list(st["orders"].items()):
                         _drop_range_order(inst, st, side, o, f"不再是可做的区间：{str(res.get('reason'))[:60]}", now)
-            elif not (st["orders"] or st["filled"]) and sum(
+            elif not (st["orders"] or st["filled"]) and (sum(
                     1 for k, v in state.items() if k != inst and _range_market(k) == _range_market(inst)
-                    and (v.get("orders") or v.get("filled"))) >= RANGE_MAX_SYMBOLS:
+                    and (v.get("orders") or v.get("filled"))) >= RANGE_MAX_SYMBOLS or _market_full(inst)):
                 log(f"[{inst}] [区间] 已有 {RANGE_MAX_SYMBOLS} 个{'股票' if _range_market(inst) == 'stocks' else '币'}"
-                    f"在做区间（上限），本轮不加")
+                    f"在做（顺势 + 区间合计上限），本轮不加")
             else:
                 synced = _sync_range(inst, st, now)
                 if synced is not None:
@@ -2553,6 +2577,7 @@ def main():
     # 0b''. 规则策略（r2.6）：每轮先检查待触发的突破单；PA 轮次跑规则引擎、登记新形态，再检查一次。
     # r3.1：用户在手动操作的标的（两套系统都跳过、撤掉系统挂着的入场单）
     global MANUAL_BUSY
+    SYSTEM_POS_INSTS.clear()
     try:
         MANUAL_BUSY = manual_busy_insts()
     except Exception as e:
