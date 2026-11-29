@@ -75,7 +75,7 @@ MIN_RISK_PCT = 0.003
 # 2026-11-29 审查新增的开关与记录：
 ALLOW_HEDGE = False  # False：已有反向仓位时 Tier 2a/2b 不开对冲仓，直接跳过（Tier 1 仍是先平反向仓再开）
 TIER2B_MODE = "shadow"  # "shadow" 只记录本来会下的单、不下单；回放验证期望为正后再改 "live"
-CONFIG_VERSION = "2026-11-29-r2.6"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
+CONFIG_VERSION = "2026-11-29-r2.6.1"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 TIER2B_SHADOW_LOG = BASE / "tier2b_shadow.jsonl"  # Tier 2b 影子单记录
 
@@ -1139,7 +1139,14 @@ def register_rule_setups(results, now=None):
     for res in results or []:
         plan = res.get("plan") or {}
         sym = POOL_BY_SYMBOL.get(res.get("symbol"))
-        if res.get("outcome") != "trade" or not sym or not plan:
+        if not sym:
+            continue
+        if res.get("outcome") != "trade" or not plan:
+            # r2.6.1：新一轮结论不是 trade（回撤加深、信号棒失效等），上一轮的依据已经不在了，撤掉未触发的突破单
+            if sym["inst"] in pend:
+                log(f"[{sym['inst']}] [规则] 新一轮结论为 {res.get('outcome')}（{res.get('reason')}），"
+                    "撤销未触发的突破单")
+                pend.pop(sym["inst"], None)
             continue
         pend[sym["inst"]] = {
             "symbol": sym["symbol"], "inst": sym["inst"], "setup": res.get("setup"),
@@ -1147,6 +1154,8 @@ def register_rule_setups(results, now=None):
             "entry": plan.get("entry_price"), "stop": plan.get("stop_loss_price"),
             "tp1": plan.get("take_profit_price"), "tp2": plan.get("take_profit_price_2"),
             "win": plan.get("estimated_win_rate"), "confidence": plan.get("trade_confidence"),
+            "cost_win_pct": plan.get("cost_win_pct") or 0.0008,
+            "cost_loss_pct": plan.get("cost_loss_pct") or 0.0012,
             "created": round(now, 1), "expires": round(now + RULES_TRIGGER_MINUTES * 60, 1),
         }
         log(f"[{sym['inst']}] [规则] 登记待触发突破单：{res.get('setup')} {plan.get('order_direction')} "
@@ -1209,8 +1218,20 @@ def process_rule_triggers(now=None):
                 drop = f"触发前先到止损位（现价 {live}），形态失效"
             elif (is_long and live >= entry) or (not is_long and live <= entry):
                 chase = (live - entry) if is_long else (entry - live)
+                # r2.6.1：按现价重算——追进去之后止盈空间变小、风险变大，盈亏比不足 1 或期望不为正就不做
+                tp1 = float(st["tp1"])
+                risk_now = abs(live - stop)
+                rr_now = abs(tp1 - live) / risk_now if risk_now > 0 else 0.0
+                from brooks_rules import MIN_RR, expectancy_r, win_prob
+                e_now = expectancy_r(win_prob(rr_now), rr_now, risk_now / live,
+                                     float(st.get("cost_win_pct") or 0.0008),
+                                     float(st.get("cost_loss_pct") or 0.0012)) if rr_now > 0 else -1.0
                 if risk > 0 and chase > RULES_MAX_CHASE_R * risk:
                     drop = f"已触发但现价 {live} 离入场价超过 {RULES_MAX_CHASE_R} 倍风险，不追"
+                elif rr_now < MIN_RR - 1e-9:
+                    drop = f"已触发，但按现价 {live} 重算盈亏比 {rr_now:.2f} 不足 1，不追"
+                elif e_now <= 0:
+                    drop = f"已触发，但按现价 {live} 重算扣成本期望 {e_now:+.3f}R 不为正，不追"
                 else:
                     log(f"[{inst}] [规则] 突破单已触发：{st.get('setup')} 入场价 {entry}、现价 {live}，执行。")
                     try:

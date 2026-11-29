@@ -54,12 +54,21 @@ def win_prob(rr: float) -> float:
     return P_AT_1R - (P_AT_1R - P_AT_2R) * (rr - MIN_RR) / (MAX_RR - MIN_RR)
 
 
+def _costs(extra: float = STOP_ENTRY_EXTRA_COST):
+    """(盈利出场成本, 亏损出场成本)，占入场价比例：trade_metrics 的两侧成本 + 突破单吃单入场的差额。"""
+    from pa_agent.util.trade_metrics import COST_LOSS_PCT, COST_WIN_PCT
+    return COST_WIN_PCT + extra, COST_LOSS_PCT + extra
+
+
+def expectancy_r(p: float, rr: float, stop_pct: float, cost_win_pct: float, cost_loss_pct: float) -> float:
+    """扣盈亏两侧成本后的期望（单位 R）；纯计算，不导入 PA_Agent（周期进程里也能用）。"""
+    return p * (rr - cost_win_pct / stop_pct) - (1.0 - p) * (1.0 + cost_loss_pct / stop_pct)
+
+
 def equation(p: float, rr: float, stop_pct: float, extra: float = STOP_ENTRY_EXTRA_COST):
     """扣盈亏两侧成本后的期望（单位 R）。"""
-    from pa_agent.util.trade_metrics import COST_LOSS_PCT, COST_WIN_PCT
-    cw = (COST_WIN_PCT + extra) / stop_pct
-    cl = (COST_LOSS_PCT + extra) / stop_pct
-    return p * (rr - cw) - (1.0 - p) * (1.0 + cl)
+    cw, cl = _costs(extra)
+    return expectancy_r(p, rr, stop_pct, cw, cl)
 
 
 def _tick_of(frame: Any, tick: float | None) -> float:
@@ -197,7 +206,9 @@ def decide(frame: Any, tick: float | None = None) -> dict:
             "entry_price": entry, "stop_loss_price": stop, "take_profit_price": tp1,
             "take_profit_price_2": tp2, "estimated_win_rate": round(p * 100),
             "trade_confidence": RULE_CONFIDENCE, "rr": round(rr, 3), "stop_pct": round(stop_pct, 5),
-            "expectancy_r": round(e, 3)}
+            "expectancy_r": round(e, 3),
+            # 周期触发后按现价重算期望要用（r2.6.1）：突破单吃单入场的两侧成本
+            "cost_win_pct": round(_costs()[0], 6), "cost_loss_pct": round(_costs()[1], 6)}
     note("10.3", "是" if e > 0 else "否", f"胜率 {p:.0%}、RR {rr:.2f}、止损 {stop_pct:.2%}，扣成本后期望 {e:+.3f}R")
     if e <= 0:
         return done("reject", f"扣成本后期望 {e:+.3f}R 不为正（§10.3）", setup=tag, plan=plan)

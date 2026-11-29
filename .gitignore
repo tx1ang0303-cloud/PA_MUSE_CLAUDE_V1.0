@@ -58,3 +58,6 @@ PA_Agent/config/tv_symbol_aliases.json
 
 # ── 2026-11-29 r2.3：自动部署的输出（部署记录 deploy_history.jsonl 已被上面的 /*.jsonl 覆盖）──
 /auto_deploy.log
+# ── 2026-11-29 r2.6：规则引擎的运行文件 ──
+/rules_pending.json
+/rules_out/

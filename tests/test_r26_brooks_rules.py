@@ -342,7 +342,7 @@ def test_register_setups_only_trades(live_sandbox):
 
 @pytest.mark.parametrize("live, now_off, executed, kept, why", [
     (70.40, 60, False, True, None),                  # 没触发：保留
-    (70.55, 60, True, False, "已执行"),               # 触发且只超出 0.125R：执行
+    (70.50, 60, True, False, "已执行"),               # 正好在入场价触发：盈亏比仍是 1，期望为正，执行
     (70.70, 60, False, False, "不追"),                # 超出 0.5R：不追
     (70.05, 60, False, False, "形态失效"),            # 触发前先到止损位
     (70.55, 31 * 60, False, False, "没有触发，作废"),  # 过期
@@ -391,3 +391,37 @@ def test_main_rules_branch_order():
     assert body.index("attach_missing_oco") < i and body.index("breaker_tripped") < i
     assert branch.index("process_rule_triggers()") < branch.index("register_rule_setups(run_rules_shadow(")
     assert branch.count("process_rule_triggers()") == 2 and "return 0" in branch
+
+
+# ── r2.6.1 审查修正 ─────────────────────────────────────────────────────────
+
+def test_trigger_rechecks_rr_and_expectancy_at_fill(monkeypatch, live_sandbox):
+    # 计划 1R（入场 70.5、止损 70.1、TP1 70.9）：现价 70.55 时只剩 0.35/0.45 ≈ 0.78R → 不追
+    cycle.register_rule_setups([TRADE_RES], now=1000.0)
+    monkeypatch.setattr(cycle.trade_guard, "live_price", lambda inst: 70.55)
+    calls = []
+    monkeypatch.setattr(cycle, "execute_rule_setup", lambda sym, st: calls.append(sym["symbol"]))
+    cycle.process_rule_triggers(now=1060.0)
+    assert not calls
+    assert "重算盈亏比 0.78 不足 1" in (live_sandbox / "auto_trade.log").read_text(encoding="utf-8")
+    # 计划 2R（TP1 71.3）：现价 70.55 时 0.75/0.45 ≈ 1.67R，期望为正 → 执行
+    res = json.loads(json.dumps(TRADE_RES))
+    res["plan"]["take_profit_price"] = 71.3
+    cycle.register_rule_setups([res], now=1000.0)
+    cycle.process_rule_triggers(now=1060.0)
+    assert calls == ["SOL"]
+
+
+def test_new_round_non_trade_cancels_pending(live_sandbox):
+    cycle.register_rule_setups([TRADE_RES], now=1000.0)
+    pend = cycle.register_rule_setups([{"symbol": "SOL", "outcome": "wait", "reason": "K1 不是合格的阳线信号棒"},
+                                       {"symbol": "BTC", "outcome": "wait", "reason": "不在回撤中"}], now=1900.0)
+    assert pend == {}
+    assert "撤销未触发的突破单" in (live_sandbox / "auto_trade.log").read_text(encoding="utf-8")
+
+
+def test_engine_plan_carries_stop_entry_costs(judges):
+    p = br.decide(_frame(LONG_BARS), tick=0.1)["plan"]
+    assert p["cost_win_pct"] == pytest.approx(tm.COST_WIN_PCT + br.STOP_ENTRY_EXTRA_COST)
+    assert p["cost_loss_pct"] == pytest.approx(tm.COST_LOSS_PCT + br.STOP_ENTRY_EXTRA_COST)
+    assert br.expectancy_r(0.6, 1.0, 0.01, 0.0008, 0.0012) == pytest.approx(br.equation(0.6, 1.0, 0.01))
