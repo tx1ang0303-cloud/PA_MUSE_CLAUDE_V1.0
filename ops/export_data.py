@@ -5,6 +5,7 @@
   decisions.jsonl.gz       最近 N 小时每一轮 PA 决策的摘要（不含 K 线和完整对话，体积小）
   trade_journal.jsonl      每次调用桥接下单的执行意图记录（去掉桥接原始输出）
   tier2b_shadow.jsonl      Tier 2b 影子单记录
+  rules_shadow.jsonl       规则引擎影子记录（r2.6：每个 PA 轮次每个标的一行，含本来会下的单）
   auto_trade.log.gz        周期日志最后 --log-lines 行（不按时间截：周期进程的时区在不同环境下不一致；
                            长串编号和可用余额已打码）
   positions_history.json   OKX 最近 100 条已平仓记录（只保留价格、方向、盈亏、手续费、时间等分析字段，
@@ -224,7 +225,7 @@ def export(base: Path, out_root: Path, hours: float, log_lines: int = 40000,
     counts["decisions"] = len(summaries)
 
     insts = {_inst_of(s.get("symbol")) for s in summaries}
-    for fname in ("trade_journal.jsonl", "tier2b_shadow.jsonl"):
+    for fname in ("trade_journal.jsonl", "tier2b_shadow.jsonl", "rules_shadow.jsonl"):
         src = base / fname
         rows_out = []
         for line in (src.read_text(encoding="utf-8").splitlines() if src.is_file() else []):

@@ -4,8 +4,12 @@
 由调度每 5 分钟跑一次（VM 上没有 crontab）。下面是当前配置（改动历史看 git log）。版本号见 CONFIG_VERSION。
   信号来源（SIGNAL_SOURCE，2026-11-29 r2.5 用户定“直接去掉 LLM”）：
     "off"：不调用 LLM、不开新仓，只做防护（持仓的止盈止损、保本、时间止损、熔断照常）；
-    "llm"：原来的 PA + LLM 两阶段分析（下面 Tier 分流的说明都是这个模式的）。
-    规则策略回测、影子验证通过后会加 "rules"。
+    "llm"：原来的 PA + LLM 两阶段分析（下面 Tier 分流的说明都是这个模式的）；
+    "rules"（r2.6 起，用户定“不做影子模式，直接上线”）：Brooks 规则引擎（brooks_rules.py）给突破单形态，
+    周期每 5 分钟检查是否触发，触发后经同一套护栏市价执行，半仓起步（RULES_MARGIN_FACTOR）。
+  规则引擎影子模式（RULES_SHADOW，2026-11-29 r2.6）：信号关闭时，PA 轮次照常选标、预筛，改跑
+    brooks_rules（按《交易二元决策树》串起现有程序的判断，不调用模型），本来会下的单记进
+    rules_shadow.jsonl，不下单。
   交易模式（active_modes，2026-11-29 r2.2 用户选方案 A）：
     stocks：美股常规时段（美东 09:30–16:00；休市日不做、提前收盘日到 13:00，见 US_MARKET_HOLIDAYS），股票/ETF 永续
     crypto：全天 24 小时（CRYPTO_ALL_DAY=True）；r2.4 起每个 PA 轮次从币池按 15m 波动取前 3 个分析
@@ -71,7 +75,7 @@ MIN_RISK_PCT = 0.003
 # 2026-11-29 审查新增的开关与记录：
 ALLOW_HEDGE = False  # False：已有反向仓位时 Tier 2a/2b 不开对冲仓，直接跳过（Tier 1 仍是先平反向仓再开）
 TIER2B_MODE = "shadow"  # "shadow" 只记录本来会下的单、不下单；回放验证期望为正后再改 "live"
-CONFIG_VERSION = "2026-11-29-r2.5"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
+CONFIG_VERSION = "2026-11-29-r2.6"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 TIER2B_SHADOW_LOG = BASE / "tier2b_shadow.jsonl"  # Tier 2b 影子单记录
 
@@ -99,7 +103,20 @@ CRYPTO_SLOTS = 3
 # 回放显示 LLM 的方向判断 ≈ EMA20 趋势、信心分与结果无关、胜率高估约 6 个百分点，
 # 每天却要几千万 token。"off" = 不调用 LLM、不开新仓，只做防护；规则策略回测通过、
 # 影子验证一致后再加 "rules"。改回 "llm" 即恢复原来的 LLM 下单（需用户批准，测试里锁着）。
-SIGNAL_SOURCE = "off"
+SIGNAL_SOURCE = "rules"  # 2026-11-29 r2.6 用户定“不做影子模式，直接上线”
+# 规则引擎影子模式（2026-11-29 r2.6，用户定“直接根据现有系统写策略”）：信号关闭时每个 PA 轮次
+# 跑 brooks_rules（不调用模型、不花 token），把本来会下的单记进 rules_shadow.jsonl，不下单。
+RULES_SHADOW = True     # "off" 时只记录；"rules" 时同样把每轮结论记进 rules_shadow.jsonl（供分析）
+RULES_SHADOW_LOG = BASE / "rules_shadow.jsonl"
+RULES_TIMEOUT_SEC = 240
+# 规则单上线（r2.6）：突破单 = 价格突破 K1 高点 + 1 跳（做空：跌破 K1 低点 − 1 跳）才进场。
+# 交易所的条件触发单还没接入，由周期每 5 分钟检查：已触发、且离入场价不超过 RULES_MAX_CHASE_R 倍风险，
+# 就按市价进场（桥接 --force-market，止损/止盈按规则价位挂）；超过有效期没触发、或先打到止损位 → 作废。
+RULES_MARGIN_FACTOR = 0.5     # 半仓起步（多 50 / 空 25）；实盘攒够样本、扣费后为正再加（需用户批准，测试锁着）
+RULES_TRIGGER_MINUTES = 30    # 有效期：两根 15m K 线
+RULES_MAX_CHASE_R = 0.3       # 触发后价格已超出入场价 0.3 倍风险就不追
+RULES_PENDING_FILE = BASE / "rules_pending.json"
+RULE_TIER = "规则"
 
 # 动态选标的（用户 2026-11-28 11:12 批准现在做；15:54 用户定只做股票/ETF 合约，不再考虑币，
 # 选标只取股票组振幅前 2，共 2 个标的；为把 token 从约 ¥31/天降到约 ¥5/天）：
@@ -1100,6 +1117,173 @@ def rotate_crypto(n=None):
     return symbols_for_pa([s for _, s in scored], limit=n)
 
 
+def _load_pending():
+    try:
+        d = json.loads(RULES_PENDING_FILE.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_pending(pend):
+    try:
+        RULES_PENDING_FILE.write_text(json.dumps(pend, ensure_ascii=False, indent=1), encoding="utf-8")
+    except Exception as e:
+        log(f"[规则] 写待触发形态失败：{e}")
+
+
+def register_rule_setups(results, now=None):
+    """把本轮 trade 结论登记为待触发的突破单（同一标的新形态覆盖旧的），有效期 RULES_TRIGGER_MINUTES。"""
+    now = time.time() if now is None else now
+    pend = _load_pending()
+    for res in results or []:
+        plan = res.get("plan") or {}
+        sym = POOL_BY_SYMBOL.get(res.get("symbol"))
+        if res.get("outcome") != "trade" or not sym or not plan:
+            continue
+        pend[sym["inst"]] = {
+            "symbol": sym["symbol"], "inst": sym["inst"], "setup": res.get("setup"),
+            "side": "long" if plan.get("order_direction") == "做多" else "short",
+            "entry": plan.get("entry_price"), "stop": plan.get("stop_loss_price"),
+            "tp1": plan.get("take_profit_price"), "tp2": plan.get("take_profit_price_2"),
+            "win": plan.get("estimated_win_rate"), "confidence": plan.get("trade_confidence"),
+            "created": round(now, 1), "expires": round(now + RULES_TRIGGER_MINUTES * 60, 1),
+        }
+        log(f"[{sym['inst']}] [规则] 登记待触发突破单：{res.get('setup')} {plan.get('order_direction')} "
+            f"{plan.get('entry_price')}（{RULES_TRIGGER_MINUTES} 分钟内有效）")
+    _save_pending(pend)
+    return pend
+
+
+def execute_rule_setup(sym, st):
+    """触发后的执行：1H 趋势过滤（同 Tier 1）→ 写桥接认得的决策文件 → 同一套护栏 → 市价执行（半仓）。"""
+    inst = sym["inst"]
+    is_long = st["side"] == "long"
+    trend, dist = trend_state(inst)
+    ok_t, why_t = trend_allows(trend, dist, is_long)
+    if not ok_t:
+        log(f"[{inst}] {RULE_TIER}：1H 趋势否决：{why_t}，不开仓。")
+        return False
+    dec = {"order_type": "市价单", "order_direction": "做多" if is_long else "做空",
+           "entry_price": st["entry"], "stop_loss_price": st["stop"],
+           "take_profit_price": st["tp1"], "take_profit_price_2": st["tp2"],
+           "trade_confidence": st.get("confidence") or 60, "estimated_win_rate": st.get("win")}
+    dec_path = BASE / f"headless_out_{sym['symbol'].lower()}_rules" / "decision_summary.json"
+    try:
+        dec_path.parent.mkdir(parents=True, exist_ok=True)
+        dec_path.write_text(json.dumps({"symbol": sym["symbol"], "source": "brooks_rules",
+                                        "setup": st.get("setup"),
+                                        "stage2_terminal": {"outcome": "trade", "node_id": "rules"},
+                                        "stage2_decision": dec}, ensure_ascii=False, indent=1),
+                            encoding="utf-8")
+    except Exception as e:
+        log(f"[{inst}] {RULE_TIER}：写决策文件失败 {e}，不开仓。")
+        return False
+    guards_and_execute(sym, dec, dec_path, sym["long_margin"] * RULES_MARGIN_FACTOR,
+                       sym["short_margin"] * RULES_MARGIN_FACTOR, RULE_TIER, force_market=True)
+    return True
+
+
+def process_rule_triggers(now=None):
+    """每轮检查待触发的突破单：过期 / 先打到止损位 → 作废；已触发且没跑远 → 执行；跑远了 → 不追。"""
+    now = time.time() if now is None else now
+    pend = _load_pending()
+    if not pend:
+        return
+    changed = False
+    for inst, st in list(pend.items()):
+        sym = POOL_BY_SYMBOL.get(st.get("symbol"))
+        drop = None
+        if not sym:
+            drop = "不在标的池里"
+        elif now > (st.get("expires") or 0):
+            drop = f"{RULES_TRIGGER_MINUTES} 分钟内没有触发，作废"
+        else:
+            live = trade_guard.live_price(inst)
+            if live is None:
+                continue   # 拿不到现价：下一轮再看
+            is_long = st["side"] == "long"
+            entry, stop = float(st["entry"]), float(st["stop"])
+            risk = abs(entry - stop)
+            if (is_long and live <= stop) or (not is_long and live >= stop):
+                drop = f"触发前先到止损位（现价 {live}），形态失效"
+            elif (is_long and live >= entry) or (not is_long and live <= entry):
+                chase = (live - entry) if is_long else (entry - live)
+                if risk > 0 and chase > RULES_MAX_CHASE_R * risk:
+                    drop = f"已触发但现价 {live} 离入场价超过 {RULES_MAX_CHASE_R} 倍风险，不追"
+                else:
+                    log(f"[{inst}] [规则] 突破单已触发：{st.get('setup')} 入场价 {entry}、现价 {live}，执行。")
+                    try:
+                        execute_rule_setup(sym, st)
+                    except Exception as e:
+                        log(f"[{inst}] [规则] 执行异常：{e}")
+                    drop = "已执行（结果见上）"
+        if drop:
+            log(f"[{inst}] [规则] 待触发突破单移除：{drop}")
+            pend.pop(inst, None)
+            changed = True
+    if changed:
+        _save_pending(pend)
+
+
+def run_rules_shadow(selected, modes):
+    """跑规则引擎（r2.6）：选标与预筛和原来一样（股票按当日选标，币按波动轮换），
+    运行 pa_rules_run.py（一次跑完本轮全部标的，不调用模型），每个标的的结论记 rules_shadow.jsonl。
+    只负责“出结论 + 记录”："off" 时到此为止；"rules" 时由调用方把 trade 结论登记为待触发突破单。"""
+    todo = symbols_for_pa([s for s in selected if s in POOL_STOCKS])
+    if "crypto" in modes:
+        todo += rotate_crypto() if CRYPTO_ROTATE else symbols_for_pa(
+            [s for s in selected if s not in POOL_STOCKS])
+    if not todo:
+        log("[规则] 本轮没有要分析的标的。")
+        return []
+    out = BASE / "rules_out" / "latest.json"
+    # 股票和币的 PA 周期都是 15m（TIMEFRAME_STOCKS == TIMEFRAME_CRYPTO，tests 里有检查）
+    cmd = [str(VENV_PY), "pa_rules_run.py", "--timeframe", TIMEFRAME_CRYPTO, "--out", str(out)] \
+        + [f"{s['symbol']}:{s['tick_sz']}" for s in todo]
+    log(f"[规则] 本轮分析 {len(todo)} 个标的：{[s['symbol'] for s in todo]}（规则引擎，不调用模型"
+        + ("，只记录不下单）" if SIGNAL_SOURCE == "off" else "）"))
+    try:
+        r = run(cmd, timeout=RULES_TIMEOUT_SEC)
+    except Exception as e:
+        log(f"[规则] 运行异常：{e}")
+        return []
+    if r.returncode != 0:
+        log(f"[规则] 运行失败 rc={r.returncode}：{(r.stdout + r.stderr)[-300:]}")
+        return []
+    try:
+        results = json.loads(out.read_text(encoding="utf-8"))
+    except Exception as e:
+        log(f"[规则] 读结果失败：{e}")
+        return []
+    for res in results:
+        sym = POOL_BY_SYMBOL.get(res.get("symbol")) or {}
+        plan = res.get("plan") or {}
+        if res.get("outcome") == "trade":
+            log(f"[{sym.get('inst', res.get('symbol'))}] [规则] {res.get('setup')} {plan.get('order_direction')} "
+                f"突破单 {plan.get('entry_price')} 止损 {plan.get('stop_loss_price')} "
+                f"TP1 {plan.get('take_profit_price')} TP2 {plan.get('take_profit_price_2')}"
+                f"（胜率 {plan.get('estimated_win_rate')}%，扣成本期望 {plan.get('expectancy_r')}R）"
+                + ("——影子单，只记录不下单。" if SIGNAL_SOURCE == "off" else ""))
+        else:
+            log(f"[{sym.get('inst', res.get('symbol'))}] [规则] {res.get('outcome')}：{res.get('reason')}")
+        _append_jsonl(RULES_SHADOW_LOG, {
+            "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "epoch": round(time.time(), 1),
+            "config_version": CONFIG_VERSION,
+            "engine": res.get("engine"),
+            "inst": sym.get("inst"),
+            "symbol": res.get("symbol"),
+            "outcome": res.get("outcome"),
+            "setup": res.get("setup"),
+            "reason": res.get("reason"),
+            "plan": plan or None,
+            "k1_ts": res.get("k1_ts"),
+            "checks": res.get("checks"),
+        })
+    return results
+
+
 def run_pa_parallel(syms, max_parallel=None, timeout=None):
     """并行跑 PA（2026-11-29 r2.2）：每批最多 max_parallel 个子进程，单批超时 timeout 秒。
     返回 {symbol: 带 returncode/stdout/stderr 的结果}，与 run() 的返回值用法相同。"""
@@ -1349,8 +1533,19 @@ def main():
         log(f"熔断检查异常：{e}（保守处理：本轮不开新仓）")
         log("=== 周期结束（熔断检查失败，跳过开仓）===")
         return 0
+    # 0b''. 规则策略（r2.6）：每轮先检查待触发的突破单；PA 轮次跑规则引擎、登记新形态，再检查一次。
+    if SIGNAL_SOURCE == "rules":
+        process_rule_triggers()
+        if modes and datetime.now(timezone.utc).minute % 15 < 5:
+            register_rule_setups(run_rules_shadow(selected, modes))
+            process_rule_triggers()
+        log("=== 周期结束（规则策略：本轮已检查待触发突破单）===")
+        return 0
     # 0b'. 信号来源关闭（r2.5）：不调用 LLM、不开新仓。上面的防护和熔断检查已经照常跑完。
     if SIGNAL_SOURCE == "off":
+        # r2.6：防护做完后，PA 轮次（每个 15 分钟块的前 5 分钟）跑规则引擎影子分析，只记录不下单
+        if RULES_SHADOW and modes and datetime.now(timezone.utc).minute % 15 < 5:
+            run_rules_shadow(selected, modes)
         log("=== 周期结束（信号来源已关闭：LLM 停用、规则策略开发中，本轮只做防护，不开新仓）===")
         return 0
     # 0c. 不在任何交易模式里（只有 CRYPTO_ALL_DAY=False 且美股休市时才会出现）：只防护，不花 token。

@@ -95,4 +95,4 @@ def test_atr_logged_for_analyzed_symbols_and_parsed_by_analysis(monkeypatch, san
 
 def test_journal_and_shadow_rows_have_epoch():
     src = (Path(__file__).resolve().parents[1] / "auto_trade_cycle.py").read_text(encoding="utf-8")
-    assert src.count('"epoch": round(time.time(), 1)') == 2
+    assert src.count('"epoch": round(time.time(), 1)') == 3   # 执行记录、Tier 2b 影子单、规则影子记录（r2.6）
