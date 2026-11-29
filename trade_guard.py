@@ -470,6 +470,19 @@ def mark_mixed(inst_id: str, side: str, c_time):
     save_state(state)
 
 
+def _range_unresolved(inst_id: str, side) -> bool:
+    """区间系统在这个方向还挂着单、却没有认领成交（r3.1 最后确认修正）：这时这个方向的仓是谁的还没判断完
+    （区间单刚成交、查不到最新成交量要等下一轮，或者是用户的手动单），防护这一轮不碰。读不到区间状态时按否。"""
+    try:
+        rs = json.loads((BASE / "range_state.json").read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    st = rs.get(inst_id) if isinstance(rs, dict) else None
+    if not isinstance(st, dict):
+        return False
+    return side in (st.get("orders") or {}) and side not in (st.get("filled") or {})
+
+
 def _plan_matches(inst_id: str, side: str, avg_px) -> bool:
     """有没有系统下单时记的计划对得上这笔仓（入场价离均价 0.5% 内，同 attach_missing_oco 取计划的规则）。"""
     if not avg_px:
@@ -501,6 +514,8 @@ def position_owner(inst_id: str, p: dict) -> str:
     mix = (state.get("mixed") or {}).get(f"{inst_id}|{side}") or {}
     if c_time and _f(mix.get("cTime")) and abs(_f(mix.get("cTime")) - c_time) <= 5000:
         return "manual"   # 混了手动单的仓：按手动单处理，不碰（r3.1 复审修正）
+    if _range_unresolved(inst_id, side):
+        return "unknown"   # 区间系统在这个方向有单、还没认领成交：这一轮不碰（可能混了手动单，等区间系统先判断）
     rec = (state.get("owned") or {}).get(f"{inst_id}|{side}") or {}
     if c_time and _f(rec.get("cTime")) and abs(_f(rec.get("cTime")) - c_time) <= 5000:
         return "system"

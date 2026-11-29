@@ -1064,3 +1064,16 @@ def test_withdraw_stops_placing_in_the_same_pass(monkeypatch, rsb, placer):
     moved["plans"]["long"]["entry_price"] = 38.12
     state = cycle.register_range_setups([moved], now=1000.0)
     assert not placer["placed"] and INST not in state                     # 这一轮也不再挂新单
+
+
+def test_unresolved_range_side_is_left_alone_this_round(monkeypatch, tmp_path):
+    tg, _ = _guard(monkeypatch, tmp_path, {("swap", "fills"): [
+        {"posSide": "long", "side": "buy", "tag": "CLI", "ts": "9000"}]})
+    monkeypatch.setattr(tg, "BASE", tmp_path)
+    p = {"posSide": "long", "cTime": 9000, "avgPx": 38.05}
+    (tmp_path / "range_state.json").write_text(json.dumps({INST: {"orders": {"long": {"ord_id": "O1"}}, "filled": {}}}),
+                                               encoding="utf-8")
+    assert tg.position_owner(INST, p) == "unknown"                      # 区间单还没认领：这一轮不碰
+    (tmp_path / "range_state.json").write_text(json.dumps({INST: {"orders": {}, "filled": {"long": {"cTime": 9000}}}}),
+                                               encoding="utf-8")
+    assert tg.position_owner(INST, p) == "system"                       # 认领了：按系统仓管
