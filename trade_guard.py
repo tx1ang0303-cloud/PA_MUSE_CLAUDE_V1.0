@@ -384,7 +384,7 @@ def attach_missing_oco(inst_id: str, lot_sz: float, log,
                     pv.get("placed_at", ""), "%Y-%m-%d %H:%M:%S"))
             except Exception:
                 placed_ts = 0
-            if now_ts - placed_ts > 6 * 3600:
+            if now_ts - placed_ts > 6 * 3600 and not _range_keeps_plan(pv):
                 stale_plans.append(pk)
         if stale_plans:
             for pk in stale_plans:
@@ -394,6 +394,22 @@ def attach_missing_oco(inst_id: str, lot_sz: float, log,
     except Exception:
         pass
     return fixed
+
+
+def _range_keeps_plan(pv: dict) -> bool:
+    """这条下单计划是不是区间系统还挂着或已成交的单的（r3.1 审查修正：区间单周末可能挂好几个小时，
+    计划过 6 小时被清掉后，附带的止损认不出、止盈会按兜底价挂）。读不到区间状态时按不是。"""
+    try:
+        rs = json.loads((BASE / "range_state.json").read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    st = rs.get(pv.get("instId")) if isinstance(rs, dict) else None
+    if not isinstance(st, dict):
+        return False
+    entry = _f(pv.get("entry"))
+    rec = (st.get("orders") or {}).get(pv.get("posSide")) or (st.get("filled") or {}).get(pv.get("posSide")) or {}
+    px = _f(rec.get("px")) or _f(rec.get("entry"))
+    return bool(entry and px and abs(entry - px) <= max(abs(px) * 1e-6, 1e-9))
 
 
 def _matches_recorded_sl(inst_id: str, side: str, sl_px) -> bool:
@@ -857,15 +873,20 @@ def recent_losing_closes(inst_id: str, hours: int = 2) -> int | None:
     return n
 
 
-def breaker_tripped(inst_ids: list[str], log) -> bool:
-    """每日熔断：今天已实现盈亏 <= -DAILY_LOSS_LIMIT 时返回 True，当天不再开新仓。
-    查不到记录时按熔断处理（保守停新仓），绝不能当成没亏过。"""
+def breaker_status(inst_ids: list[str], log) -> str:
+    """每日熔断（r3.1 起分三种）：\"tripped\" 今天已实现盈亏 <= -DAILY_LOSS_LIMIT，当天不再开新仓；
+    \"unknown\" 查不到平仓记录，保守处理本轮不开新仓（绝不能当成没亏过）；\"ok\" 正常。"""
     pnl = daily_realized_pnl(inst_ids)
     if pnl is None:
         log("熔断检查失败（查不到平仓记录），保守处理：本轮不开新仓。")
-        return True
+        return "unknown"
     log(f"今日已实现盈亏 {pnl:+.2f} USDT（熔断线 -{DAILY_LOSS_LIMIT:.0f}）")
     if pnl <= -DAILY_LOSS_LIMIT:
         log(f"熔断触发：今日已亏 {abs(pnl):.2f} USDT，今天不再开新仓。")
-        return True
-    return False
+        return "tripped"
+    return "ok"
+
+
+def breaker_tripped(inst_ids: list[str], log) -> bool:
+    """兼容旧调用：查不到记录也按熔断（不开新仓）。"""
+    return breaker_status(inst_ids, log) != "ok"

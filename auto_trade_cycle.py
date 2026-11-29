@@ -146,6 +146,7 @@ RANGE_REPRICE_FRAC = 0.1            # 新算的挂单价与已挂的差超过区
 RANGE_COOLDOWN_HOURS = 2            # 该标的 2 小时内有亏损平仓（多半是真突破打了止损）就先不做
 RANGE_TIMEFRAME = "5m"
 RANGE_TIER_LABEL = "股-区间"
+RANGE_REFRESH_TIMEOUT_MIN = 30     # 区间引擎 30 分钟没更新某个标的（比如引擎一直出错）就撤掉它的挂单（r3.1 审查修正）
 # r3.1（用户 2026-11-30 定“直接做到r3.1”）：币也跑区间系统——24 小时都跑（币没有休市，不用收尾平仓，仓位照常受
 # 8 小时时间止损管）；同一套引擎、四分之一仓、最多 RANGE_MAX_SYMBOLS 个币。和币的顺势系统按 K 线状态分工：
 # 同一个币同一时间只走一套——区间系统不碰有顺势单（含待触发的触发单）的币，顺势系统不登记区间系统在做的币。
@@ -1447,9 +1448,14 @@ def execute_rule_setup(sym, st):
     if ctx is None:
         return False
     dec, dec_path, tier_label, factor = ctx
-    guards_and_execute(sym, dec, dec_path, sym["long_margin"] * factor, sym["short_margin"] * factor,
-                       tier_label, force_market=True,
-                       reserved_margin=_range_reserved_margin() + _trigger_reserved_margin())   # r3.1 审查修正
+    r = guards_and_execute(sym, dec, dec_path, sym["long_margin"] * factor, sym["short_margin"] * factor,
+                           tier_label, force_market=True,
+                           reserved_margin=_range_reserved_margin() + _trigger_reserved_margin())   # r3.1 审查修正
+    if r is not None:   # r3.1 审查修正：市价成交后也记成系统仓（不靠 tag 认）
+        side = "long" if dec.get("order_direction") in ("做多", "long") else "short"
+        for q in positions(sym["inst"]) or []:
+            if q["posSide"] == side and q["pos"] > 0:
+                _mark_owned(sym["inst"], side, q.get("cTime"), "market")
     return True
 
 
@@ -1669,7 +1675,7 @@ def range_window(now_utc=None):
             return False, 0.0
         if start > now_et:   # 换成 UTC 再相减，跨夏令时切换也不差一小时
             return True, (start.astimezone(timezone.utc) - now_utc.astimezone(timezone.utc)).total_seconds() / 60
-    return True, None   # 15 天内没有交易日：日历没补，不知道正股何时开始 → 不挂新单
+    return True, None   # 防御：实际碰不到（日历过期时休市日会被当成交易日，3 天内总有工作日）
 
 
 def range_entries_allowed(now_utc=None):
@@ -1737,7 +1743,19 @@ def _range_foreign(inst, st, held, orders):
         if side in st["filled"]:
             continue
         if side in st["orders"]:
-            return f"{_SIDE_CN.get(side, side)}方向有仓、区间单却还没记到成交（可能刚成交）", False
+            # 同方向有区间单却还没记到成交：当场查这张单成没成交（r3.1 审查修正：原来一直“先不动”，用户在同方向
+            # 手动开仓时会拖到区间单成交、两笔并成一笔仓，系统把整笔当成自己的）
+            o = st["orders"][side]
+            fill = _order_fill(inst, o.get("ord_id"))
+            if fill is not None and fill <= 0:
+                return (f"有不是区间系统开的{_SIDE_CN.get(side, side)}仓（{q['pos']} 张；区间单还没成交，"
+                        "这笔仓不是它开的，可能是手动单）"), True
+            if fill is None and o.get("soft_once"):
+                return f"{_SIDE_CN.get(side, side)}方向有仓、两轮都查不清区间单成没成交，按手动单处理", True
+            if fill is None:
+                o["soft_once"] = True
+                return f"{_SIDE_CN.get(side, side)}方向有仓、查不清区间单成没成交（这一轮先不动）", False
+            return f"{_SIDE_CN.get(side, side)}区间单刚成交（下一轮对账认领）", False
         return f"有不是区间系统开的{_SIDE_CN.get(side, side)}仓（{q['pos']} 张，可能是手动单）", True
     ours = {str(o.get("ord_id")) for o in st["orders"].values()}
     from pa_agent_bridge_live_soxl import is_close_order
@@ -1866,14 +1884,21 @@ def _opened_after(q, rec):
     return float(c_time) >= float(placed) * 1000 - 60000
 
 
-def _claim(inst, st, side, o, q, now):
-    """认领一笔区间单成交：记下开仓时间（之后按它认这笔仓），并记成系统仓（防护按系统单管）。"""
+def _claim(inst, st, side, o, q, now, fill=None):
+    """认领一笔区间单成交：记下开仓时间（之后按它认这笔仓），并记成系统仓（防护按系统单管）。
+    仓位比这张单的成交量多出一手以上 = 混了别的仓（比如手动单），不认领（r3.1 审查修正），返回 False。"""
+    lot = next((float(x.get("lot_sz") or 0) for x in POOL if x["inst"] == inst), 0.0)
+    if q and fill and float(q.get("pos") or 0) > float(fill) + lot + 1e-9:
+        log(f"[{inst}] [区间] {_SIDE_CN[side]}仓 {q['pos']} 张比区间单成交的 {fill} 张多（混了别的仓，可能是手动单），"
+            "不认领；区间系统撤出这个标的")
+        return False
     c_time = (q or {}).get("cTime")
     st["filled"][side] = {"at": round(now, 1), "entry": o.get("px"), "sl": o.get("sl"),
                           "ord_id": o.get("ord_id"), "placed": o.get("placed"), "cTime": c_time}
     if c_time:
         _mark_owned(inst, side, c_time, "range")
     log(f"[{inst}] [区间] {_SIDE_CN[side]}单成交 @ {o.get('px')}（止损 {o.get('sl')} 已附带，止盈由防护按计划挂）")
+    return True
 
 
 def _sync_range(inst, st, now):
@@ -1894,8 +1919,9 @@ def _sync_range(inst, st, now):
         row = live.get(str(o.get("ord_id")))
         q = held.get(side) if _opened_after(held.get(side), o) else None
         if row is not None:
-            if float(row.get("accFillSz") or 0) > 0 and side not in st["filled"] and q:
-                _claim(inst, st, side, o, q, now)   # 部分成交：剩下的继续挂
+            part = float(row.get("accFillSz") or 0)
+            if part > 0 and side not in st["filled"] and q:
+                _claim(inst, st, side, o, q, now, part)   # 部分成交：剩下的继续挂
             continue
         fill = _order_fill(inst, o.get("ord_id"))
         if fill is None:
@@ -1905,7 +1931,7 @@ def _sync_range(inst, st, now):
                 continue
             fill = 1.0 if q else 0.0   # 连查 3 轮都查不到：有挂单之后开的同方向仓就按成交认（宁可多管）
         if fill > 0 and side not in st["filled"]:
-            _claim(inst, st, side, o, q, now)
+            _claim(inst, st, side, o, q, now, None if o.get("gone_checks", 0) >= 3 else fill)
         elif fill <= 0:
             log(f"[{inst}] [区间] {_SIDE_CN[side]}单 {o.get('ord_id')} 没成交就不在了（只做挂单被拒或已撤），下一轮重挂")
         st["orders"].pop(side, None)
@@ -1934,7 +1960,7 @@ def _drop_range_order(inst, st, side, o, why, now):
         return False   # 撤掉了但查不到成交了多少：留着，下一轮对账（它已不在挂单里）
     if fill > 0 and side not in st["filled"]:
         q = next((x for x in (positions(inst) or []) if x["posSide"] == side and x["pos"] > 0), None)
-        _claim(inst, st, side, o, q if _opened_after(q, o) else None, now)
+        _claim(inst, st, side, o, q if _opened_after(q, o) else None, now, fill)
     st["orders"].pop(side, None)
     return True
 
@@ -1995,6 +2021,7 @@ def register_range_setups(results, now=None):
         st.setdefault("orders", {})
         st.setdefault("filled", {})
         plans = res.get("plans") or {}
+        st["refreshed"] = round(now, 1)
         try:
             if res.get("outcome") != "trade" or not plans:
                 if st["orders"] and _sync_range(inst, st, now) is not None:
@@ -2051,6 +2078,8 @@ def manage_range_orders(now=None):
             flatten, stop_new = stock_flatten, stock_stop_new
         else:   # r3.1：币 24 小时都做，不收尾；关掉币区间系统时才撤单平仓
             flatten = stop_new = not RANGE_CRYPTO_ENABLED
+        if SIGNAL_SOURCE != "rules":   # 信号来源关掉（紧急停）：区间系统也不挂新单、撤掉没成交的（r3.1 审查修正）
+            stop_new = True
         try:
             synced = _sync_range(inst, st, now)
             if synced is not None:
@@ -2068,6 +2097,10 @@ def manage_range_orders(now=None):
                 if stop_new:
                     for side, o in list(st["orders"].items()):
                         _drop_range_order(inst, st, side, o, "正股快开始交易，不再挂区间单", now)
+                last = st.get("refreshed") or max([float(o.get("placed") or 0) for o in st["orders"].values()] or [0])
+                if st["orders"] and last and now - float(last) > RANGE_REFRESH_TIMEOUT_MIN * 60:
+                    for side, o in list(st["orders"].items()):
+                        _drop_range_order(inst, st, side, o, f"区间引擎 {RANGE_REFRESH_TIMEOUT_MIN} 分钟没更新这个标的", now)
                 if flatten:
                     for side in list(st["filled"]):
                         if side in held:
@@ -2378,12 +2411,16 @@ def main():
         log(f"[区间] 管理异常：{e}")
     # 0b. 每日熔断：触发后今天不再开新仓
     try:
-        if trade_guard.breaker_tripped(inst_ids, log):
+        status = trade_guard.breaker_status(inst_ids, log)
+        if status == "tripped":   # r3.1 审查修正：真的亏到熔断线才撤挂着的入场单
             try:
                 cancel_resting_entries("熔断：今天不再开新仓")
             except Exception as e:
                 log(f"熔断后撤入场单异常：{e}")
             log("=== 周期结束（熔断，今天不再开新仓）===")
+            return 0
+        if status != "ok":   # 查不到平仓记录：本轮不开新仓，挂着的单不撤（一次查询失败不该撤光）
+            log("=== 周期结束（熔断检查查不到记录，本轮不开新仓）===")
             return 0
     except Exception as e:
         log(f"熔断检查异常：{e}（保守处理：本轮不开新仓）")

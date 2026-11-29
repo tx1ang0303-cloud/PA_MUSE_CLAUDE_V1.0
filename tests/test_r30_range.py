@@ -363,8 +363,18 @@ def test_range_foreign_detection(monkeypatch, rsb):
     reason, hard = cycle._range_foreign(INST, st, {}, [o1, x9])
     assert "X9" in reason and hard
     assert cycle._range_foreign(INST, st, {}, [o1]) == (None, False)
-    reason, hard = cycle._range_foreign(INST, st, {"long": {"posSide": "long", "pos": 0.3}}, [o1])
-    assert "可能刚成交" in reason and not hard                           # 两次查询之间刚成交：这轮不动、不撤
+    lg = {"long": {"posSide": "long", "pos": 0.3}}
+    monkeypatch.setattr(cycle, "_order_fill", lambda inst, oid: 0.3)       # 两次查询之间刚成交：这轮不动、不撤
+    reason, hard = cycle._range_foreign(INST, st, lg, [o1])
+    assert "刚成交" in reason and not hard
+    monkeypatch.setattr(cycle, "_order_fill", lambda inst, oid: 0.0)       # 区间单没成交：同方向的仓是手动的
+    reason, hard = cycle._range_foreign(INST, st, lg, [o1])
+    assert "不是它开的" in reason and hard
+    monkeypatch.setattr(cycle, "_order_fill", lambda inst, oid: None)      # 查不清：先不动一轮，下一轮按手动单
+    st2 = {"orders": {"long": {"ord_id": "O1"}}, "filled": {}}
+    assert cycle._range_foreign(INST, st2, lg, [o1])[1] is False
+    reason, hard = cycle._range_foreign(INST, st2, lg, [o1])
+    assert "按手动单处理" in reason and hard
     held = {"orders": {}, "filled": {"long": {"at": 1}}}
     tp = {"ordId": "T1", "side": "sell", "posSide": "long", "ordType": "post_only", "px": "38.22"}
     assert cycle._range_foreign(INST, held, {"long": {"posSide": "long", "pos": 0.66}}, [tp]) == (None, False)
@@ -825,3 +835,139 @@ def test_volume_push_pulls_the_order_on_that_edge(pa):
     down = _rows(last=(100.1, 100.15, 99.7, 99.8))                      # K1 阴线
     assert list(br.decide_range(_with_k1_volume(_frame(down), 2.5), 0.01)["plans"]) == ["short"]
     assert set(br.decide_range(_with_k1_volume(_frame(up), 1.9), 0.01)["plans"]) == {"long", "short"}   # 没放量：照挂
+
+
+# ── r3.1 审查修正（二）─────────────────────────────────────────────────────────────
+
+def test_claim_refuses_a_merged_position(rsb, ex):
+    _state({"long": dict(OL, placed=SUN - 600)})
+    ex["orders"], ex["fill"] = [], 0.66                                # 区间单成交 0.66 张
+    ex["pos"] = [{"posSide": "long", "pos": 5.66, "margin": 60.0, "cTime": (SUN - 60) * 1000}]   # 仓却有 5.66 张
+    cycle.manage_range_orders(now=SUN)
+    assert _st() is None and not ex["owned"] and "混了别的仓" in _log(rsb)
+
+
+def test_plans_of_live_range_orders_are_not_pruned(monkeypatch, tmp_path):
+    tg, _ = _guard(monkeypatch, tmp_path)
+    monkeypatch.setattr(tg, "BASE", tmp_path)
+    (tmp_path / "range_state.json").write_text(json.dumps({INST: {"orders": {"long": {"ord_id": "O1", "px": 38.05}},
+                                                                    "filled": {"short": {"entry": 38.39}}}}), encoding="utf-8")
+    assert tg._range_keeps_plan({"instId": INST, "posSide": "long", "entry": 38.05})
+    assert tg._range_keeps_plan({"instId": INST, "posSide": "short", "entry": 38.39})
+    assert not tg._range_keeps_plan({"instId": INST, "posSide": "long", "entry": 38.1})
+    assert not tg._range_keeps_plan({"instId": "ETH-USDT-SWAP", "posSide": "long", "entry": 38.05})
+
+
+def test_market_fallback_marks_its_position(monkeypatch, rsb):
+    monkeypatch.setattr(cycle, "_rule_order_context", lambda sym, st, t: ({"order_direction": "做多"}, rsb / "d.json",
+                                                                           "币-确认", 0.5))
+    monkeypatch.setattr(cycle, "guards_and_execute", lambda *a, **kw: SimpleNamespace(stdout="", returncode=0))
+    monkeypatch.setattr(cycle, "positions", lambda inst: [{"posSide": "long", "pos": 1.0, "cTime": 777.0}])
+    owned = []
+    monkeypatch.setattr(cycle.trade_guard, "mark_owned", lambda *a: owned.append(a))
+    cycle.execute_rule_setup(cycle.POOL_BY_SYMBOL["SOL"], {"side": "long"})
+    assert owned == [("SOL-USDT-SWAP", "long", 777.0, "market")]
+
+
+def test_breaker_status_and_only_a_real_trip_cancels_entries(monkeypatch, tmp_path):
+    spec = importlib.util.spec_from_file_location("tg_breaker", ROOT / "trade_guard.py")
+    tg = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tg)
+    for pnl, want in ((None, "unknown"), (-61.0, "tripped"), (-10.0, "ok")):
+        monkeypatch.setattr(tg, "daily_realized_pnl", lambda ids, v=pnl: v)
+        assert tg.breaker_status([INST], lambda m: None) == want
+        assert tg.breaker_tripped([INST], lambda m: None) is (want != "ok")
+    src = (ROOT / "auto_trade_cycle.py").read_text(encoding="utf-8")
+    i = src.index("status = trade_guard.breaker_status")
+    block = src[i:i + 1200]
+    assert block.index('if status == "tripped"') < block.index("cancel_resting_entries") < block.index('if status != "ok"')
+
+
+def test_orders_not_refreshed_by_the_engine_are_cancelled(rsb, ex):
+    _state({"long": dict(OL, placed=SUN - 3600)})
+    st = cycle._load_range()
+    st[INST]["refreshed"] = SUN - 31 * 60                               # 引擎 31 分钟没更新这个标的
+    cycle._save_range(st)
+    ex["orders"] = [{"ordId": "O1", "accFillSz": "0"}]
+    cycle.manage_range_orders(now=SUN)
+    assert [c[0] for c in ex["cancelled"]] == ["O1"] and _st() is None
+    _state({"long": dict(OL, placed=SUN - 600)})
+    ex["cancelled"].clear()
+    cycle.manage_range_orders(now=SUN)                                    # 10 分钟前挂的：不撤
+    assert not ex["cancelled"]
+
+
+# ── r3.1 审查修正（三）─────────────────────────────────────────────────────────────
+
+def test_one_swing_in_the_middle_is_not_a_range(pa):
+    # 中间一段在 99–101 来回，前后都是 100 附近的平盘：上下沿只在中间碰过（按一半切会过关，按三分之一不过）
+    flat = [(100.0, 100.2, 99.8, 100.0)] * 38
+    rows = flat + _rows(blocks=1) + flat
+    res = br.decide_range(_frame(rows), 0.01)
+    assert res["outcome"] == "wait" and "没有横盘走满" in res["reason"]
+
+
+def test_range_main_fetches_enough_bars(monkeypatch, tmp_path):
+    seen = []
+    monkeypatch.setattr(pa_rules_run.pa_headless_run, "fetch_frame",
+                        lambda sym, tf, bars, src: seen.append((sym, tf, bars)) or (_frame(_rows()), None))
+    monkeypatch.setattr(br, "decide_range", lambda f, tick=None: {"outcome": "wait", "plans": {}})
+    out = tmp_path / "r.json"
+    assert pa_rules_run.main(["--range", "--timeframe", "5m", "--out", str(out), "SOXL:0.01"]) == 0
+    assert seen == [("SOXL", "5m", 160)] and json.loads(out.read_text(encoding="utf-8"))[0]["symbol"] == "SOXL"
+
+
+@pytest.mark.parametrize("now, inside, mins", [
+    (_utc(2026, 10, 31, 15, 0), True, 2520.0),    # 夏令时结束那个周末：周六 → 周一 04:00 EST（09:00 UTC），按 UTC 算 42 小时
+    (_utc(2027, 1, 18, 15, 0), True, 1080.0),     # 周一休市（马丁·路德·金纪念日）→ 周二 04:00 ET
+    (_utc(2026, 12, 24, 22, 30), True, 4950.0),   # 平安夜提前收盘 17:30 ET 起，圣诞休市 → 下周一 04:00 ET（82.5 小时）
+    (_utc(2026, 12, 2, 1, 0), True, 480.0),       # 正好 20:00 ET：盘后刚结束，进区间时段
+    (_utc(2026, 12, 2, 9, 0), False, 0.0),        # 正好 04:00 ET：盘前开始，出区间时段
+])
+def test_range_window_edge_cases(now, inside, mins):
+    assert cycle.range_window(now) == (inside, pytest.approx(mins))
+
+
+def test_range_window_without_timezone_data(monkeypatch):
+    import zoneinfo
+
+    def broken(name):
+        raise zoneinfo.ZoneInfoNotFoundError(name)
+    monkeypatch.setattr(zoneinfo, "ZoneInfo", broken)
+    assert cycle.range_window(_utc(2026, 11, 28, 15, 0)) == (False, None)
+    assert cycle.range_flatten_due(_utc(2026, 11, 28, 15, 0)) and not cycle.range_entries_allowed(_utc(2026, 11, 28, 15, 0))
+
+
+def test_switching_crypto_range_off_winds_it_down(monkeypatch, rsb, ex):
+    eth = "ETH-USDT-SWAP"
+    cycle._save_range({eth: {"orders": {"short": {"ord_id": "E1", "px": 1660.0, "margin": 12.5}},
+                             "filled": {"long": {"at": 1.0}}}})
+    ex["orders"] = [{"ordId": "E1", "accFillSz": "0"}]
+    ex["pos"] = [{"posSide": "long", "pos": 1.0, "margin": 25.0, "cTime": 1.0}]
+    monkeypatch.setattr(cycle, "RANGE_CRYPTO_ENABLED", False)
+    cycle.manage_range_orders(now=SUN)
+    assert [c[0] for c in ex["cancelled"]] == ["E1"] and ex["closed"] == ["long"] and cycle._load_range() == {}
+
+
+def test_signal_off_stops_new_range_orders(monkeypatch, rsb, ex):
+    _state({"long": dict(OL, placed=SUN - 60)})
+    ex["orders"] = [{"ordId": "O1", "accFillSz": "0"}]
+    monkeypatch.setattr(cycle, "SIGNAL_SOURCE", "off")
+    cycle.manage_range_orders(now=SUN)
+    assert [c[0] for c in ex["cancelled"]] == ["O1"]
+
+
+def test_bridge_lets_far_range_orders_through(monkeypatch, tmp_path):
+    src = (ROOT / "pa_agent_bridge_live_soxl.py").read_text(encoding="utf-8")
+    assert "elif not args.force_market and not args.range_entry:" in src
+
+
+def test_journal_links_late_range_fills():
+    spec = importlib.util.spec_from_file_location("analyze_r31b", ROOT / "ops" / "analyze_data.py")
+    an = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(an)
+    pos = [{"instId": INST, "posSide": "short", "cTime": str(int((1000 + 5 * 3600) * 1000))}]   # 挂单 5 小时后才成交
+    rng = [{"inst": INST, "side": "short", "epoch": 1000.0, "tier": "股-区间", "entry_mode": "range"}]
+    trig = [{"inst": INST, "side": "short", "epoch": 1000.0, "tier": "股-确认", "entry_mode": "trigger"}]
+    assert an.link_journal(pos, rng, 120)[0]["tier"] == "股-区间"
+    assert an.link_journal(pos, trig, 120) == {}                         # 别的单还是 130 分钟的规矩

@@ -482,9 +482,10 @@ def decide_range(frame: Any, tick: float | None = None) -> dict:
     # 横盘要走满整个窗口（r3.0 区间看 100 根后加）：上下沿在前半段和后半段都碰过。只在一头碰、另一头后来
     # 才碰（先碰下沿、后碰上沿）是趋势里的一段——2026-11-29 周日 SOXL 从 35.7 涨到 38.46 就是这样，
     # 按 100 根的高低点在上沿挂空会一路被打止损（回放看到的）
-    half = len(win) // 2
-    spread = {"high_new": any(i < half for i, _ in top), "high_old": any(i >= half for i, _ in top),
-              "low_new": any(i < half for i, _ in bottom), "low_old": any(i >= half for i, _ in bottom)}
+    third = len(win) // 3   # r3.1 审查修正：前后各三分之一（原来按一半切，中间一次大摆动也能过关）
+    old_from = len(win) - third
+    spread = {"high_new": any(i < third for i, _ in top), "high_old": any(i >= old_from for i, _ in top),
+              "low_new": any(i < third for i, _ in bottom), "low_old": any(i >= old_from for i, _ in bottom)}
     rng.update(touches_high=th, touches_low=tl, spread=spread)
     note("11.3", "是" if min(th, tl) >= RANGE_MIN_TOUCHES else "否",
          f"区间 {lo:.6g}–{hi:.6g}（{height / mid:.2%}，{height / atr:.1f} ATR），上沿碰 {th} 次、下沿碰 {tl} 次")
@@ -492,8 +493,9 @@ def decide_range(frame: Any, tick: float | None = None) -> dict:
         return done("wait", f"区间还没走出来：上沿碰了 {th} 次、下沿碰了 {tl} 次（各需 ≥{RANGE_MIN_TOUCHES}）",
                     range=rng)
     if not all(spread.values()):
-        miss = "、".join(n for k, n in (("high_old", "前半段没碰过上沿"), ("high_new", "后半段没碰过上沿"),
-                                       ("low_old", "前半段没碰过下沿"), ("low_new", "后半段没碰过下沿")) if not spread[k])
+        miss = "、".join(n for k, n in (("high_old", "最早三分之一没碰过上沿"), ("high_new", "最近三分之一没碰过上沿"),
+                                       ("low_old", "最早三分之一没碰过下沿"), ("low_new", "最近三分之一没碰过下沿"))
+                         if not spread[k])
         return done("wait", f"没有横盘走满 {len(win)} 根（{miss}）：更像趋势里的一段，不是区间", range=rng)
     buy_px = round_to_tick(lo + RANGE_ENTRY_INSET * height, tick, up=False)
     sell_px = round_to_tick(hi - RANGE_ENTRY_INSET * height, tick, up=True)

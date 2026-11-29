@@ -724,8 +724,9 @@ def main():
             if not ok_v:
                 print("计划已失效，跳过，不下单。", flush=True)
                 return 0
-        elif not args.force_market:
+        elif not args.force_market and not args.range_entry:
             # 规则 6：拿 OKX 实时价核对，入场价偏离现价超过 1% 就跳过
+            # （r3.1：区间单是挂在区间边缘等成交的只做挂单，离现价远是正常的，不受这条限制）
             px = live_price(args.inst_id)
             entry = detail["entry_price"]
             if px is None:

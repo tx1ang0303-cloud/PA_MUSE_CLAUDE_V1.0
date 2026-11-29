@@ -81,8 +81,8 @@ FUNNEL = [
     ("区间成交", r"\[区间\] \S单成交"),
     ("区间反手", r"\[区间\] 反手"),
     ("区间收尾平仓", r"\[区间\] 收尾平仓"),
-    ("区间不做（非区间系统的仓/单、冷却）", r"不做区间|先停"),
-    ("区间运行失败", r"\[区间\] (运行失败|读结果失败|运行异常|管理异常|登记异常|挂单异常)"),
+    ("区间不做（非区间系统的仓/单、冷却）", r"不做区间|多半是真突破打了止损），先停"),
+    ("区间运行失败", r"\[区间\] \S*?(运行失败|读结果失败|运行异常|管理异常|登记异常|挂单异常|撤单异常)"),
     ("okx CLI 重装", r"okx CLI 缺失"),
     ("异常", r"Traceback|异常："),
 ]
@@ -574,8 +574,9 @@ def link_journal(positions: list, journal: list, stale_minutes: float) -> dict:
         best = None
         for j in rows:
             e = _f(j["epoch"])
+            window = 72 * 3600 if j.get("entry_mode") == "range" else (stale_minutes + 10) * 60   # r3.1
             if j.get("inst") == p.get("instId") and j.get("side") == side \
-                    and e - 300 <= ct <= e + (stale_minutes + 10) * 60:
+                    and e - 300 <= ct <= e + window:
                 if best is None or e > _f(best["epoch"]):
                     best = j
         if best is not None:
