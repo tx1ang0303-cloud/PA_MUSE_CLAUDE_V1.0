@@ -63,10 +63,12 @@ def judges(monkeypatch):
                                                                   state["ai_reason"], "K8-K1", branch=state["ai"]))
     monkeypatch.setattr(dn, "judge_momentum_strength", lambda f, direction="neutral": NodeFill(
         "2.5", state["mom"], "x", "K8-K1"))
-    monkeypatch.setattr(dn, "judge_signal_bar_direction", lambda s, d, g: NodeFill("9.2", state["sig_dir"], "x", "K1"))
+    monkeypatch.setattr(dn, "judge_signal_bar_direction", lambda s, d, g: NodeFill(
+        "9.2", state.get("sig_by_tf", {}).get(getattr(g.get(1), "tf", None), state["sig_dir"]), "x", "K1"))
     monkeypatch.setattr(dn, "judge_signal_bar_length", lambda s, g: NodeFill("9.3", state["sig_long"], "x", "K1"))
     monkeypatch.setattr(mf, "compute_simple_market_features", lambda f, **k: state["feats"])
-    monkeypatch.setattr(kf, "compute_kline_geometry_features", lambda f, **k: [SimpleNamespace(seq=1)])
+    monkeypatch.setattr(kf, "compute_kline_geometry_features",
+                        lambda f, **k: [SimpleNamespace(seq=1, tf=getattr(f, "timeframe", None))])
     return state
 
 
@@ -243,24 +245,32 @@ def test_cycle_rules_shadow_logs_and_records(monkeypatch, tmp_path):
     sol, soxl = cycle.POOL_BY_SYMBOL["SOL"], cycle.POOL_BY_SYMBOL["SOXL"]
     monkeypatch.setattr(cycle, "symbols_for_pa", lambda syms, limit=None: list(syms))
     monkeypatch.setattr(cycle, "rotate_crypto", lambda n=None: [sol])
-    seen = {}
+    seen = []
+    canned = {"SOXL": {"symbol": "SOXL", "outcome": "wait", "reason": "不在回撤中", "engine": "brooks-v2"},
+              "SOL": {"symbol": "SOL", "outcome": "trade", "setup": "L2", "engine": "brooks-v2", "k1_ts": 1.0,
+                      "plan": {"order_direction": "做空", "entry_price": 70.1, "stop_loss_price": 70.5,
+                               "take_profit_price": 69.7, "take_profit_price_2": 69.3, "estimated_win_rate": 60,
+                               "expectancy_r": 0.05, "tier": "确认"}}}
 
     def fake_run(cmd, timeout=300):
-        seen["cmd"] = cmd
+        seen.append(cmd)
         out = Path(cmd[cmd.index("--out") + 1])
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps([
-            {"symbol": "SOXL", "outcome": "wait", "reason": "不在回撤中", "engine": "brooks-v1"},
-            {"symbol": "SOL", "outcome": "trade", "setup": "L2", "engine": "brooks-v1", "k1_ts": 1.0,
-             "plan": {"order_direction": "做空", "entry_price": 70.1, "stop_loss_price": 70.5,
-                      "take_profit_price": 69.7, "take_profit_price_2": 69.3, "estimated_win_rate": 60,
-                      "expectancy_r": 0.05}}]), encoding="utf-8")
+        syms = [a.split(":")[0] for a in cmd if ":" in a and not a.startswith(("/", "D:", "C:"))]
+        out.write_text(json.dumps([canned[x] for x in syms if x in canned]), encoding="utf-8")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
     monkeypatch.setattr(cycle, "run", fake_run)
     cycle.run_rules_shadow([soxl, cycle.POOL_BY_SYMBOL["BTC"]], ["stocks", "crypto"])
-    assert seen["cmd"][-2:] == ["SOXL:0.01", "SOL:0.01"]
+    stocks_cmd, crypto_cmd = seen
+    # 两套系统各用自己的参数（r2.7）：股票 15m + 日线均线；币 1H + 15m 提前单；都是均衡档
+    assert stocks_cmd[-1] == "SOXL:0.01" and crypto_cmd[-1] == "SOL:0.01"
+    assert stocks_cmd[stocks_cmd.index("--timeframe") + 1] == "15m" and "--trend-timeframe" in stocks_cmd
+    assert crypto_cmd[crypto_cmd.index("--timeframe") + 1] == "1h"
+    assert crypto_cmd[crypto_cmd.index("--early-timeframe") + 1] == "15m"
+    assert stocks_cmd[stocks_cmd.index("--stance") + 1] == crypto_cmd[crypto_cmd.index("--stance") + 1] == "均衡"
     rows = [json.loads(x) for x in (tmp_path / "rules_shadow.jsonl").read_text(encoding="utf-8").splitlines()]
     assert [r["outcome"] for r in rows] == ["wait", "trade"] and rows[1]["inst"] == "SOL-USDT-SWAP"
+    assert [r["market"] for r in rows] == ["stocks", "crypto"]
     assert rows[1]["epoch"] > 0 and rows[1]["config_version"] == cycle.CONFIG_VERSION
     text = (tmp_path / "auto_trade.log").read_text(encoding="utf-8")
     assert "影子单，只记录不下单" in text and "[规则] wait：不在回撤中" in text
@@ -336,7 +346,9 @@ def test_register_setups_only_trades(live_sandbox):
     pend = cycle.register_rule_setups([TRADE_RES, {"symbol": "BTC", "outcome": "wait"}], now=1000.0)
     assert list(pend) == ["SOL-USDT-SWAP"]
     st = pend["SOL-USDT-SWAP"]
-    assert (st["side"], st["entry"], st["stop"], st["expires"]) == ("long", 70.5, 70.1, 1000.0 + 30 * 60)
+    # 币的确认单（1H 信号棒）有效期两根 1H K 线（r2.7）
+    assert (st["side"], st["entry"], st["stop"], st["expires"]) == ("long", 70.5, 70.1, 1000.0 + 120 * 60)
+    assert (st["market"], st["tier"]) == ("crypto", "确认")
     assert json.loads((live_sandbox / "rules_pending.json").read_text(encoding="utf-8")) == pend
 
 
@@ -345,7 +357,7 @@ def test_register_setups_only_trades(live_sandbox):
     (70.50, 60, True, False, "已执行"),               # 正好在入场价触发：盈亏比仍是 1，期望为正，执行
     (70.70, 60, False, False, "不追"),                # 超出 0.5R：不追
     (70.05, 60, False, False, "形态失效"),            # 触发前先到止损位
-    (70.55, 31 * 60, False, False, "没有触发，作废"),  # 过期
+    (70.55, 121 * 60, False, False, "没有触发，作废"),  # 过期（币确认单 120 分钟）
     (None, 60, False, True, None),                   # 拿不到现价：下一轮再看
 ])
 def test_process_triggers(monkeypatch, live_sandbox, live, now_off, executed, kept, why):
@@ -372,7 +384,7 @@ def test_execute_writes_bridge_compatible_decision_and_uses_half_margin(monkeypa
                     path=dec_path)
     monkeypatch.setattr(cycle, "guards_and_execute", fake_guards)
     assert cycle.execute_rule_setup(cycle.POOL_BY_SYMBOL["SOL"], st) is True
-    assert (seen["tier"], seen["fm"], seen["long"], seen["short"]) == ("规则", True, 50.0, 25.0)
+    assert (seen["tier"], seen["fm"], seen["long"], seen["short"]) == ("币-确认", True, 50.0, 25.0)
     d = json.loads(seen["path"].read_text(encoding="utf-8"))
     ok, reason = bridge.check_decision(d, "SOL", cycle.TIER2_MIN_CONFIDENCE)
     assert ok, reason
@@ -425,3 +437,158 @@ def test_engine_plan_carries_stop_entry_costs(judges):
     assert p["cost_win_pct"] == pytest.approx(tm.COST_WIN_PCT + br.STOP_ENTRY_EXTRA_COST)
     assert p["cost_loss_pct"] == pytest.approx(tm.COST_LOSS_PCT + br.STOP_ENTRY_EXTRA_COST)
     assert br.expectancy_r(0.6, 1.0, 0.01, 0.0008, 0.0012) == pytest.approx(br.equation(0.6, 1.0, 0.01))
+
+
+# ── r2.7：档位、提前单、两套系统、股票收盘前平仓 ──────────────────────────────────
+
+def test_ma_state():
+    up = [100 + 0.1 * (30 - i) for i in range(30)]          # 新到旧：越新越高
+    m = br.ma_state(up)
+    assert m["above"] and m["align_bull"] and not m["align_bear"]
+    assert br.ma_state(up[:10]) is None
+
+
+def test_balanced_requires_520_state(judges):
+    # 均衡：不传 trend_ma 时用主周期自己的收盘价；MA5 在 MA20 上方 → 照常
+    assert br.decide(_frame(LONG_BARS), tick=0.1, stance="均衡")["outcome"] == "trade"
+    down = {"ma5": 99.0, "ma10": 99.5, "ma20": 100.0, "ma20_prev3": 100.1, "above": False, "below": True,
+            "align_bull": False, "align_bear": True}
+    res = br.decide(_frame(LONG_BARS), tick=0.1, stance="均衡", trend_ma=down)
+    assert res["outcome"] == "wait" and "520 状态不符" in res["reason"]
+
+
+BULL_MA = {"ma5": 101.0, "ma10": 100.6, "ma20": 100.2, "ma20_prev3": 100.0, "above": True, "below": False,
+           "align_bull": True, "align_bear": False}
+
+
+def test_conservative_tier(judges):
+    # 保守：多头排列 + Always In 强 + 回踩 20 线 + 盈亏比 ≥ 1.5；到前高只有 1R → 不做
+    res = br.decide(_frame(LONG_BARS), tick=0.1, stance="保守", trend_ma=BULL_MA)
+    assert res["outcome"] == "reject" and "不足 1.5" in res["reason"]
+    bars = list(LONG_BARS)
+    bars[3] = (100.8, 102.0, 100.6, 101.8)          # 前高 102：1.5R
+    res = br.decide(_frame(bars), tick=0.1, stance="保守", trend_ma=BULL_MA)
+    assert res["outcome"] == "trade" and res["plan"]["rr"] == pytest.approx(1.5)
+    assert "不是多头排列" in br.decide(_frame(bars), tick=0.1, stance="保守",
+                                    trend_ma=dict(BULL_MA, align_bull=False))["reason"]
+    judges["ai_reason"] = "（结构弱/回撤深，弱AIL）"
+    assert "Always In 不够强" in br.decide(_frame(bars), tick=0.1, stance="保守", trend_ma=BULL_MA)["reason"]
+
+
+def test_conservative_needs_pullback_to_ema(judges):
+    bars = list(LONG_BARS)
+    bars[3] = (100.8, 102.0, 100.6, 101.8)
+    far = _frame(bars, ema=98.0)                    # 20 线在 98，回撤最低 99.6 没回到附近
+    assert "没有回到 20 线附近" in br.decide(far, tick=0.1, stance="保守", trend_ma=BULL_MA)["reason"]
+
+
+def test_h1_by_tier(judges):
+    judges["feats"] = _feats(hl_count=HLCountState(0, 0, None, None, "none", "none", "K4-K1", 4, None))
+    judges.update({"mom": "是", "ai_reason": "（结构弱/回撤深，弱AIL）"})
+    assert br.decide(_frame(LONG_BARS), tick=0.1, stance="激进")["outcome"] == "wait"       # 激进：H1 要强 AI
+    assert br.decide(_frame(LONG_BARS), tick=0.1, stance="极度激进")["setup"] == "H1"       # 极度激进：惯性强即可
+    judges["ai_reason"] = "（结构确认，强AIL）"     # 保守档先要求 Always In 强，再看 H1
+    assert "保守档不做 H1" in br.decide(_frame(LONG_BARS), tick=0.1, stance="保守", trend_ma=BULL_MA)["reason"]
+
+
+def _tf(frame, tf):
+    return KlineFrame(symbol=frame.symbol, timeframe=tf, bars=frame.bars, indicators=frame.indicators,
+                      snapshot_ts_local_ms=1)
+
+
+def test_early_entry_on_15m_signal(judges):
+    main = _tf(_frame(LONG_BARS), "1h")
+    early = _tf(_frame([(100.0, 100.2, 99.9, 100.15)] + FILLER), "15m")
+    judges["sig_by_tf"] = {"1h": "否", "15m": "是"}  # 1H 信号棒不合格，15m 合格
+    res = br.decide(main, tick=0.1, early_frame=early)
+    assert res["outcome"] == "trade" and res["plan"]["tier"] == "提前" and res["plan"]["signal_tf"] == "15m"
+    assert res["plan"]["entry_price"] == 100.3      # 15m K1 高点 + 1 跳；止损、目标仍按 1H 结构
+    assert res["plan"]["stop_loss_price"] == 99.5 and res["plan"]["take_profit_price"] == 101.5
+    judges["sig_by_tf"] = {"1h": "否", "15m": "否"}
+    assert "15m 也没有合格信号棒" in br.decide(main, tick=0.1, early_frame=early)["reason"]
+    judges["sig_by_tf"] = {"1h": "是", "15m": "是"}  # 1H 合格时就是确认单
+    assert br.decide(main, tick=0.1, early_frame=early)["plan"]["tier"] == "确认"
+    judges["sig_by_tf"] = {"1h": "否", "15m": "是"}  # 保守档不做提前单
+    assert br.decide(main, tick=0.1, early_frame=early, stance="保守", trend_ma=BULL_MA)["outcome"] == "wait"
+
+
+def test_runner_passes_early_frame_and_daily_ma(monkeypatch):
+    seen = {}
+
+    def fake_decide(frame, tick, early_frame=None, stance="激进", trend_ma=None):
+        seen.update(tf=frame.timeframe, early=getattr(early_frame, "timeframe", None), stance=stance, ma=trend_ma)
+        return {"engine": "x", "outcome": "wait", "reason": "r", "checks": [], "setup": None, "plan": None}
+    monkeypatch.setattr(br, "decide", fake_decide)
+    frames = {"1h": _tf(_real_frame(), "1h"), "15m": _tf(_real_frame(), "15m")}
+    pa_rules_run.run(["SOXL:0.01"], "15m", fetch=lambda s, tf: frames[tf], stance="均衡",
+                     trend_timeframe="1d", closes=lambda s, tf: [100 + i * 0.1 for i in range(30)])
+    assert seen["tf"] == "15m" and seen["early"] is None and seen["stance"] == "均衡" and seen["ma"]["below"]
+    pa_rules_run.run(["BTC:0.1"], "1h", fetch=lambda s, tf: frames[tf], early_timeframe="15m", stance="均衡")
+    assert (seen["tf"], seen["early"], seen["ma"]) == ("1h", "15m", None)
+
+
+def U(y, mo, d, h, mi=0):
+    from datetime import datetime, timezone
+    return datetime(y, mo, d, h, mi, tzinfo=timezone.utc)
+
+
+def test_register_expiry_by_market_and_tier(live_sandbox):
+    t = U(2026, 11, 30, 15, 0).timestamp()          # 美东周一 10:00，股票可开仓
+    early = json.loads(json.dumps(TRADE_RES))
+    early["plan"]["tier"] = "提前"
+    stock = {"symbol": "SOXL", "outcome": "trade", "setup": "H2",
+             "plan": dict(TRADE_RES["plan"], entry_price=30.5, stop_loss_price=30.1, take_profit_price=30.9)}
+    pend = cycle.register_rule_setups([early, stock], now=t)
+    assert pend["SOL-USDT-SWAP"]["expires"] == round(t + 30 * 60, 1) and pend["SOL-USDT-SWAP"]["tier"] == "提前"
+    assert pend["SOXL-USDT-SWAP"]["expires"] == round(t + 30 * 60, 1)
+    assert pend["SOXL-USDT-SWAP"]["market"] == "stocks"
+    # 下一轮给出同一个计划：沿用原来的有效期，不重新计时
+    pend2 = cycle.register_rule_setups([early], now=t + 900)
+    assert pend2["SOL-USDT-SWAP"]["expires"] == round(t + 30 * 60, 1)
+
+
+def test_stock_entries_close_one_hour_before_close(live_sandbox):
+    stock = {"symbol": "SOXL", "outcome": "trade", "setup": "H2",
+             "plan": dict(TRADE_RES["plan"], entry_price=30.5, stop_loss_price=30.1, take_profit_price=30.9)}
+    late = U(2026, 11, 30, 20, 5).timestamp()       # 美东 15:05
+    assert cycle.register_rule_setups([stock], now=late) == {}
+    assert cycle.stock_entries_closed(U(2026, 11, 27, 17, 30))      # 感恩节次日提前收盘：12:30 起不开新仓
+    assert not cycle.stock_entries_closed(U(2026, 11, 27, 16, 30))  # 11:30 可以
+
+
+def test_execute_early_and_stock_tier_labels(monkeypatch, live_sandbox):
+    monkeypatch.setattr(cycle, "trend_state", lambda inst: ("up", 0.01))
+    seen = []
+
+    def fake_guards(sym, dec, path, lm, sm, tier, force_market=False, **k):
+        seen.append((tier, lm, sm))
+    monkeypatch.setattr(cycle, "guards_and_execute", fake_guards)
+    cycle.execute_rule_setup(cycle.POOL_BY_SYMBOL["SOL"], {"side": "long", "entry": 70.5, "stop": 70.1,
+                                                           "tp1": 70.9, "tp2": 71.3, "tier": "提前",
+                                                           "market": "crypto"})
+    cycle.execute_rule_setup(cycle.POOL_BY_SYMBOL["SOXL"], {"side": "long", "entry": 30.5, "stop": 30.1,
+                                                            "tp1": 30.9, "tp2": 31.3, "tier": "确认",
+                                                            "market": "stocks"})
+    assert seen == [("币-提前", 25.0, 12.5), ("股-确认", 50.0, 25.0)]
+
+
+def test_flat_stocks_before_close(monkeypatch, live_sandbox):
+    today_open = U(2026, 11, 30, 14, 30).timestamp() * 1000      # 美东 09:30
+    monkeypatch.setattr(cycle, "positions", lambda inst: [
+        {"posSide": "long", "pos": 2.0, "margin": 10, "cTime": today_open + 3600e3},   # 今天开的
+        {"posSide": "short", "pos": 1.0, "margin": 5, "cTime": today_open - 86400e3},  # 昨天留下的
+    ] if inst == "SOXL-USDT-SWAP" else [])
+    closed = []
+    monkeypatch.setattr(cycle.trade_guard, "close_position_market",
+                        lambda inst, side, log: closed.append((inst, side)))
+    cycle._save_pending({"SOXL-USDT-SWAP": {"symbol": "SOXL"}, "SOL-USDT-SWAP": {"symbol": "SOL"}})
+    cycle.flat_stocks_before_close(U(2026, 11, 30, 19, 0))       # 美东 14:00：不动
+    assert closed == []
+    cycle.flat_stocks_before_close(U(2026, 11, 30, 20, 50))      # 美东 15:50：只平今天开的
+    assert closed == [("SOXL-USDT-SWAP", "long")]
+    assert list(cycle._load_pending()) == ["SOL-USDT-SWAP"]       # 股票的待触发单撤掉，币的不动
+    closed.clear()
+    cycle.flat_stocks_before_close(U(2026, 11, 30, 21, 40))      # 收盘后 40 分钟：不再重试
+    assert closed == []
+    cycle.flat_stocks_before_close(U(2026, 11, 28, 20, 50))      # 周六：不是交易日
+    assert closed == []

@@ -74,7 +74,9 @@ FUNNEL = [
     ("规则登记突破单", r"登记待触发突破单"),
     ("规则突破单触发", r"突破单已触发"),
     ("规则不追/撤销", r"重算盈亏比|重算扣成本期望|倍风险，不追|撤销未触发的突破单"),
-    ("规则运行失败", r"\[规则\] (运行失败|读结果失败|运行异常|执行异常)"),
+    ("规则运行失败", r"\[规则\] (\S+ )?(运行失败|读结果失败|运行异常|执行异常)"),
+    ("股票收盘前平仓", r"收盘前平仓：\S+ 仓"),
+    ("股票收盘前不开新仓", r"收盘前 1 小时不开新仓"),
     ("okx CLI 重装", r"okx CLI 缺失"),
     ("异常", r"Traceback|异常："),
 ]
@@ -708,7 +710,10 @@ def rules_stats(rows: list, candles: dict, consts: dict) -> dict:
         if key in seen:      # 同一个计划连续几轮都给出，只算一次
             continue
         seen.add(key)
-        out = replay_stop_entry(plan, _f(r["epoch"]) * 1000, candles.get(r.get("inst"), []), cw, cl)
+        # 有效期与实盘一致（r2.7）：币的确认单（1H 信号棒）两小时 = 24 根 5m，其余 30 分钟 = 6 根
+        fill = 24 if (plan.get("tier") or "确认") == "确认" and r.get("market") == "crypto" else 6
+        out = replay_stop_entry(plan, _f(r["epoch"]) * 1000, candles.get(r.get("inst"), []), cw, cl,
+                                fill_bars=fill)
         res[out["result"]] += 1
         if "r" in out:
             rs.append(out["r"])
@@ -845,17 +850,21 @@ def triggers(m: dict, consts: dict, cur: str) -> list:
         add("T8", "Tier 2b 影子单转实盘", "命中" if mean_r > 0.1 else "未命中",
             f"回放 {fills} 笔，平均净 {mean_r:+.2f}R（>0.1R 命中）")
 
-    # T10（r2.6.1）规则单实盘止损线：按执行记录对上的平仓，Tier「规则」
-    rt = ((m["positions_all"].get("by_tier") or {}).get("规则")) or {"n": 0}
-    if rt.get("n", 0) < 20:
-        add("T10", "规则单实盘表现（止损线）", "样本不足",
-            f"规则单已平仓 {rt.get('n', 0)} 笔（需 ≥20）"
-            + (f"，平均 {rt['net_r_mean']:+.2f}R、净 {rt['realized']:+.2f} USDT" if rt.get("n") else ""))
-    else:
-        bad = rt["net_r_mean"] < -0.2 or rt["realized"] < -30
-        add("T10", "规则单实盘表现（止损线）", "命中" if bad else "正常",
-            f"规则单 {rt['n']} 笔，平均 {rt['net_r_mean']:+.2f}R、净 {rt['realized']:+.2f} USDT"
-            "（平均 < −0.2R 或净亏 > 30 USDT 命中：建议切回只防护）")
+    # T10（r2.6.1；r2.7 起币、股票分开算）规则单实盘止损线：按执行记录对上的平仓，Tier「币-*」「股-*」
+    tiers = m["positions_all"].get("by_tier") or {}
+    for label, name in (("币", "币系统"), ("股", "股票系统")):
+        parts = [v for k, v in tiers.items() if k.startswith(label + "-") or (label == "币" and k == "规则")]
+        n = sum(v["n"] for v in parts)
+        realized = round(sum(v["realized"] for v in parts), 4)
+        mean_r = (sum(v["net_r_mean"] * v["n"] for v in parts) / n) if n else 0.0
+        if n < 20:
+            add("T10", f"{name}规则单实盘表现（止损线）", "样本不足",
+                f"已平仓 {n} 笔（需 ≥20）" + (f"，平均 {mean_r:+.2f}R、净 {realized:+.2f} USDT" if n else ""))
+        else:
+            bad = mean_r < -0.2 or realized < -30
+            add("T10", f"{name}规则单实盘表现（止损线）", "命中" if bad else "正常",
+                f"{n} 笔，平均 {mean_r:+.2f}R、净 {realized:+.2f} USDT"
+                "（平均 < −0.2R 或净亏 > 30 USDT 命中：建议这套系统切回只防护）")
     ru = m.get("rules") or {}
     fills = sum(v for k, v in (ru.get("replay") or {}).items() if k in ("止盈", "止损", "到时平仓"))
     if fills < 30:
