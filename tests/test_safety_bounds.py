@@ -1,0 +1,87 @@
+"""2026-11-29 r2.3：风险参数锁。
+
+自动审查只能提出改动；下面「锁定」的参数（保证金、额度、杠杆、熔断、对冲、Tier 2b 实盘、交易时段、
+标的池……）要改，必须用户明确批准，批准后由 Claude 同时改代码和这里的锁定值，并在提交说明里写明批准内容。
+「可调范围」里的参数也只能在范围内改，下限等于当前值的项只许收紧（往更保守的方向）。
+deploy.sh 部署时会跑这个测试：参数被意外改动，测试失败，部署自动回滚。
+"""
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+import auto_trade_cycle as cycle
+from pa_agent.util import trade_metrics as tm
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _consts(name: str) -> dict:
+    """解析模块顶层的字面量赋值（不导入：conftest 用空壳替换了 trade_guard）。"""
+    tree = ast.parse((ROOT / name).read_text(encoding="utf-8"))
+    out = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            try:
+                out[node.targets[0].id] = ast.literal_eval(node.value)
+            except Exception:
+                pass
+    return out
+
+
+LOCKED_CYCLE = {
+    "MAX_TOTAL_MARGIN": 300.0,
+    "TIER2_MARGIN_FACTOR": 0.5,
+    "MAX_SLOTS": 3,
+    "ALLOW_HEDGE": False,
+    "TIER2B_MODE": "shadow",
+    "TIER2B_MAX_DIST": 0.005,
+    "CRYPTO_ALL_DAY": True,
+    "TIMEFRAME_STOCKS": "15m",
+    "TIMEFRAME_CRYPTO": "15m",
+}
+LOCKED_GUARD = {"DAILY_LOSS_LIMIT": 60.0, "STALE_MINUTES": 120, "MAX_DEV": 0.02, "TIME_STOP_HOURS": 8}
+LOCKED_BRIDGE = {"FULL_LEVERAGE_MIN_CONFIDENCE": 101}
+LOCKED_STOCKS = ["SOXL", "TQQQ", "NVDA", "TSLA", "PLTR", "MSTR", "COIN", "QQQ"]
+LOCKED_CRYPTO_FIXED = ("BTC", "ETH", "SOL")
+LOCKED_MARGINS = {"cap": 150.0, "long_margin": 100.0, "short_margin": 50.0}
+
+# 自动迭代可调范围（闭区间）
+TUNABLE = {
+    "MIN_CONFIDENCE": (60, 70),             # 只许调高
+    "TIER2_MIN_CONFIDENCE": (50, 60),       # 只许调高（调到 60 等于关掉半仓档）
+    "MIN_RISK_PCT": (0.003, 0.006),         # 只许调大
+    "PA_SKIP_ATR_PCT": (0.0010, 0.0030),    # 只影响 token 和分析次数，可上可下
+}
+COST_RANGE = (0.0007, 0.0015)               # ROUND_TRIP_COST_PCT：按实测手续费校准
+
+
+def test_locked_cycle_parameters():
+    for k, v in LOCKED_CYCLE.items():
+        assert getattr(cycle, k) == v, f"{k} 是锁定参数，改动需要用户批准"
+
+
+def test_locked_guard_and_bridge_parameters():
+    guard, bridge = _consts("trade_guard.py"), _consts("pa_agent_bridge_live_soxl.py")
+    for k, v in LOCKED_GUARD.items():
+        assert guard.get(k) == v, f"trade_guard.{k} 是锁定参数，改动需要用户批准"
+    for k, v in LOCKED_BRIDGE.items():
+        assert bridge.get(k) == v, f"桥接 {k} 是锁定参数，改动需要用户批准"
+
+
+def test_locked_pool_and_margins(monkeypatch, tmp_path):
+    monkeypatch.setattr(cycle, "LOG", tmp_path / "auto_trade.log")   # 不往 VM 的真实日志里写
+    assert [s["symbol"] for s in cycle.POOL_STOCKS] == LOCKED_STOCKS
+    for s in cycle.POOL:
+        for k, v in LOCKED_MARGINS.items():
+            assert s[k] == v, f"{s['symbol']} 的 {k} 是锁定参数，改动需要用户批准"
+    assert [s["symbol"] for s in cycle.get_selection("crypto")] == list(LOCKED_CRYPTO_FIXED)
+
+
+def test_tunable_parameters_within_bounds():
+    for k, (lo, hi) in TUNABLE.items():
+        assert lo <= getattr(cycle, k) <= hi, f"{k}={getattr(cycle, k)} 超出自动迭代范围 [{lo}, {hi}]"
+    assert cycle.TIER2_MIN_CONFIDENCE <= cycle.MIN_CONFIDENCE
+    assert cycle.TIER2B_SYNTH_CONFIDENCE >= cycle.TIER2_MIN_CONFIDENCE
+    assert COST_RANGE[0] <= tm.ROUND_TRIP_COST_PCT <= COST_RANGE[1]
+    assert tm.MIN_STOP_DISTANCE_PCT == cycle.MIN_RISK_PCT

@@ -10,9 +10,14 @@
   positions_history.json   OKX 最近 100 条已平仓记录（只保留价格、方向、盈亏、手续费、时间等分析字段，
                            不含仓位号、账户号等编号）
 
-脱敏：数据仓库可能公开，所以导出时一律去掉账户相关的编号和余额（见 sanitize_* 函数）。
   candles/<inst>_5m.json   涉及标的最近 300 根 5m K 线（回放影子单、算每笔单的最大浮盈/浮亏）
-  manifest.json            导出时间、窗口、配置版本、代码版本、各文件条数
+  deploy_history.jsonl     自动部署记录（ops/auto_deploy.sh 写，r2.3 新增；全部行，没有密钥）
+  auto_deploy.log          自动部署输出最后 300 行（打码同周期日志）
+  manifest.json            导出时间（含 epoch）、窗口、配置版本、代码版本与版本号、各文件条数
+
+决策摘要里的 epoch 是记录文件的修改时间（r2.3 新增）：周期进程的时区不固定，分析时按 epoch 对照部署记录归版本。
+
+脱敏：数据仓库可能公开，所以导出时一律去掉账户相关的编号和余额（见 sanitize_* 函数）。
 
 用法：
   .venv-pa/bin/python ops/export_data.py --hours 24
@@ -160,13 +165,21 @@ def config_version(base: Path):
     return m.group(1) if m else None
 
 
-def git_head(base: Path):
+def _git(base: Path, *args):
     try:
-        r = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=str(base),
-                           capture_output=True, text=True, timeout=20)
+        r = subprocess.run(["git", *args], cwd=str(base), capture_output=True, text=True, timeout=20)
         return r.stdout.strip() or None
     except Exception:
         return None
+
+
+def git_head(base: Path):
+    return _git(base, "rev-parse", "--short", "HEAD")
+
+
+def git_tag(base: Path):
+    """当前检出的版本号（HEAD 正好在某个 tag 上时）；不在 tag 上返回 None。"""
+    return _git(base, "describe", "--tags", "--exact-match", "HEAD")
 
 
 def okx_json(*args, base: Path = ROOT):
@@ -202,7 +215,9 @@ def export(base: Path, out_root: Path, hours: float, log_lines: int = 40000,
             rec = json.loads(p.read_text(encoding="utf-8"))
         except Exception:
             continue
-        summaries.append(summarize_record(rec, p.name))
+        s = summarize_record(rec, p.name)
+        s["epoch"] = round(p.stat().st_mtime, 1)
+        summaries.append(s)
     with gzip.open(out / "decisions.jsonl.gz", "wt", encoding="utf-8") as f:
         for s in summaries:
             f.write(json.dumps(s, ensure_ascii=False) + "\n")
@@ -229,6 +244,23 @@ def export(base: Path, out_root: Path, hours: float, log_lines: int = 40000,
         f.writelines(log)
     counts["log_lines"] = len(log)
 
+    # 自动部署记录与输出（r2.3）：审查据此核对 Muse 是否已部署目标版本、部署是否失败
+    deploys = []
+    src = base / "deploy_history.jsonl"
+    for line in (src.read_text(encoding="utf-8").splitlines() if src.is_file() else []):
+        try:
+            row = json.loads(line)
+        except Exception:
+            continue
+        if isinstance(row, dict):
+            deploys.append(json.dumps(row, ensure_ascii=False))
+    (out / "deploy_history.jsonl").write_text("\n".join(deploys) + ("\n" if deploys else ""),
+                                              encoding="utf-8")
+    counts["deploy_history.jsonl"] = len(deploys)
+    dlog = [sanitize_log_line(line) for line in tail_lines(base / "auto_deploy.log", 300)]
+    (out / "auto_deploy.log").write_text("".join(dlog), encoding="utf-8")
+    counts["auto_deploy_log_lines"] = len(dlog)
+
     ph = okx("account", "positions-history", "--instType", "SWAP", "--limit", "100")
     rows = ph if isinstance(ph, list) else ((ph or {}).get("data") or [] if isinstance(ph, dict) else [])
     rows = [sanitize_position_row(r) for r in rows]
@@ -247,11 +279,15 @@ def export(base: Path, out_root: Path, hours: float, log_lines: int = 40000,
             n_candles += 1
     counts["candle_files"] = n_candles
 
+    local = datetime.fromtimestamp(now).astimezone()
     manifest = {
         "exported_at": datetime.fromtimestamp(now).isoformat(timespec="seconds"),
+        "exported_at_epoch": round(now, 1),
+        "utc_offset_hours": round(local.utcoffset().total_seconds() / 3600, 2),
         "window_hours": hours,
         "config_version": config_version(base),
         "code_commit": git_head(base),
+        "deployed_tag": git_tag(base),
         "counts": counts,
     }
     (out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=1),
