@@ -46,7 +46,9 @@ LOCKED_STOCKS = ["SOXL", "TQQQ", "NVDA", "TSLA", "PLTR", "MSTR", "COIN", "QQQ"]
 LOCKED_CRYPTO_FIXED = ("BTC", "ETH", "SOL")   # 防护的基础集合（r2.4 起分析按波动从币池轮换）
 LOCKED_CRYPTO_POOL = ["ETH", "LINK", "BTC", "SOL", "XRP", "AVAX", "DOGE", "BNB"]
 # r2.4（用户 2026-11-29 批准「1和2都修改」）：止盈限价挂单、币按波动轮换
-LOCKED_R24 = {"CRYPTO_ROTATE": True, "CRYPTO_SLOTS": 3}
+LOCKED_R24 = {"CRYPTO_ROTATE": True, "CRYPTO_SLOTS": 3,
+              # r2.5（用户 2026-11-29 定“直接去掉 LLM”）：改回 "llm" 或启用 "rules" 都需要用户批准
+              "SIGNAL_SOURCE": "off"}
 LOCKED_BRIDGE_R24 = {"TP_LIMIT_ORDERS": True}
 LOCKED_MARGINS = {"cap": 150.0, "long_margin": 100.0, "short_margin": 50.0}
 

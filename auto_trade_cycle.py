@@ -2,6 +2,10 @@
 """多标的自动交易单周期：防护检查 -> 熔断 -> 每标的 PA 分析 -> Tier 分流 -> 桥接执行。
 
 由调度每 5 分钟跑一次（VM 上没有 crontab）。下面是当前配置（改动历史看 git log）。版本号见 CONFIG_VERSION。
+  信号来源（SIGNAL_SOURCE，2026-11-29 r2.5 用户定“直接去掉 LLM”）：
+    "off"：不调用 LLM、不开新仓，只做防护（持仓的止盈止损、保本、时间止损、熔断照常）；
+    "llm"：原来的 PA + LLM 两阶段分析（下面 Tier 分流的说明都是这个模式的）。
+    规则策略回测、影子验证通过后会加 "rules"。
   交易模式（active_modes，2026-11-29 r2.2 用户选方案 A）：
     stocks：美股常规时段（美东 09:30–16:00；休市日不做、提前收盘日到 13:00，见 US_MARKET_HOLIDAYS），股票/ETF 永续
     crypto：全天 24 小时（CRYPTO_ALL_DAY=True）；r2.4 起每个 PA 轮次从币池按 15m 波动取前 3 个分析
@@ -67,7 +71,7 @@ MIN_RISK_PCT = 0.003
 # 2026-11-29 审查新增的开关与记录：
 ALLOW_HEDGE = False  # False：已有反向仓位时 Tier 2a/2b 不开对冲仓，直接跳过（Tier 1 仍是先平反向仓再开）
 TIER2B_MODE = "shadow"  # "shadow" 只记录本来会下的单、不下单；回放验证期望为正后再改 "live"
-CONFIG_VERSION = "2026-11-29-r2.4"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
+CONFIG_VERSION = "2026-11-29-r2.5"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 TIER2B_SHADOW_LOG = BASE / "tier2b_shadow.jsonl"  # Tier 2b 影子单记录
 
@@ -91,6 +95,11 @@ PA_TIMEOUT_SEC = 300
 # 防护的基础集合仍是 BTC/ETH/SOL；轮换到的其他币有挂单/持仓时，防护照常管（live_pool_insts）。
 CRYPTO_ROTATE = True
 CRYPTO_SLOTS = 3
+# 信号来源（2026-11-29 r2.5，用户定“直接去掉 LLM，你来优化 PA 的策略”）：
+# 回放显示 LLM 的方向判断 ≈ EMA20 趋势、信心分与结果无关、胜率高估约 6 个百分点，
+# 每天却要几千万 token。"off" = 不调用 LLM、不开新仓，只做防护；规则策略回测通过、
+# 影子验证一致后再加 "rules"。改回 "llm" 即恢复原来的 LLM 下单（需用户批准，测试里锁着）。
+SIGNAL_SOURCE = "off"
 
 # 动态选标的（用户 2026-11-28 11:12 批准现在做；15:54 用户定只做股票/ETF 合约，不再考虑币，
 # 选标只取股票组振幅前 2，共 2 个标的；为把 token 从约 ¥31/天降到约 ¥5/天）：
@@ -1339,6 +1348,10 @@ def main():
     except Exception as e:
         log(f"熔断检查异常：{e}（保守处理：本轮不开新仓）")
         log("=== 周期结束（熔断检查失败，跳过开仓）===")
+        return 0
+    # 0b'. 信号来源关闭（r2.5）：不调用 LLM、不开新仓。上面的防护和熔断检查已经照常跑完。
+    if SIGNAL_SOURCE == "off":
+        log("=== 周期结束（信号来源已关闭：LLM 停用、规则策略开发中，本轮只做防护，不开新仓）===")
         return 0
     # 0c. 不在任何交易模式里（只有 CRYPTO_ALL_DAY=False 且美股休市时才会出现）：只防护，不花 token。
     if not modes:

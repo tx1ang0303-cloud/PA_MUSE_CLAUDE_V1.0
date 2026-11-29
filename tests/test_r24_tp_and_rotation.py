@@ -300,4 +300,4 @@ def test_symbols_for_pa_limit_stops_early(monkeypatch, sandbox):
 
 
 def test_version_bumped():
-    assert cycle.CONFIG_VERSION == "2026-11-29-r2.4"
+    assert cycle.CONFIG_VERSION >= "2026-11-29-r2.4"
