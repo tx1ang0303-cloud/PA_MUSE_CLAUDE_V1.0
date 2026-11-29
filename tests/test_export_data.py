@@ -156,3 +156,26 @@ def test_upload_uses_bearer_and_contents_api(tmp_path):
     assert all(r.get_method() == "PUT" for r in seen)
     assert all(r.get_header("Authorization") == "Bearer hsurr:placeholder" for r in seen)
     assert set(json.loads(seen[0].data.decode("utf-8"))) == {"message", "content"}
+
+
+def test_state_files_are_exported_with_ids_masked(tmp_path):
+    base = tmp_path / "vm"
+    base.mkdir()
+    (base / "range_state.json").write_text(json.dumps({"SOXL-USDT-SWAP": {"orders": {"long": {
+        "ord_id": "3191234567890123", "px": 38.05}}, "filled": {}}}), encoding="utf-8")
+    (base / "rules_pending.json").write_text(json.dumps({"SOL-USDT-SWAP": {"algo_id": "998877665544", "entry": 70.5}}),
+                                             encoding="utf-8")
+    (base / "trade_state.json").write_text(json.dumps({"owned": {"SOL-USDT-SWAP|long": {"cTime": 1.0}},
+                                                     "secret_like": {"x": 1}}), encoding="utf-8")
+    out = tmp_path / "out"
+    out.mkdir()
+    counts = {}
+    ex._export_state_files(base, out, counts)
+    rs = json.loads((out / "state" / "range_state.json").read_text(encoding="utf-8"))
+    assert rs["SOXL-USDT-SWAP"]["orders"]["long"] == {"ord_id": "<id>", "px": 38.05}
+    rp = json.loads((out / "state" / "rules_pending.json").read_text(encoding="utf-8"))
+    assert rp["SOL-USDT-SWAP"]["algo_id"] == "<id>" and rp["SOL-USDT-SWAP"]["entry"] == 70.5
+    ts = json.loads((out / "state" / "trade_state.json").read_text(encoding="utf-8"))
+    assert set(ts) == {"owned"}                                     # 只导出白名单里的键
+    assert json.loads((out / "state" / "manual_busy.json").read_text(encoding="utf-8")) == {}   # 没有文件：空
+    assert "3191234567890123" not in (out / "state" / "range_state.json").read_text(encoding="utf-8")

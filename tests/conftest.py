@@ -29,7 +29,7 @@ def _not_stubbed(name):
 _trade_guard_stub = types.ModuleType("trade_guard")
 for _name in (
     "open_orders", "live_price", "close_position_market", "cancel_stale_orders",
-    "reconcile_algos", "move_sl_to_breakeven", "close_stale_positions",
+    "reconcile_algos", "move_sl_to_breakeven", "protect_profits", "close_stale_positions",
     "attach_missing_oco", "breaker_tripped", "recent_losing_closes", "position_owner", "mark_owned", "breaker_status", "mark_mixed", "is_system_order", "_ours_algo",
 ):
     setattr(_trade_guard_stub, _name, _not_stubbed(_name))
@@ -45,3 +45,18 @@ collect_ignore = [
     "test_us_session.py",
     "test_weekend_crypto.py",
 ]
+
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _no_history_network(monkeypatch, tmp_path):
+    """r3.2：market_history（三年日线 / 周线）在测试里绝不联网、不写仓库目录：拉取一律失败，缓存放临时目录。"""
+    import market_history
+
+    def _offline(url, timeout=15.0):
+        raise RuntimeError("测试里不联网")
+    monkeypatch.setattr(market_history, "_get_json", _offline)
+    monkeypatch.setattr(market_history, "HISTORY_DIR", tmp_path / "history")
+    monkeypatch.setattr(market_history, "_MEM", {})

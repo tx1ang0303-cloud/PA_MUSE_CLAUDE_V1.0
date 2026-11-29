@@ -15,6 +15,9 @@
   deploy_history.jsonl     自动部署记录（ops/auto_deploy.sh 写，r2.3 新增；全部行，没有密钥）
   auto_deploy.log          自动部署输出最后 300 行（打码同周期日志）
   manifest.json            导出时间（含 epoch）、窗口、配置版本、代码版本与版本号、各文件条数
+  state/                   r3.2 起：range_state.json（区间系统挂单 / 认领的成交）、rules_pending.json（待触发单）、
+                           manual_busy.json（用户在手动操作的标的）、trade_state.json 里的 owned / mixed / plans / positions
+                           （系统仓、混合仓、下单计划）；订单号一律打码
 
 决策摘要里的 epoch 是记录文件的修改时间（r2.3 新增）：周期进程的时区不固定，分析时按 epoch 对照部署记录归版本。
 
@@ -141,6 +144,44 @@ def sanitize_journal_row(row: dict) -> dict:
     return {k: v for k, v in row.items() if k not in JOURNAL_DROP_FIELDS}
 
 
+_ID_KEYS = {"ord_id", "algo_id", "ordId", "algoId", "clOrdId", "posId", "uid", "acctId"}
+
+
+def _is_id_key(k) -> bool:
+    """订单号 / 仓位号这类编号字段（r3.2 审查修正：按键名规则认，attachAlgoId、tradeId、billId 之类也打码；
+    instId 是标的名，不打码）。"""
+    k = str(k)
+    return k in _ID_KEYS or (k.lower().endswith(("id", "_id")) and k.lower() not in ("instid", "inst_id"))
+
+
+def sanitize_state(obj):
+    """状态文件打码（r3.2）：订单号、仓位号这类编号字段换成 <id>，其余（价位、方向、时间、张数）原样保留。"""
+    if isinstance(obj, dict):
+        return {k: ("<id>" if _is_id_key(k) and v not in (None, "") else sanitize_state(v)) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [sanitize_state(v) for v in obj]
+    if isinstance(obj, str):
+        return _LONG_ID_RE.sub("<id>", obj)   # 字符串里夹着的长编号也打码
+    return obj
+
+
+def _export_state_files(base: Path, out: Path, counts: dict):
+    """r3.x 的状态文件（打码后）放到 state/ 下，审查时能直接看区间系统、手动让开、系统仓的判断。"""
+    (out / "state").mkdir(parents=True, exist_ok=True)
+    for fname, keep in (("range_state.json", None), ("rules_pending.json", None), ("manual_busy.json", None),
+                        ("trade_state.json", ("owned", "mixed", "plans", "positions"))):
+        src = base / fname
+        try:
+            data = json.loads(src.read_text(encoding="utf-8")) if src.is_file() else {}
+        except Exception:
+            data = {}
+        if keep and isinstance(data, dict):
+            data = {k: data.get(k) for k in keep if k in data}
+        (out / "state" / fname).write_text(json.dumps(sanitize_state(data), ensure_ascii=False, indent=1),
+                                           encoding="utf-8")
+        counts[f"state/{fname}"] = len(data) if isinstance(data, (dict, list)) else 0
+
+
 def sanitize_log_line(line: str) -> str:
     """日志里的长串数字（订单号、算法单号、毫秒时间戳）和可用余额打码。"""
     line = _LONG_ID_RE.sub("<id>", line)
@@ -244,6 +285,7 @@ def export(base: Path, out_root: Path, hours: float, log_lines: int = 40000,
     with gzip.open(out / "auto_trade.log.gz", "wt", encoding="utf-8") as f:
         f.writelines(log)
     counts["log_lines"] = len(log)
+    _export_state_files(base, out, counts)   # r3.2
 
     # 自动部署记录与输出（r2.3）：审查据此核对 Muse 是否已部署目标版本、部署是否失败
     deploys = []

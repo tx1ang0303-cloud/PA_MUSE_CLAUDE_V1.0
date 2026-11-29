@@ -27,8 +27,25 @@ import pa_headless_run  # noqa: E402  副作用：PyQt6 空壳 + PA_Agent 进 sy
 import brooks_rules  # noqa: E402
 
 
+CLOSES_SRC: dict = {}   # r3.2：每个标的日线均线用的是哪份数据（yahoo / cache / okx-perp / okx）
+
+
 def fetch_closes(sym: str, timeframe: str, n: int = 40) -> list:
-    """最近 n 根已收盘 K 线的收盘价（新到旧），用来算均线（股票日线 520 / 多头排列）。"""
+    """最近 n 根已收盘 K 线的收盘价（新到旧），用来算均线（股票日线 520 / 多头排列）。
+    r3.2（用户“历史数据也要考虑的”“以日线为主要”）：股票的日线用正股三年的日线（按正股交易日，不含合约周末那几根），
+    拉不到再用 OKX 合约自己的日线。"""
+    if timeframe.lower() == "1d":
+        try:
+            import market_history
+            if sym.upper() in market_history.STOCK_SYMBOLS:
+                ser = market_history.series(sym, f"{sym.upper()}-USDT-SWAP", "1d")
+                c = [r[4] for r in reversed(ser["rows"])]
+                if len(c) >= 23:
+                    CLOSES_SRC[sym] = ser["source"]
+                    return c[:max(n, 23)]
+        except Exception:
+            pass
+    CLOSES_SRC[sym] = "okx"
     from pa_agent.data.okx_source import OKXSource
     src = OKXSource()
     src.connect()
@@ -60,7 +77,7 @@ def run(symbols, timeframe: str = "15m", bars: int = 100, fetch=None, early_time
             res["k1_ts"] = frame.bars[0].ts_open
             res["k1_close"] = frame.bars[0].close
             if trend:
-                res["trend_ma"] = trend
+                res["trend_ma"] = dict(trend, src=CLOSES_SRC.get(sym))
         except Exception as e:   # 单个标的出错不影响其他标的
             res = {"engine": brooks_rules.ENGINE_VERSION, "stance": stance, "outcome": "error",
                    "reason": f"{type(e).__name__}: {e}"[:300], "checks": [], "setup": None, "plan": None}

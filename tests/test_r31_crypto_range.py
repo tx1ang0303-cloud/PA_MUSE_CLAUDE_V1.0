@@ -105,11 +105,11 @@ def test_symbol_limit_is_per_market(rsb, placer):
     cycle._save_range({k: {"orders": {"long": {"ord_id": k, "margin": 25.0}}, "filled": {}}
                        for k in ("SOXL-USDT-SWAP", "TQQQ-USDT-SWAP", "NVDA-USDT-SWAP")})   # 股票已满 3 个
     st = cycle.register_range_setups([_res("ETH")], now=1000.0)
-    assert set(st[ETH]["orders"]) == {"long", "short"}                  # 不影响币
+    assert set(st[ETH]["orders"]) == {"long"}                           # 不影响币（r3.2：只挂一边）
     cycle._save_range({k: {"orders": {"long": {"ord_id": k, "margin": 25.0}}, "filled": {}}
                        for k in ("BTC-USDT-SWAP", "SOL-USDT-SWAP", "XRP-USDT-SWAP")})   # 币已满 3 个
     assert ETH not in cycle.register_range_setups([_res("ETH")], now=1900.0)
-    assert "个币在做区间" in _log(rsb)
+    assert "个币在做" in _log(rsb)
 
 
 def test_range_skips_coins_with_trend_pending(monkeypatch, rsb):
@@ -241,3 +241,28 @@ def test_busy_trigger_that_cannot_be_cancelled_is_still_resolved(monkeypatch, rs
     monkeypatch.setattr(cycle.trade_guard, "mark_owned", lambda *a: None)
     cycle.process_rule_triggers(now=1000.0)
     assert cycle._load_pending() == {} and "已触发成交" in _log(rsb)
+
+
+# ── r3.2：每个市场合计最多 3 个标的（顺势 + 区间） ──────────────────────────────────────
+
+def test_market_cap_counts_both_systems(monkeypatch, rsb, placer):
+    monkeypatch.setattr(cycle, "SYSTEM_POS_INSTS", {"BTC-USDT-SWAP"})            # 顺势系统有 BTC 的仓
+    cycle._save_pending({"SOL-USDT-SWAP": {"symbol": "SOL", "algo_id": "A1"}})   # 顺势系统有 SOL 的待触发单
+    cycle._save_range({"XRP-USDT-SWAP": {"orders": {"long": {"ord_id": "X1", "margin": 25.0}}, "filled": {}}})
+    assert cycle._system_active_insts("crypto") == {"BTC-USDT-SWAP", "SOL-USDT-SWAP", "XRP-USDT-SWAP"}
+    assert cycle._market_full(ETH) and not cycle._market_full("XRP-USDT-SWAP") and not cycle._market_full(SOXL)
+    assert ETH not in cycle.register_range_setups([_res("ETH")], now=1000.0)   # 区间系统不加第 4 个币
+    assert "合计上限" in _log(rsb) and not placer["placed"]
+    monkeypatch.setattr(cycle, "place_rule_trigger", lambda sym, st, reserved=0.0: pytest.fail("不该挂单"))
+    trade = {"symbol": "ETH", "outcome": "trade", "setup": "H2", "system": "crypto",
+             "plan": {"order_direction": "做多", "entry_price": 1650.0, "stop_loss_price": 1640.0,
+                      "take_profit_price": 1665.0, "take_profit_price_2": 1680.0, "tier": "确认"}}
+    assert ETH not in cycle.register_rule_setups([trade], now=1000.0)           # 顺势系统也不加第 4 个币
+    placed = []
+    monkeypatch.setattr(cycle, "_cancel_trigger", lambda inst, st, why: True)          # 换新形态：旧触发单撤掉
+    monkeypatch.setattr(cycle, "place_rule_trigger", lambda sym, st, reserved=0.0: placed.append(sym["symbol"]) or ("A2", 50.0))
+    sol = json.loads(json.dumps(trade))
+    sol["symbol"] = "SOL"
+    sol["plan"].update(entry_price=70.6, stop_loss_price=70.1, take_profit_price=71.1, take_profit_price_2=71.6)
+    cycle.register_rule_setups([sol], now=1900.0)                              # 已经在做的 SOL 换新形态：照常
+    assert placed == ["SOL"]
