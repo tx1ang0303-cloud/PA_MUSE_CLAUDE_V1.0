@@ -236,6 +236,7 @@ def test_runner_collects_results_and_errors():
 # ── 周期影子模式 ────────────────────────────────────────────────────────────
 
 def test_cycle_rules_shadow_logs_and_records(monkeypatch, tmp_path):
+    monkeypatch.setattr(cycle, "SIGNAL_SOURCE", "off")      # 只记录模式下的日志措辞
     monkeypatch.setattr(cycle, "BASE", tmp_path)
     monkeypatch.setattr(cycle, "LOG", tmp_path / "auto_trade.log")
     monkeypatch.setattr(cycle, "RULES_SHADOW_LOG", tmp_path / "rules_shadow.jsonl")
@@ -308,3 +309,85 @@ def test_rules_stats_dedupes_repeated_plans():
     st = an.rules_stats(rows, {"BTC-USDT-SWAP": bars}, {"COST_WIN_PCT": 0.0005, "COST_LOSS_PCT": 0.0009})
     assert st["plans"] == 1 and st["replay"] == {"止盈": 1} and st["by_setup"]["H2"]["n"] == 1
     assert st["outcomes"] == {"trade": 2, "wait": 1}
+
+
+# ── 上线路径（用户 2026-11-29 定“不做影子模式，直接上线”）────────────────────────
+
+@pytest.fixture
+def live_sandbox(monkeypatch, tmp_path):
+    monkeypatch.setattr(cycle, "BASE", tmp_path)
+    monkeypatch.setattr(cycle, "LOG", tmp_path / "auto_trade.log")
+    monkeypatch.setattr(cycle, "RULES_PENDING_FILE", tmp_path / "rules_pending.json")
+    return tmp_path
+
+
+TRADE_RES = {"symbol": "SOL", "outcome": "trade", "setup": "H2",
+             "plan": {"order_direction": "做多", "entry_price": 70.5, "stop_loss_price": 70.1,
+                      "take_profit_price": 70.9, "take_profit_price_2": 71.3, "estimated_win_rate": 60,
+                      "trade_confidence": 60}}
+
+
+def test_live_mode_defaults():
+    assert cycle.SIGNAL_SOURCE == "rules" and cycle.RULES_MARGIN_FACTOR == 0.5
+    assert cycle.RULES_TRIGGER_MINUTES == 30 and cycle.RULES_MAX_CHASE_R == 0.3
+
+
+def test_register_setups_only_trades(live_sandbox):
+    pend = cycle.register_rule_setups([TRADE_RES, {"symbol": "BTC", "outcome": "wait"}], now=1000.0)
+    assert list(pend) == ["SOL-USDT-SWAP"]
+    st = pend["SOL-USDT-SWAP"]
+    assert (st["side"], st["entry"], st["stop"], st["expires"]) == ("long", 70.5, 70.1, 1000.0 + 30 * 60)
+    assert json.loads((live_sandbox / "rules_pending.json").read_text(encoding="utf-8")) == pend
+
+
+@pytest.mark.parametrize("live, now_off, executed, kept, why", [
+    (70.40, 60, False, True, None),                  # 没触发：保留
+    (70.55, 60, True, False, "已执行"),               # 触发且只超出 0.125R：执行
+    (70.70, 60, False, False, "不追"),                # 超出 0.5R：不追
+    (70.05, 60, False, False, "形态失效"),            # 触发前先到止损位
+    (70.55, 31 * 60, False, False, "没有触发，作废"),  # 过期
+    (None, 60, False, True, None),                   # 拿不到现价：下一轮再看
+])
+def test_process_triggers(monkeypatch, live_sandbox, live, now_off, executed, kept, why):
+    cycle.register_rule_setups([TRADE_RES], now=1000.0)
+    monkeypatch.setattr(cycle.trade_guard, "live_price", lambda inst: live)
+    calls = []
+    monkeypatch.setattr(cycle, "execute_rule_setup", lambda sym, st: calls.append((sym["symbol"], st["setup"])))
+    cycle.process_rule_triggers(now=1000.0 + now_off)
+    assert bool(calls) == executed
+    pend = json.loads((live_sandbox / "rules_pending.json").read_text(encoding="utf-8"))
+    assert ("SOL-USDT-SWAP" in pend) == kept
+    if why:
+        assert why in (live_sandbox / "auto_trade.log").read_text(encoding="utf-8")
+
+
+def test_execute_writes_bridge_compatible_decision_and_uses_half_margin(monkeypatch, live_sandbox):
+    import pa_agent_bridge_live_soxl as bridge
+    st = cycle.register_rule_setups([TRADE_RES], now=1000.0)["SOL-USDT-SWAP"]
+    monkeypatch.setattr(cycle, "trend_state", lambda inst: ("up", 0.01))
+    seen = {}
+
+    def fake_guards(sym, dec, dec_path, long_margin, short_margin, tier, force_market=False, **kw):
+        seen.update(sym=sym["symbol"], long=long_margin, short=short_margin, tier=tier, fm=force_market,
+                    path=dec_path)
+    monkeypatch.setattr(cycle, "guards_and_execute", fake_guards)
+    assert cycle.execute_rule_setup(cycle.POOL_BY_SYMBOL["SOL"], st) is True
+    assert (seen["tier"], seen["fm"], seen["long"], seen["short"]) == ("规则", True, 50.0, 25.0)
+    d = json.loads(seen["path"].read_text(encoding="utf-8"))
+    ok, reason = bridge.check_decision(d, "SOL", cycle.TIER2_MIN_CONFIDENCE)
+    assert ok, reason
+    assert d["stage2_decision"]["stop_loss_price"] == 70.1 and d["stage2_decision"]["take_profit_price"] == 70.9
+    # 1H 强逆势：不开仓
+    seen.clear()
+    monkeypatch.setattr(cycle, "trend_state", lambda inst: ("down", -0.02))
+    assert cycle.execute_rule_setup(cycle.POOL_BY_SYMBOL["SOL"], st) is False and not seen
+
+
+def test_main_rules_branch_order():
+    src = (ROOT / "auto_trade_cycle.py").read_text(encoding="utf-8")
+    body = src[src.index("def main():"):]
+    i = body.index('if SIGNAL_SOURCE == "rules":')
+    branch = body[i:i + 700]
+    assert body.index("attach_missing_oco") < i and body.index("breaker_tripped") < i
+    assert branch.index("process_rule_triggers()") < branch.index("register_rule_setups(run_rules_shadow(")
+    assert branch.count("process_rule_triggers()") == 2 and "return 0" in branch

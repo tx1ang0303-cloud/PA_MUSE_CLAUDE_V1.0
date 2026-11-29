@@ -18,7 +18,7 @@ _spec.loader.exec_module(eh)
 # ── 信号来源关闭 ────────────────────────────────────────────────────────────
 
 def test_signal_source_off_returns_before_any_pa():
-    assert cycle.SIGNAL_SOURCE == "off"
+    assert cycle.SIGNAL_SOURCE in ("off", "rules")   # r2.6 起为 "rules"
     src = (ROOT / "auto_trade_cycle.py").read_text(encoding="utf-8")
     body = src[src.index("def main():"):]
     off = body.index('if SIGNAL_SOURCE == "off":')
