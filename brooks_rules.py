@@ -324,19 +324,23 @@ VOLUME_AVG_BARS = 20
 
 
 def volume_state(bars, n: int = VOLUME_AVG_BARS) -> dict:
-    """K1 的成交量和前 n 根的平均量（量比 = K1 / 均量）。两套规则都记下来，供以后用真实数据判断成交量有没有用；
-    区间系统现在用它把关“放量冲边”。数据缺失时 ratio 为 None。"""
+    """K1 的成交量和前 n 根的基准量（中位数；量比 = K1 / 基准量）。两套规则都记下来，供以后用真实数据判断成交量
+    有没有用；区间系统现在用它把关“放量冲边”。用中位数不用平均数（r3.1 复审修正）：休市时股票合约很多 K 线没成交，
+    平均数会被拉得很低、一张小单就算放量；中位数为 0 或数据缺失时 ratio 为 None（不判断）。"""
     def vol(b):
         try:
             v = float(getattr(b, "volume", 0) or 0)
         except (TypeError, ValueError):
             return 0.0
         return v if v == v else 0.0
-    prev = [vol(b) for b in bars[1:n + 1]]
+    prev = sorted(vol(b) for b in bars[1:n + 1])
     v1 = vol(bars[0]) if bars else 0.0
-    avg = sum(prev) / len(prev) if prev else 0.0
-    return {"k1": round(v1, 4), "avg": round(avg, 4) if avg > 0 else None, "bars": len(prev),
-            "ratio": round(v1 / avg, 2) if avg > 0 else None}
+    base = 0.0
+    if prev:
+        m = len(prev) // 2
+        base = prev[m] if len(prev) % 2 else (prev[m - 1] + prev[m]) / 2
+    return {"k1": round(v1, 4), "base": round(base, 4) if base > 0 else None, "bars": len(prev),
+            "ratio": (v1 / base) if base > 0 else None}
 
 
 def _pivots(bars) -> tuple[list, list]:
@@ -514,13 +518,17 @@ def decide_range(frame: Any, tick: float | None = None) -> dict:
     vol = ctx["volume"]
     vol_push = None
     if vol.get("ratio") is not None and vol["ratio"] >= RANGE_PUSH_VOLUME_RATIO:
-        vol_push = ("bullish" if float(k1.close) > float(k1.open)
-                    else "bearish" if float(k1.close) < float(k1.open) else None)
-        note("VOL", "是", f"K1 放量 {vol['ratio']} 倍（{vol_push or '十字星'}）")
+        # 只有冲向那一边才算（r3.1 复审修正：原来不看位置，区间底部一根放量反弹的阳线也会撤掉上沿的空单）：
+        # 放量阳线收在区间上半部 = 冲向上沿，放量阴线收在下半部 = 冲向下沿
+        c, op = float(k1.close), float(k1.open)
+        vol_push = "bullish" if (c > op and c >= mid) else "bearish" if (c < op and c <= mid) else None
+        note("VOL", "是" if vol_push else "否", f"K1 放量 {vol['ratio']:.2f} 倍（{vol_push or '没冲向边缘'}）")
+    vol = dict(vol, ratio=round(vol["ratio"], 2) if vol.get("ratio") is not None else None)
+    ctx["volume"] = vol
     plans, why = {}, []
     for long, entry, exit_px, stop in ((True, buy_px, sell_px, long_stop), (False, sell_px, buy_px, short_stop)):
         if (vol_push == "bullish" and not long) or (vol_push == "bearish" and long):
-            why.append(f"K1 放量 {vol['ratio']} 倍{'冲向上沿，先不挂空' if vol_push == 'bullish' else '冲向下沿，先不挂多'}"
+            why.append(f"K1 放量 {vol['ratio']:g} 倍{'冲向上沿，先不挂空' if vol_push == 'bullish' else '冲向下沿，先不挂多'}"
                        "（放量突破更可能成功）")
             continue
         if (push == "bullish" and not long) or (push == "bearish" and long):

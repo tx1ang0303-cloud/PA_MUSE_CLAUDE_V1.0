@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -823,7 +824,7 @@ def _with_k1_volume(frame, v):
 
 def test_volume_state():
     vs = br.volume_state(_with_k1_volume(_frame(_rows()), 3.0).bars)
-    assert vs == {"k1": 3.0, "avg": 1.0, "bars": 20, "ratio": 3.0}
+    assert vs == {"k1": 3.0, "base": 1.0, "bars": 20, "ratio": 3.0}
     assert br.volume_state(_with_k1_volume(_frame(_rows()), 0.0).bars)["ratio"] == 0.0
 
 
@@ -839,12 +840,16 @@ def test_volume_push_pulls_the_order_on_that_edge(pa):
 
 # ── r3.1 审查修正（二）─────────────────────────────────────────────────────────────
 
-def test_claim_refuses_a_merged_position(rsb, ex):
-    _state({"long": dict(OL, placed=SUN - 600)})
-    ex["orders"], ex["fill"] = [], 0.66                                # 区间单成交 0.66 张
+def test_claim_refuses_a_merged_position(monkeypatch, rsb, ex):
+    mixed = []
+    monkeypatch.setattr(cycle.trade_guard, "mark_mixed", lambda *a: mixed.append(a))
+    _state({"long": dict(OL, placed=SUN - 600), "short": dict(OS, placed=SUN - 600)})
+    ex["orders"] = [{"ordId": "O2", "accFillSz": "0"}]                # 多单成交 0.66 张，空单还挂着、没成交
+    monkeypatch.setattr(cycle, "_order_fill", lambda inst, oid: {"O1": 0.66, "O2": 0.0}[oid])
     ex["pos"] = [{"posSide": "long", "pos": 5.66, "margin": 60.0, "cTime": (SUN - 60) * 1000}]   # 仓却有 5.66 张
     cycle.manage_range_orders(now=SUN)
     assert _st() is None and not ex["owned"] and "混了别的仓" in _log(rsb)
+    assert mixed == [(INST, "long", (SUN - 60) * 1000)] and [c[0] for c in ex["cancelled"]] == ["O2"]   # 撤出：空单也撤
 
 
 def test_plans_of_live_range_orders_are_not_pruned(monkeypatch, tmp_path):
@@ -862,11 +867,15 @@ def test_market_fallback_marks_its_position(monkeypatch, rsb):
     monkeypatch.setattr(cycle, "_rule_order_context", lambda sym, st, t: ({"order_direction": "做多"}, rsb / "d.json",
                                                                            "币-确认", 0.5))
     monkeypatch.setattr(cycle, "guards_and_execute", lambda *a, **kw: SimpleNamespace(stdout="", returncode=0))
-    monkeypatch.setattr(cycle, "positions", lambda inst: [{"posSide": "long", "pos": 1.0, "cTime": 777.0}])
+    monkeypatch.setattr(cycle, "positions", lambda inst: [{"posSide": "long", "pos": 1.0, "cTime": time.time() * 1000}])
     owned = []
     monkeypatch.setattr(cycle.trade_guard, "mark_owned", lambda *a: owned.append(a))
     cycle.execute_rule_setup(cycle.POOL_BY_SYMBOL["SOL"], {"side": "long"})
-    assert owned == [("SOL-USDT-SWAP", "long", 777.0, "market")]
+    assert len(owned) == 1 and owned[0][:2] == ("SOL-USDT-SWAP", "long") and owned[0][3] == "market"
+    owned.clear()
+    monkeypatch.setattr(cycle, "positions", lambda inst: [{"posSide": "long", "pos": 1.0, "cTime": 777.0}])   # 以前就有的仓
+    cycle.execute_rule_setup(cycle.POOL_BY_SYMBOL["SOL"], {"side": "long"})
+    assert owned == []
 
 
 def test_breaker_status_and_only_a_real_trip_cancels_entries(monkeypatch, tmp_path):
@@ -966,8 +975,62 @@ def test_journal_links_late_range_fills():
     spec = importlib.util.spec_from_file_location("analyze_r31b", ROOT / "ops" / "analyze_data.py")
     an = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(an)
-    pos = [{"instId": INST, "posSide": "short", "cTime": str(int((1000 + 5 * 3600) * 1000))}]   # 挂单 5 小时后才成交
-    rng = [{"inst": INST, "side": "short", "epoch": 1000.0, "tier": "股-区间", "entry_mode": "range"}]
+    pos = [{"instId": INST, "posSide": "short", "cTime": str(int((1000 + 5 * 3600) * 1000)), "openAvgPx": "38.39"}]
+    rng = [{"inst": INST, "side": "short", "epoch": 1000.0, "tier": "股-区间", "entry_mode": "range", "entry": 38.39}]
     trig = [{"inst": INST, "side": "short", "epoch": 1000.0, "tier": "股-确认", "entry_mode": "trigger"}]
     assert an.link_journal(pos, rng, 120)[0]["tier"] == "股-区间"
     assert an.link_journal(pos, trig, 120) == {}                         # 别的单还是 130 分钟的规矩
+
+
+# ── r3.1 复审修正 ──────────────────────────────────────────────────────────────────
+
+def test_volume_push_only_counts_when_heading_to_that_edge(pa):
+    low_bounce = _rows(last=(99.3, 99.8, 99.25, 99.7))                  # 放量阳线，但收在区间下半部：不算冲上沿
+    res = br.decide_range(_with_k1_volume(_frame(low_bounce), 3.0), 0.01)
+    assert "short" in res["plans"] and "冲向上沿" not in res["reason"]
+
+
+def test_thin_market_volume_does_not_trigger():
+    rows = _frame(_rows())
+    bars = tuple(KlineBar(seq=b.seq, ts_open=b.ts_open, open=b.open, high=b.high, low=b.low, close=b.close,
+                          volume=(5.0 if i == 0 else 0.0 if i <= 12 else 1.0), closed=True)
+                 for i, b in enumerate(rows.bars))
+    assert br.volume_state(bars)["ratio"] is None                       # 前 20 根多数没成交：中位数 0，不判断
+
+
+def test_late_range_link_needs_the_same_price():
+    spec = importlib.util.spec_from_file_location("analyze_r31c", ROOT / "ops" / "analyze_data.py")
+    an = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(an)
+    rng = [{"inst": INST, "side": "long", "epoch": 1000.0, "tier": "股-区间", "entry_mode": "range", "entry": 38.05}]
+    later = str(int((1000 + 30 * 3600) * 1000))
+    manual = [{"instId": INST, "posSide": "long", "cTime": later, "openAvgPx": "38.42"}]   # 一天后的手动单
+    ours = [{"instId": INST, "posSide": "long", "cTime": later, "openAvgPx": "38.05"}]
+    assert an.link_journal(manual, rng, 120) == {} and an.link_journal(ours, rng, 120)[0]["tier"] == "股-区间"
+
+
+def test_mixed_positions_are_left_alone(monkeypatch, tmp_path):
+    tg, calls = _guard(monkeypatch, tmp_path, {("swap", "fills"): [
+        {"posSide": "long", "side": "buy", "tag": "CLI", "ts": "9000"}]})
+    p = {"posSide": "long", "cTime": 9000, "avgPx": 38.1}
+    assert tg.position_owner(INST, p) == "system"
+    tg.mark_mixed(INST, "long", 9000)
+    assert tg.position_owner(INST, p) == "manual"
+
+
+def test_foreign_check_hard_when_a_fresh_fill_is_smaller_than_the_position(monkeypatch, rsb):
+    st = {"orders": {"long": {"ord_id": "O1", "soft_once": True}, "short": {"ord_id": "O2", "soft_once": True}},
+          "filled": {}}
+    monkeypatch.setattr(cycle, "_order_fill", lambda inst, oid: 0.3)
+    reason, hard = cycle._range_foreign(INST, st, {"long": {"posSide": "long", "pos": 5.3}}, [])
+    assert hard and "混了别的仓" in reason
+    assert "soft_once" not in st["orders"]["short"] and st["orders"]["long"]["soft_once"]   # 没仓的方向清掉标记
+
+
+def test_refresh_stamp_only_after_a_clean_pass(monkeypatch, rsb, placer):
+    def boom(sym, st, plans, rng, state, now):
+        st["orders"]["long"] = {"ord_id": "B1", "px": 38.05, "margin": 25.0}
+        raise KeyError("plan")
+    monkeypatch.setattr(cycle, "_place_range_sides", boom)
+    state = cycle.register_range_setups([_res()], now=1000.0)
+    assert "refreshed" not in state[INST]                                # 出错的标的不记更新时间：30 分钟后撤单

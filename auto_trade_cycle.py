@@ -1310,6 +1310,14 @@ def _owner(inst, q):
         return "unknown"
 
 
+def _mark_mixed(inst, side, c_time):
+    """记下这笔仓混了手动单（防护按手动单处理）；失败只记日志。"""
+    try:
+        trade_guard.mark_mixed(inst, side, c_time)
+    except Exception as e:
+        log(f"[{inst}] 记混合仓失败：{e}")
+
+
 def _mark_owned(inst, side, c_time, source):
     """记下这笔仓是系统开的（触发单 / 区间单成交时）；失败只记日志，不影响本轮。"""
     try:
@@ -1448,13 +1456,14 @@ def execute_rule_setup(sym, st):
     if ctx is None:
         return False
     dec, dec_path, tier_label, factor = ctx
+    t0 = time.time()
     r = guards_and_execute(sym, dec, dec_path, sym["long_margin"] * factor, sym["short_margin"] * factor,
                            tier_label, force_market=True,
                            reserved_margin=_range_reserved_margin() + _trigger_reserved_margin())   # r3.1 审查修正
     if r is not None:   # r3.1 审查修正：市价成交后也记成系统仓（不靠 tag 认）
         side = "long" if dec.get("order_direction") in ("做多", "long") else "short"
-        for q in positions(sym["inst"]) or []:
-            if q["posSide"] == side and q["pos"] > 0:
+        for q in positions(sym["inst"]) or []:   # 只认这次调用之后开的仓（桥接可能跳过了没下单）
+            if q["posSide"] == side and q["pos"] > 0 and float(q.get("cTime") or 0) >= t0 * 1000 - 5000:
                 _mark_owned(sym["inst"], side, q.get("cTime"), "market")
     return True
 
@@ -1739,6 +1748,10 @@ def _range_foreign(inst, st, held, orders):
     （两次查询之间成交），这一轮先不动、也不撤，下一轮对账再认。"""
     if inst in _load_pending():   # r3.1：顺势系统有待触发的单（交易所条件单不在普通挂单里）
         return "顺势系统有待触发的突破单", True
+    for side, o in st["orders"].items():
+        if side not in held:
+            o.pop("soft_once", None)   # 这个方向已经没有仓了：上次“先不动”的标记作废
+    lot = next((float(x.get("lot_sz") or 0) for x in POOL if x["inst"] == inst), 0.0)
     for side, q in held.items():
         if side in st["filled"]:
             continue
@@ -1755,6 +1768,9 @@ def _range_foreign(inst, st, held, orders):
             if fill is None:
                 o["soft_once"] = True
                 return f"{_SIDE_CN.get(side, side)}方向有仓、查不清区间单成没成交（这一轮先不动）", False
+            if float(q.get("pos") or 0) > fill + lot + 1e-9:
+                return (f"{_SIDE_CN.get(side, side)}方向的仓 {q['pos']} 张比区间单成交的 {fill} 张多"
+                        "（混了别的仓，可能是手动单）"), True
             return f"{_SIDE_CN.get(side, side)}区间单刚成交（下一轮对账认领）", False
         return f"有不是区间系统开的{_SIDE_CN.get(side, side)}仓（{q['pos']} 张，可能是手动单）", True
     ours = {str(o.get("ord_id")) for o in st["orders"].values()}
@@ -1889,9 +1905,14 @@ def _claim(inst, st, side, o, q, now, fill=None):
     仓位比这张单的成交量多出一手以上 = 混了别的仓（比如手动单），不认领（r3.1 审查修正），返回 False。"""
     lot = next((float(x.get("lot_sz") or 0) for x in POOL if x["inst"] == inst), 0.0)
     if q and fill and float(q.get("pos") or 0) > float(fill) + lot + 1e-9:
-        log(f"[{inst}] [区间] {_SIDE_CN[side]}仓 {q['pos']} 张比区间单成交的 {fill} 张多（混了别的仓，可能是手动单），"
-            "不认领；区间系统撤出这个标的")
-        return False
+        fresh = _order_fill(inst, o.get("ord_id"))   # 先用最新成交量复查（快照之后可能又成交了一些）
+        if fresh is None or float(q.get("pos") or 0) > fresh + lot + 1e-9:
+            log(f"[{inst}] [区间] {_SIDE_CN[side]}仓 {q['pos']} 张比区间单成交的 {fresh if fresh is not None else fill} 张多"
+                "（混了别的仓，可能是手动单）：不认领，按手动单处理不碰；区间系统撤出这个标的")
+            _mark_mixed(inst, side, q.get("cTime"))
+            st["withdraw"] = True
+            return False
+        fill = fresh
     c_time = (q or {}).get("cTime")
     st["filled"][side] = {"at": round(now, 1), "entry": o.get("px"), "sl": o.get("sl"),
                           "ord_id": o.get("ord_id"), "placed": o.get("placed"), "cTime": c_time}
@@ -1946,6 +1967,9 @@ def _sync_range(inst, st, now):
         elif not f.get("cTime") and q.get("cTime") and _opened_after(q, f):
             f["cTime"] = q["cTime"]   # 认领时还没看到仓位：第一次看到时补上开仓时间
             _mark_owned(inst, side, q["cTime"], "range")
+    if st.pop("withdraw", False):   # 认领时发现混了手动单：撤出这个标的（剩下的区间单全撤，免得继续并进去）
+        for side, o in list(st["orders"].items()):
+            _drop_range_order(inst, st, side, o, "仓位混了别的仓，区间系统撤出这个标的", now)
     return held, orders
 
 
@@ -2021,7 +2045,6 @@ def register_range_setups(results, now=None):
         st.setdefault("orders", {})
         st.setdefault("filled", {})
         plans = res.get("plans") or {}
-        st["refreshed"] = round(now, 1)
         try:
             if res.get("outcome") != "trade" or not plans:
                 if st["orders"] and _sync_range(inst, st, now) is not None:
@@ -2054,6 +2077,7 @@ def register_range_setups(results, now=None):
                         else:
                             _place_range_sides(sym, st, plans, res.get("range"), state, now)
                             st["range"] = res.get("range")
+            st["refreshed"] = round(now, 1)   # 这个标的本轮处理完（中途出错不记，30 分钟后撤它的挂单）
         except Exception as e:
             log(f"[{inst}] [区间] 登记异常：{e}")
         if not (st["orders"] or st["filled"]):
@@ -2076,10 +2100,12 @@ def manage_range_orders(now=None):
     for inst, st in list(state.items()):
         if _range_market(inst) == "stocks":
             flatten, stop_new = stock_flatten, stock_stop_new
+            why_stop = "正股快开始交易，不再挂区间单" if RANGE_ENABLED else "股票区间系统已关闭"
         else:   # r3.1：币 24 小时都做，不收尾；关掉币区间系统时才撤单平仓
             flatten = stop_new = not RANGE_CRYPTO_ENABLED
+            why_stop = "币区间系统已关闭"
         if SIGNAL_SOURCE != "rules":   # 信号来源关掉（紧急停）：区间系统也不挂新单、撤掉没成交的（r3.1 审查修正）
-            stop_new = True
+            stop_new, why_stop = True, "信号来源已关闭，不再挂区间单"
         try:
             synced = _sync_range(inst, st, now)
             if synced is not None:
@@ -2096,7 +2122,7 @@ def manage_range_orders(now=None):
                         st["filled"].pop(old, None)
                 if stop_new:
                     for side, o in list(st["orders"].items()):
-                        _drop_range_order(inst, st, side, o, "正股快开始交易，不再挂区间单", now)
+                        _drop_range_order(inst, st, side, o, why_stop, now)
                 last = st.get("refreshed") or max([float(o.get("placed") or 0) for o in st["orders"].values()] or [0])
                 if st["orders"] and last and now - float(last) > RANGE_REFRESH_TIMEOUT_MIN * 60:
                     for side, o in list(st["orders"].items()):

@@ -460,6 +460,16 @@ def mark_owned(inst_id: str, side: str, c_time, source: str):
     save_state(state)
 
 
+def mark_mixed(inst_id: str, side: str, c_time):
+    """记下“这笔仓混了手动单”（系统的区间单成交并进了用户同方向的手动仓，r3.1 复审修正）：防护按手动单处理，
+    一律不碰（系统那部分有下单时附带的止损兜着）。按开仓时间认仓位。"""
+    state = load_state()
+    mixed = state.get("mixed") or {}
+    mixed[f"{inst_id}|{side}"] = {"cTime": _f(c_time), "at": time.strftime("%Y-%m-%d %H:%M:%S")}
+    state["mixed"] = mixed
+    save_state(state)
+
+
 def _plan_matches(inst_id: str, side: str, avg_px) -> bool:
     """有没有系统下单时记的计划对得上这笔仓（入场价离均价 0.5% 内，同 attach_missing_oco 取计划的规则）。"""
     if not avg_px:
@@ -487,7 +497,11 @@ def position_owner(inst_id: str, p: dict) -> str:
     会把价位贴着系统计划的手动仓认成系统仓）。"""
     side = p.get("posSide")
     c_time = _f(p.get("cTime"))
-    rec = (load_state().get("owned") or {}).get(f"{inst_id}|{side}") or {}
+    state = load_state()
+    mix = (state.get("mixed") or {}).get(f"{inst_id}|{side}") or {}
+    if c_time and _f(mix.get("cTime")) and abs(_f(mix.get("cTime")) - c_time) <= 5000:
+        return "manual"   # 混了手动单的仓：按手动单处理，不碰（r3.1 复审修正）
+    rec = (state.get("owned") or {}).get(f"{inst_id}|{side}") or {}
     if c_time and _f(rec.get("cTime")) and abs(_f(rec.get("cTime")) - c_time) <= 5000:
         return "system"
     fills = _recent_fills(inst_id)

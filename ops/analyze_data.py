@@ -575,6 +575,10 @@ def link_journal(positions: list, journal: list, stale_minutes: float) -> dict:
         for j in rows:
             e = _f(j["epoch"])
             window = 72 * 3600 if j.get("entry_mode") == "range" else (stale_minutes + 10) * 60   # r3.1
+            if j.get("entry_mode") == "range":   # 区间单是只做挂单，成交价就是挂单价：对不上的（比如手动单）不算
+                je, op = _f(j.get("entry")), _f(p.get("openAvgPx"))
+                if not je or not op or abs(op - je) > je * 0.001:
+                    continue
             if j.get("inst") == p.get("instId") and j.get("side") == side \
                     and e - 300 <= ct <= e + window:
                 if best is None or e > _f(best["epoch"]):
