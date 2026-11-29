@@ -118,15 +118,19 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
     def note(node: str, answer: str, text: str) -> None:
         checks.append({"node": node, "answer": answer, "note": text[:200]})
 
+    ctx: dict = {}
+
     def done(outcome: str, reason: str, **extra) -> dict:
         return {"engine": ENGINE_VERSION, "stance": stance, "outcome": outcome, "reason": reason,
-                "checks": checks, "setup": extra.pop("setup", None), "plan": extra.pop("plan", None), **extra}
+                "checks": checks, "setup": extra.pop("setup", None), "plan": extra.pop("plan", None),
+                "volume": ctx.get("volume"), **extra}
 
     pre = check_preflight_data(frame)
     if not pre.ok:
         note("1.1", "否", pre.reason)
         return done("wait", f"数据不足（§1.1）：{pre.reason}")
     bars = frame.bars
+    ctx["volume"] = volume_state(bars)   # r3.1：只记录，供以后看成交量有没有用
     tick = _tick_of(frame, tick)
     feats = compute_simple_market_features(frame)
     if feats.barbwire_candidate:
@@ -300,3 +304,248 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
     if e93.answer == "是":
         return done("wait", f"{main_why}；{early_tf} 信号棒过长", setup=tag)
     return price(early_frame.bars[0], "提前", early_tf)
+
+
+# ── 区间系统（2026-11-30 r3.0：股票合约，正股不交易的时段）──────────────────────────────────────
+# 用户的手动打法：下沿开多 → 到上沿空单成交时平多 → 回到下沿多单成交时平空，往复，结合 K 线状态。
+# 这就是 Brooks 的区间打法（规则书 §11.3：交易区间用限价单，低买高卖）：区间要先走出来（上下沿各碰过几次）
+# 再在两头反着做；区间里多数突破会失败，所以两头挂单多数时候是对的；真突破时止损在区间外认赔，之后先停一停。
+# 阈值是 Brooks 定性规则的保守落地，不用历史数据调参。
+RANGE_LOOKBACK = 100         # 区间看最近 100 根 5m K 线（约 8 小时，用户 2026-11-30 定；原 24 根）
+RANGE_MIN_TOUCHES = 2        # 上沿、下沿各至少碰过 2 次（确认过的波段高点 / 低点落在边缘区域）
+RANGE_EDGE_ZONE = 0.25       # 离边缘不超过区间高度的 1/4 算“碰到边”
+RANGE_TOUCH_GAP = 3          # 两次碰边至少隔 3 根 K 线才算两次
+RANGE_MIN_HEIGHT_ATR = 2.0   # 区间高度至少 2 个 ATR（再窄就是噪音，不是区间）
+RANGE_ENTRY_INSET = 0.15     # 入场挂在边缘往里 15% 处（不等极点也能成交）
+RANGE_STOP_BUFFER = 0.20     # 止损在边缘外 20% 处（区间的假突破常常刺出去一点再回来）
+RANGE_TF = "5m"
+RANGE_PUSH_VOLUME_RATIO = 2.0   # K1 放量（≥ 前 20 根均量的 2 倍）冲向一边：那一边先不挂反手单（用户 2026-11-30 定加成交量）
+VOLUME_AVG_BARS = 20
+
+
+def volume_state(bars, n: int = VOLUME_AVG_BARS) -> dict:
+    """K1 的成交量和前 n 根的基准量（中位数；量比 = K1 / 基准量）。两套规则都记下来，供以后用真实数据判断成交量
+    有没有用；区间系统现在用它把关“放量冲边”。用中位数不用平均数（r3.1 复审修正）：休市时股票合约很多 K 线没成交，
+    平均数会被拉得很低、一张小单就算放量；中位数为 0 或数据缺失时 ratio 为 None（不判断）。"""
+    def vol(b):
+        try:
+            v = float(getattr(b, "volume", 0) or 0)
+        except (TypeError, ValueError):
+            return 0.0
+        return v if v == v else 0.0
+    prev = sorted(vol(b) for b in bars[1:n + 1])
+    v1 = vol(bars[0]) if bars else 0.0
+    base = 0.0
+    if prev:
+        m = len(prev) // 2
+        base = prev[m] if len(prev) % 2 else (prev[m - 1] + prev[m]) / 2
+    return {"k1": round(v1, 4), "base": round(base, 4) if base > 0 else None, "bars": len(prev),
+            "ratio": (v1 / base) if base > 0 else None}
+
+
+def _pivots(bars) -> tuple[list, list]:
+    """确认过的波段高点 / 低点（两边各有 1 根邻居、比两边都高 / 低；与 PA market_features 同一定义，
+    但不认窗口两端还没确认的那根）。bars 新到旧；返回 ([(下标, 价)], [(下标, 价)])，下标 0 = K1。"""
+    highs, lows = [], []
+    for i in range(1, len(bars) - 1):
+        h, lo = float(bars[i].high), float(bars[i].low)
+        if h > float(bars[i - 1].high) and h > float(bars[i + 1].high):
+            highs.append((i, h))
+        if lo < float(bars[i - 1].low) and lo < float(bars[i + 1].low):
+            lows.append((i, lo))
+    return highs, lows
+
+
+def _touch_count(points, gap: int = RANGE_TOUCH_GAP) -> int:
+    """碰边次数：相隔不足 gap 根的算同一次。"""
+    count, last = 0, None
+    for i in sorted(i for i, _ in points):
+        if last is None or i - last >= gap:
+            count += 1
+            last = i
+    return count
+
+
+def _atr_of(frame) -> float | None:
+    """K1 的 ATR14：优先用快照自带的指标，没有就按 K 线现算（真实波幅的简单平均）。"""
+    atr = tuple(getattr(getattr(frame, "indicators", None), "atr14", ()) or ())
+    if atr and atr[0] == atr[0] and atr[0] and atr[0] > 0:
+        return float(atr[0])
+    bars = frame.bars
+    trs = []
+    for i in range(min(14, len(bars) - 1)):
+        b, prev = bars[i], bars[i + 1]
+        trs.append(max(float(b.high) - float(b.low), abs(float(b.high) - float(prev.close)),
+                       abs(float(b.low) - float(prev.close))))
+    return sum(trs) / len(trs) if trs else None
+
+
+def _range_plan(long: bool, entry: float, exit_px: float, mid: float, stop: float, tick: float,
+                close: float, cw: float, cl: float):
+    """一边的区间单计划：entry 入场挂单价，exit_px 对面边缘的挂单价（= TP2，也是反手单的价位）。
+    返回 (plan, None) 或 (None, 不做的原因)。"""
+    side = "多" if long else "空"
+    if (long and close <= entry) or (not long and close >= entry):
+        return None, f"现价 {close} 已越过{side}单挂单价 {entry}（只做挂单会直接吃单），本轮不挂{side}单"
+    risk = abs(entry - stop)
+    stop_pct = risk / entry
+    if stop_pct < MIN_STOP_PCT - 1e-12:
+        return None, f"{side}单止损 {stop_pct:.2%} 不足 {MIN_STOP_PCT:.1%}（区间太窄，手续费占比太高）"
+    if stop_pct > MAX_STOP_PCT:
+        return None, f"{side}单止损 {stop_pct:.2%} 超过 {MAX_STOP_PCT:.0%}，区间太宽，不做"
+    tp1 = round_to_tick(mid, tick, up=not long)
+    rr = abs(tp1 - entry) / risk
+    if rr < MIN_RR - 1e-9:   # 取整把盈亏比压到 1 以下时，TP1 往外挪到正好 1R
+        tp1 = round_to_tick(entry + MIN_RR * risk if long else entry - MIN_RR * risk, tick, up=long)
+        rr = abs(tp1 - entry) / risk
+    if (long and exit_px <= tp1) or (not long and exit_px >= tp1):
+        return None, f"{side}单 TP2 {exit_px} 不在 TP1 {tp1} 外侧（区间太窄）"
+    rr = min(rr, MAX_RR)
+    p = win_prob(rr)
+    e = expectancy_r(p, rr, stop_pct, cw, cl)
+    plan = {"order_type": "区间单", "order_direction": "做多" if long else "做空",
+            "entry_price": entry, "stop_loss_price": stop, "take_profit_price": tp1,
+            "take_profit_price_2": exit_px, "estimated_win_rate": round(p * 100),
+            "trade_confidence": RULE_CONFIDENCE, "rr": round(rr, 3), "stop_pct": round(stop_pct, 5),
+            "expectancy_r": round(e, 3), "tier": "区间", "signal_tf": RANGE_TF, "stance": "区间",
+            "cost_win_pct": round(cw, 6), "cost_loss_pct": round(cl, 6)}
+    if e <= 0:
+        return None, f"{side}单扣成本后期望 {e:+.3f}R 不为正（区间高度不够覆盖手续费）"
+    from pa_agent.util import trade_metrics as tm
+    # 价位校验按限价单做；方程已按挂单成本算过（同 decide 的做法，去掉方程那一条）
+    errs = [x for x in tm.validate_order_trade_metrics(dict(plan, order_type="限价单"),
+                                                       apply_rr_cap_adjustment=False)
+            if "trader equation" not in x]
+    if errs:
+        return None, f"{side}单价位校验不通过：" + "；".join(errs)[:200]
+    return plan, None
+
+
+def decide_range(frame: Any, tick: float | None = None) -> dict:
+    """区间系统（r3.0）：对 5m 已收盘 K 线（bars[0] = K1）判断是不是走出来的交易区间，是的话给出两头的
+    限价单计划（plans 里的 long / short，可能只有一边）。结论 trade / wait / reject。
+    顺序：数据（§1.1）→ 铁丝网（§6.4）→ 强 Always In（在走趋势）→ 区间高度 ≥ 2 ATR → K1 没收在区间外
+    → 上下沿各碰过 2 次 → 两头定价：入场在边缘往里 15%，止损在边缘外 20%，TP1 中线，TP2 对面挂单价
+    （= 反手价）；胜率用同一套 Brooks 经验值，交易者方程按挂单入场的成本算。"""
+    from pa_agent.ai.decision_nodes import (check_preflight_data, judge_always_in, judge_direction,
+                                            judge_momentum_strength)
+    from pa_agent.ai.market_features import compute_simple_market_features
+
+    checks: list = []
+
+    def note(node: str, answer: str, text: str) -> None:
+        checks.append({"node": node, "answer": answer, "note": text[:200]})
+
+    ctx: dict = {}
+
+    def done(outcome: str, reason: str, **extra) -> dict:
+        return {"engine": ENGINE_VERSION, "kind": "range", "stance": "区间", "outcome": outcome,
+                "reason": reason, "checks": checks, "setup": "区间", "plan": None,
+                "plans": extra.pop("plans", {}), "range": extra.pop("range", None),
+                "volume": ctx.get("volume"), **extra}
+
+    pre = check_preflight_data(frame)
+    if not pre.ok:
+        note("1.1", "否", pre.reason)
+        return done("wait", f"数据不足（§1.1）：{pre.reason}")
+    bars = frame.bars
+    ctx["volume"] = volume_state(bars)
+    if len(bars) < RANGE_LOOKBACK + 1:
+        return done("wait", f"K 线不足 {RANGE_LOOKBACK + 1} 根")
+    tick = _tick_of(frame, tick)
+    feats = compute_simple_market_features(frame)
+    if feats.barbwire_candidate:
+        note("6.4", "是", f"铁丝网评分 {feats.barbwire_score:.2f}")
+        return done("wait", "铁丝网（§6.4），观望")
+    f24 = judge_always_in(frame)
+    rs = f24.reason or ""
+    note("2.4", f24.answer, f24.branch or "无")
+    if f24.branch in ("AIL", "AIS") and ("强AIL" in rs or "强AIS" in rs):
+        return done("wait", f"§2.4 强 {f24.branch}：在走趋势，不是区间，不做两头")
+    win = bars[:RANGE_LOOKBACK]
+    hi = max(float(b.high) for b in win)
+    lo = min(float(b.low) for b in win)
+    height = hi - lo
+    mid = (hi + lo) / 2
+    atr = _atr_of(frame)
+    if height <= 0 or not atr:
+        return done("wait", "区间高度或 ATR 算不出")
+    rng = {"high": hi, "low": lo, "height": round(height, 8), "height_pct": round(height / mid, 5),
+           "atr": round(atr, 8), "height_atr": round(height / atr, 2), "bars": RANGE_LOOKBACK}
+    if height < RANGE_MIN_HEIGHT_ATR * atr:
+        return done("wait", f"区间高度只有 {height / atr:.1f} 个 ATR（至少 {RANGE_MIN_HEIGHT_ATR:g}），太窄",
+                    range=rng)
+    k1 = bars[0]
+    prev = win[1:]
+    if float(k1.close) > max(float(b.high) for b in prev) or float(k1.close) < min(float(b.low) for b in prev):
+        return done("wait", "K1 收在前面的区间之外：可能在突破，等它失败或走出来", range=rng)
+    highs, lows = _pivots(win)
+    top = [p for p in highs if p[1] >= hi - RANGE_EDGE_ZONE * height]
+    bottom = [p for p in lows if p[1] <= lo + RANGE_EDGE_ZONE * height]
+    th, tl = _touch_count(top), _touch_count(bottom)
+    # 横盘要走满整个窗口（r3.0 区间看 100 根后加）：上下沿在前半段和后半段都碰过。只在一头碰、另一头后来
+    # 才碰（先碰下沿、后碰上沿）是趋势里的一段——2026-11-29 周日 SOXL 从 35.7 涨到 38.46 就是这样，
+    # 按 100 根的高低点在上沿挂空会一路被打止损（回放看到的）
+    third = len(win) // 3   # r3.1 审查修正：前后各三分之一（原来按一半切，中间一次大摆动也能过关）
+    old_from = len(win) - third
+    spread = {"high_new": any(i < third for i, _ in top), "high_old": any(i >= old_from for i, _ in top),
+              "low_new": any(i < third for i, _ in bottom), "low_old": any(i >= old_from for i, _ in bottom)}
+    rng.update(touches_high=th, touches_low=tl, spread=spread)
+    note("11.3", "是" if min(th, tl) >= RANGE_MIN_TOUCHES else "否",
+         f"区间 {lo:.6g}–{hi:.6g}（{height / mid:.2%}，{height / atr:.1f} ATR），上沿碰 {th} 次、下沿碰 {tl} 次")
+    if th < RANGE_MIN_TOUCHES or tl < RANGE_MIN_TOUCHES:
+        return done("wait", f"区间还没走出来：上沿碰了 {th} 次、下沿碰了 {tl} 次（各需 ≥{RANGE_MIN_TOUCHES}）",
+                    range=rng)
+    if not all(spread.values()):
+        miss = "、".join(n for k, n in (("high_old", "最早三分之一没碰过上沿"), ("high_new", "最近三分之一没碰过上沿"),
+                                       ("low_old", "最早三分之一没碰过下沿"), ("low_new", "最近三分之一没碰过下沿"))
+                         if not spread[k])
+        return done("wait", f"没有横盘走满 {len(win)} 根（{miss}）：更像趋势里的一段，不是区间", range=rng)
+    buy_px = round_to_tick(lo + RANGE_ENTRY_INSET * height, tick, up=False)
+    sell_px = round_to_tick(hi - RANGE_ENTRY_INSET * height, tick, up=True)
+    long_stop = round_to_tick(lo - RANGE_STOP_BUFFER * height, tick, up=False)
+    short_stop = round_to_tick(hi + RANGE_STOP_BUFFER * height, tick, up=True)
+    cw, cl = _costs(0.0)   # 只做挂单入场（maker）：成本就是 trade_metrics 的两侧成本，不加突破单的吃单差额
+    # 不接强推（用户 2026-11-30：挂单要动态调整，不然亏损最大化）：最近几根朝一边冲得猛（§2.3 方向 + §2.5 惯性强），
+    # 那一边的反手单先不挂——Brooks：强突破更可能成功，别去接；冲劲过了下一轮再挂
+    direction, f23 = judge_direction(frame)
+    f25 = judge_momentum_strength(frame, direction=direction)
+    note("2.3", f23.answer, direction)
+    note("2.5", f25.answer, f25.branch or "")
+    push = direction if (f25.answer == "是" and direction in ("bullish", "bearish")) else None
+    # 放量冲边也不接（用户 2026-11-30 定加成交量）：K1 量 ≥ 前 20 根均量 RANGE_PUSH_VOLUME_RATIO 倍，阳线冲上沿、
+    # 阴线冲下沿——放量的突破更可能是真的。只会少做，不会多做
+    vol = ctx["volume"]
+    vol_push = None
+    if vol.get("ratio") is not None and vol["ratio"] >= RANGE_PUSH_VOLUME_RATIO:
+        # 只有冲向那一边才算（r3.1 复审修正：原来不看位置，区间底部一根放量反弹的阳线也会撤掉上沿的空单）：
+        # 放量阳线收在区间上半部 = 冲向上沿，放量阴线收在下半部 = 冲向下沿
+        c, op = float(k1.close), float(k1.open)
+        vol_push = "bullish" if (c > op and c >= mid) else "bearish" if (c < op and c <= mid) else None
+        note("VOL", "是" if vol_push else "否", f"K1 放量 {vol['ratio']:.2f} 倍（{vol_push or '没冲向边缘'}）")
+    vol = dict(vol, ratio=round(vol["ratio"], 2) if vol.get("ratio") is not None else None)
+    ctx["volume"] = vol
+    plans, why = {}, []
+    for long, entry, exit_px, stop in ((True, buy_px, sell_px, long_stop), (False, sell_px, buy_px, short_stop)):
+        if (vol_push == "bullish" and not long) or (vol_push == "bearish" and long):
+            why.append(f"K1 放量 {vol['ratio']:g} 倍{'冲向上沿，先不挂空' if vol_push == 'bullish' else '冲向下沿，先不挂多'}"
+                       "（放量突破更可能成功）")
+            continue
+        if (push == "bullish" and not long) or (push == "bearish" and long):
+            why.append(f"{'多' if push == 'bullish' else '空'}头惯性强（§2.3 {direction}、§2.5 是），"
+                       f"{'上沿先不挂空' if push == 'bullish' else '下沿先不挂多'}（强推不去接）")
+            continue
+        p, w = _range_plan(long, entry, exit_px, mid, stop, tick, float(k1.close), cw, cl)
+        if p:
+            plans["long" if long else "short"] = p
+        else:
+            why.append(w)
+    for side, p in plans.items():
+        note("10.3", "是", f"{side}：{p['entry_price']} 止损 {p['stop_loss_price']} TP1 {p['take_profit_price']}"
+                           f"（{p['rr']}R，胜率 {p['estimated_win_rate']}%，期望 {p['expectancy_r']:+.3f}R）")
+    if not plans:
+        return done("reject", "；".join(why), range=rng)
+    desc = "、".join(f"{'多' if s == 'long' else '空'}单挂 {p['entry_price']}" for s, p in plans.items())
+    return done("trade", f"区间 {lo:.6g}–{hi:.6g}（{height / mid:.2%}，{height / atr:.1f} ATR，上沿碰 {th} 次、"
+                         f"下沿碰 {tl} 次）：{desc}" + (f"（{'；'.join(why)}）" if why else ""),
+                plans=plans, range=rng)

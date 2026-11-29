@@ -92,8 +92,10 @@ def open_orders(inst_id: str):
     for _ in range(2):
         rows = _ok_rows(_okx_json("swap", "orders", "--instId", inst_id))
         if rows is not None:
+            # r3.0：部分成交的挂单也还挂着（剩下的会继续成交），同样要管——原来只认 live，部分成交的单
+            # 既挡不住重复下单、也不会被清过期，区间单部分成交后还会失管、收尾时撤不到
             return [r for r in rows
-                    if (r.get("state") or "live") == "live"]
+                    if (r.get("state") or "live") in ("live", "partially_filled")]
         time.sleep(2)
     return None
 
@@ -143,8 +145,10 @@ def save_state(state: dict):
                           encoding="utf-8")
 
 
-def cancel_stale_orders(inst_id: str, log) -> list[str]:
-    """撤掉过期/偏离的未成交限价单，返回撤掉的 ordId。"""
+def cancel_stale_orders(inst_id: str, log, keep_ids=None) -> list[str]:
+    """撤掉过期/偏离的未成交限价单，返回撤掉的 ordId。
+    keep_ids（r3.0）：区间系统自己管的挂单（按区间重挂、收尾时撤），这里不按年龄和偏离撤。"""
+    keep = {str(x) for x in (keep_ids or ())}
     px_now = live_price(inst_id)
     if px_now is None:
         # 2026-11-28 复查 L3：拿不到现价时本轮只按挂单年龄撤单，不判偏离（dev 会是 0，
@@ -164,6 +168,10 @@ def cancel_stale_orders(inst_id: str, log) -> list[str]:
         ord_id = o.get("ordId") or o.get("ord_id")
         if not ord_id:
             continue
+        if str(ord_id) in keep:
+            continue  # r3.0：区间系统的挂单由它自己管
+        if not is_system_order(o):
+            continue  # r3.0：用户手动挂的单不撤（用户定“防护只管系统单”）
         px = _f(o.get("px"))
         c_time = _f(o.get("cTime"))
         age_min = (time.time() * 1000 - c_time) / 60000 if c_time else 9999
@@ -261,6 +269,9 @@ def attach_missing_oco(inst_id: str, lot_sz: float, log,
     fixed = []
     for p in positions:
         side = p["posSide"]
+        if position_owner(inst_id, p) != "system":
+            log(f"[{inst_id}] {side} 仓不是系统开的（手动单，或这一轮认不出），防护不管。")
+            continue
         side_algos = [a for a in algos if a.get("posSide") == side]
         has_sl = any(_f(a.get("slTriggerPx")) for a in side_algos)
         has_tp = any(_f(a.get("tpTriggerPx")) for a in side_algos) \
@@ -373,7 +384,7 @@ def attach_missing_oco(inst_id: str, lot_sz: float, log,
                     pv.get("placed_at", ""), "%Y-%m-%d %H:%M:%S"))
             except Exception:
                 placed_ts = 0
-            if now_ts - placed_ts > 6 * 3600:
+            if now_ts - placed_ts > 6 * 3600 and not _range_keeps_plan(pv):
                 stale_plans.append(pk)
         if stale_plans:
             for pk in stale_plans:
@@ -383,6 +394,22 @@ def attach_missing_oco(inst_id: str, lot_sz: float, log,
     except Exception:
         pass
     return fixed
+
+
+def _range_keeps_plan(pv: dict) -> bool:
+    """这条下单计划是不是区间系统还挂着或已成交的单的（r3.1 审查修正：区间单周末可能挂好几个小时，
+    计划过 6 小时被清掉后，附带的止损认不出、止盈会按兜底价挂）。读不到区间状态时按不是。"""
+    try:
+        rs = json.loads((BASE / "range_state.json").read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    st = rs.get(pv.get("instId")) if isinstance(rs, dict) else None
+    if not isinstance(st, dict):
+        return False
+    entry = _f(pv.get("entry"))
+    rec = (st.get("orders") or {}).get(pv.get("posSide")) or (st.get("filled") or {}).get(pv.get("posSide")) or {}
+    px = _f(rec.get("px")) or _f(rec.get("entry"))
+    return bool(entry and px and abs(entry - px) <= max(abs(px) * 1e-6, 1e-9))
 
 
 def _matches_recorded_sl(inst_id: str, side: str, sl_px) -> bool:
@@ -401,6 +428,113 @@ def _matches_recorded_sl(inst_id: str, side: str, sl_px) -> bool:
     return False
 
 
+# ── 系统单 / 手动单（2026-11-30 r3.0，用户定“防护只管系统单，不碰我手动单”）────────────────────────────
+# okx-trade-cli 给它下的每张单（普通单、算法单）都带 tag=CLI（CLI 源码 buildLoadProfileOptions 的 sourceTag），
+# 用户在 OKX App 里下的单不带。挂单按 tag 认；仓位按开仓成交的 tag 认（成交记录里也有 tag）；系统确认自己的
+# 触发单 / 区间单成交时还会记进 state 的 owned（触发单触发后交易所下的那张单不一定带 tag）；成交记录里看不到
+# 这笔仓（太久远或查询失败）时按下单计划认。认不出是系统的，一律当手动单不碰。
+SYSTEM_TAG = "CLI"
+_FILLS_CACHE: dict = {}
+
+
+def is_system_order(o: dict) -> bool:
+    """挂单 / 算法单是不是系统下的：tag=CLI 是；tag 是别的（含空字符串）就是手动；没有 tag 字段按系统（兼容）。"""
+    tag = (o or {}).get("tag")
+    return tag is None or tag == SYSTEM_TAG
+
+
+def _recent_fills(inst_id: str):
+    """该标的最近的成交（OKX 默认近 3 天、最多 100 条），每个周期进程只查一次；查询失败返回 None。"""
+    if inst_id not in _FILLS_CACHE:
+        _FILLS_CACHE[inst_id] = _ok_rows(_okx_json("swap", "fills", "--instId", inst_id))
+    return _FILLS_CACHE[inst_id]
+
+
+def mark_owned(inst_id: str, side: str, c_time, source: str):
+    """记下“这笔仓是系统开的”（周期确认自己的触发单 / 区间单成交时调用），按开仓时间认仓位。"""
+    state = load_state()
+    owned = state.get("owned") or {}
+    owned[f"{inst_id}|{side}"] = {"cTime": _f(c_time), "source": source,
+                                  "at": time.strftime("%Y-%m-%d %H:%M:%S")}
+    state["owned"] = owned
+    save_state(state)
+
+
+def mark_mixed(inst_id: str, side: str, c_time):
+    """记下“这笔仓混了手动单”（系统的区间单成交并进了用户同方向的手动仓，r3.1 复审修正）：防护按手动单处理，
+    一律不碰（系统那部分有下单时附带的止损兜着）。按开仓时间认仓位。"""
+    state = load_state()
+    mixed = state.get("mixed") or {}
+    mixed[f"{inst_id}|{side}"] = {"cTime": _f(c_time), "at": time.strftime("%Y-%m-%d %H:%M:%S")}
+    state["mixed"] = mixed
+    save_state(state)
+
+
+def _range_unresolved(inst_id: str, side) -> bool:
+    """区间系统在这个方向还挂着单、却没有认领成交（r3.1 最后确认修正）：这时这个方向的仓是谁的还没判断完
+    （区间单刚成交、查不到最新成交量要等下一轮，或者是用户的手动单），防护这一轮不碰。读不到区间状态时按否。"""
+    try:
+        rs = json.loads((BASE / "range_state.json").read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    st = rs.get(inst_id) if isinstance(rs, dict) else None
+    if not isinstance(st, dict):
+        return False
+    return side in (st.get("orders") or {}) and side not in (st.get("filled") or {})
+
+
+def _plan_matches(inst_id: str, side: str, avg_px) -> bool:
+    """有没有系统下单时记的计划对得上这笔仓（入场价离均价 0.5% 内，同 attach_missing_oco 取计划的规则）。"""
+    if not avg_px:
+        return False
+    for pv in (load_state().get("plans") or {}).values():
+        if isinstance(pv, dict) and pv.get("instId") == inst_id and pv.get("posSide") == side:
+            e = _f(pv.get("entry"))
+            if e and abs(e - avg_px) / avg_px <= 0.005:
+                return True
+    return False
+
+
+def _ours_algo(a: dict, inst_id: str, side) -> bool:
+    """算法单是不是系统的：tag=CLI（或没有 tag 字段），或者止损价就是系统下单计划的止损（交易所按 attachAlgoOrds
+    建的附带止损不一定带 tag）。用户自己挂的止损止盈两样都不满足。"""
+    if is_system_order(a):
+        return True
+    return bool(_f(a.get("slTriggerPx"))) and _matches_recorded_sl(inst_id, side, a.get("slTriggerPx"))
+
+
+def position_owner(inst_id: str, p: dict) -> str:
+    """这笔仓是谁开的：\"system\" / \"manual\" / \"unknown\"。顺序：周期记的 owned（开仓时间对得上）→ 开仓成交的
+    tag（有 CLI 就是系统；全是别的 tag 就是手动）→ 成交记录里看不到这笔仓（太久远）时按下单计划。
+    成交记录查询失败返回 unknown：防护这一轮对它什么都不做，下一轮再判断（r3.1 审查修正：原来退回按计划认，
+    会把价位贴着系统计划的手动仓认成系统仓）。"""
+    side = p.get("posSide")
+    c_time = _f(p.get("cTime"))
+    state = load_state()
+    mix = (state.get("mixed") or {}).get(f"{inst_id}|{side}") or {}
+    if c_time and _f(mix.get("cTime")) and abs(_f(mix.get("cTime")) - c_time) <= 5000:
+        return "manual"   # 混了手动单的仓：按手动单处理，不碰（r3.1 复审修正）
+    if _range_unresolved(inst_id, side):
+        return "unknown"   # 区间系统在这个方向有单、还没认领成交：这一轮不碰（可能混了手动单，等区间系统先判断）
+    rec = (state.get("owned") or {}).get(f"{inst_id}|{side}") or {}
+    if c_time and _f(rec.get("cTime")) and abs(_f(rec.get("cTime")) - c_time) <= 5000:
+        return "system"
+    fills = _recent_fills(inst_id)
+    if fills is None:
+        return "unknown"
+    if fills:
+        open_side = "buy" if side == "long" else "sell"
+        opening = [f for f in fills if isinstance(f, dict) and f.get("posSide") == side
+                   and f.get("instId", inst_id) == inst_id
+                   and f.get("side") == open_side
+                   and (not c_time or (_f(f.get("ts")) or 0) >= c_time - 2000)]
+        if any(f.get("tag") == SYSTEM_TAG for f in opening):
+            return "system"
+        if any(isinstance(f.get("tag"), str) for f in opening):
+            return "manual"
+    return "system" if _plan_matches(inst_id, side, _f(p.get("avgPx"))) else "manual"
+
+
 def reconcile_algos(inst_id: str, log, lot_sz: float | None = None):
     """每轮对账：撤掉没有对应持仓的算法单；止损单和止盈单的张数跟随当前持仓张数。
     （TP1 成交一半后，止损单要从全仓改成剩余张数，否则触发时可能因超仓被拒；
@@ -414,6 +548,8 @@ def reconcile_algos(inst_id: str, log, lot_sz: float | None = None):
         log(f"[{inst_id}] 查持仓失败，跳过本轮保护单对账。")
         return
     positions = {p["posSide"]: p for p in pos_list}
+    # r3.0：用户手动开的仓整个方向都不管——止盈止损不撤、不改张数（哪怕是以前系统补挂的）
+    manual_sides = {s for s, p in positions.items() if position_owner(inst_id, p) != "system"}   # 含认不出的
     algos = active_algos(inst_id)
     if algos is None:
         log(f"[{inst_id}] 查算法单失败，跳过本轮保护单对账。")
@@ -427,6 +563,8 @@ def reconcile_algos(inst_id: str, log, lot_sz: float | None = None):
     if orders_all is not None:
         for side_any in ("long", "short"):
             for o in tp_limit_orders(orders_all, side_any):
+                if side_any in manual_sides or not is_system_order(o):
+                    continue   # r3.0：手动仓的止盈、用户自己挂的单不碰
                 why = None
                 if side_any not in positions:
                     why = f"{side_any} 已无持仓"
@@ -443,6 +581,10 @@ def reconcile_algos(inst_id: str, log, lot_sz: float | None = None):
                         log(f"[{inst_id}] 撤孤儿止盈挂单失败 {o.get('ordId')}：{out[-200:]}")
     for a in algos:
         side = a.get("posSide")
+        if side in manual_sides:
+            continue   # r3.0：手动仓上的保护单不碰
+        if side not in positions and not _ours_algo(a, inst_id, side):
+            continue   # r3.0：用户自己挂的算法单（没有对应仓位）也不碰
         if side not in positions:
             # 2026-11-28 06:15 修复：algo cancel 必须用 --instId 旗标，
             # 位置参数会被忽略，OKX 报 50014，导致平仓后 TP1/TP2 孤儿单撤不掉。
@@ -470,12 +612,14 @@ def reconcile_algos(inst_id: str, log, lot_sz: float | None = None):
             else:
                 log(f"[{inst_id}] 撤旧仓保护单失败 {a.get('algoId')}：{out[-200:]}")
     for side, p in positions.items():
+        if side in manual_sides:
+            continue
         algos_now = active_algos(inst_id)
         if algos_now is None:
             log(f"[{inst_id}] 查算法单失败，跳过止损张数跟随。")
             return
         for a in [x for x in algos_now
-                  if x.get("posSide") == side and _f(x.get("slTriggerPx"))]:
+                  if x.get("posSide") == side and _f(x.get("slTriggerPx")) and _ours_algo(x, inst_id, side)]:
             cur = _f(a.get("sz")) or 0
             if abs(cur - p["pos"]) > 1e-9:
                 # 同上：algo amend 也必须用 --instId 旗标（2026-11-28 06:15 修复）。
@@ -492,9 +636,10 @@ def reconcile_algos(inst_id: str, log, lot_sz: float | None = None):
         lim = []
         if orders_all is not None and lot_sz:
             lim = [o for o in tp_limit_orders(orders_all, side)
-                   if str(o.get("ordId")) not in cancelled_ids]
+                   if str(o.get("ordId")) not in cancelled_ids and is_system_order(o)]
         if lim:
-            tp_algos = [x for x in algos_now if x.get("posSide") == side and _f(x.get("tpTriggerPx"))]
+            tp_algos = [x for x in algos_now if x.get("posSide") == side and _f(x.get("tpTriggerPx"))
+                        and is_system_order(x)]
             remaining = sum(max(0.0, (_f(o.get("sz")) or 0) - (_f(o.get("accFillSz")) or 0)) for o in lim) \
                 + sum(_f(x.get("sz")) or 0 for x in tp_algos)
             if abs(remaining - p["pos"]) > max(lot_sz * 0.5, 1e-9):
@@ -523,7 +668,7 @@ def reconcile_algos(inst_id: str, log, lot_sz: float | None = None):
             from pa_agent_bridge_live_soxl import split_tp as _split_tp
             tp_list = sorted(
                 [x for x in algos_now
-                 if x.get("posSide") == side and _f(x.get("tpTriggerPx"))],
+                 if x.get("posSide") == side and _f(x.get("tpTriggerPx")) and is_system_order(x)],
                 key=lambda a: _f(a.get("tpTriggerPx")),
                 reverse=(side == "short"))  # TP1 在前（离入场近的价格）
             if len(tp_list) >= 2:
@@ -561,7 +706,7 @@ def reconcile_algos(inst_id: str, log, lot_sz: float | None = None):
         for side, p in positions.items():
             key = f"{inst_id}|{side}"
             rec = saved.get(key)
-            if not rec:
+            if not rec or side in manual_sides:
                 continue
             rec_entry = _f(rec.get("entry"))
             if rec_entry and p["avgPx"] and abs(rec_entry - p["avgPx"]) / p["avgPx"] > 0.02:
@@ -616,6 +761,8 @@ def move_sl_to_breakeven(inst_id: str, log):
         rec = saved.get(key)
         if not rec or rec.get("breakeven"):
             continue
+        if position_owner(inst_id, p) != "system":
+            continue   # r3.0：手动仓不管
         # state 记录属于上一笔单时不可信：入场价对不上当前均价（2% 外）就跳过，
         # 否则会拿旧仓的张数误判 TP1 是否成交——2026-11-28 复查发现。
         rec_entry = _f(rec.get("entry"))
@@ -649,7 +796,7 @@ def move_sl_to_breakeven(inst_id: str, log):
         if algos_now is None:
             continue  # 查不到算法单，不知道止损单在哪，不动
         sl_algos = [a for a in algos_now
-                    if a.get("posSide") == side and _f(a.get("slTriggerPx"))]
+                    if a.get("posSide") == side and _f(a.get("slTriggerPx")) and _ours_algo(a, inst_id, side)]
         if not sl_algos:
             continue
         a = sl_algos[0]
@@ -688,6 +835,8 @@ def close_stale_positions(inst_id: str, log):
     for p in positions:
         side = p["posSide"]
         key = f"{inst_id}|{side}"
+        if position_owner(inst_id, p) != "system":
+            continue   # r3.0：手动仓不管（不做时间止损）
         rec = saved.get(key) or {}
         # state 记录属于上一笔单时不可信：入场价对不上当前均价（2% 外）就不用
         # 它的张数和时间，否则会误判 TP1 是否成交、误算持仓年龄。
@@ -753,15 +902,20 @@ def recent_losing_closes(inst_id: str, hours: int = 2) -> int | None:
     return n
 
 
-def breaker_tripped(inst_ids: list[str], log) -> bool:
-    """每日熔断：今天已实现盈亏 <= -DAILY_LOSS_LIMIT 时返回 True，当天不再开新仓。
-    查不到记录时按熔断处理（保守停新仓），绝不能当成没亏过。"""
+def breaker_status(inst_ids: list[str], log) -> str:
+    """每日熔断（r3.1 起分三种）：\"tripped\" 今天已实现盈亏 <= -DAILY_LOSS_LIMIT，当天不再开新仓；
+    \"unknown\" 查不到平仓记录，保守处理本轮不开新仓（绝不能当成没亏过）；\"ok\" 正常。"""
     pnl = daily_realized_pnl(inst_ids)
     if pnl is None:
         log("熔断检查失败（查不到平仓记录），保守处理：本轮不开新仓。")
-        return True
+        return "unknown"
     log(f"今日已实现盈亏 {pnl:+.2f} USDT（熔断线 -{DAILY_LOSS_LIMIT:.0f}）")
     if pnl <= -DAILY_LOSS_LIMIT:
         log(f"熔断触发：今日已亏 {abs(pnl):.2f} USDT，今天不再开新仓。")
-        return True
-    return False
+        return "tripped"
+    return "ok"
+
+
+def breaker_tripped(inst_ids: list[str], log) -> bool:
+    """兼容旧调用：查不到记录也按熔断（不开新仓）。"""
+    return breaker_status(inst_ids, log) != "ok"

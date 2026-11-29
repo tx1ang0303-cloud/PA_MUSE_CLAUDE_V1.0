@@ -183,6 +183,9 @@ def _wire(monkeypatch, tg, positions, orders, algos, price=100.0):
             return algos
         if args[:2] == ("market", "ticker"):
             return [{"last": str(price)}]
+        if args[:2] == ("swap", "fills"):   # r3.0：这些都是系统开的仓（开仓成交带 tag=CLI）
+            return [{"posSide": p["posSide"], "side": "buy" if p["posSide"] == "long" else "sell",
+                     "tag": "CLI", "ts": p.get("cTime") or "0"} for p in positions]
         return None
 
     def okx(*args, timeout=60):

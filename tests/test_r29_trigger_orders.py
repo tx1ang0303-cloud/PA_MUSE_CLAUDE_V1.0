@@ -210,6 +210,8 @@ def test_reconcile_keeps_attached_sl_matching_plan(monkeypatch, tmp_path):
             return algos
         if args[:2] == ("swap", "orders"):
             return []
+        if args[:2] == ("swap", "fills"):   # r3.1：系统开的仓（开仓成交带 tag=CLI）
+            return [{"posSide": "long", "side": "buy", "tag": "CLI", "ts": "2000"}]
         return None
     calls = []
     monkeypatch.setattr(tg, "_okx_json", okx_json)

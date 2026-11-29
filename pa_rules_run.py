@@ -6,6 +6,7 @@ brooks_rules.decide → 写 JSON。不调用模型、不花 token、不下单；
           [--trend-timeframe 1d] --out rules_out/crypto.json SYMBOL:TICK [SYMBOL:TICK ...]
   币：  --timeframe 1h --early-timeframe 15m --stance 均衡        （均线用 1H 自己的收盘价）
   股票：--timeframe 15m --stance 均衡 --trend-timeframe 1d          （均线用日线）
+  区间：--range --timeframe 5m                                       （r3.0 股票区间系统，两头挂单）
 """
 from __future__ import annotations
 
@@ -69,6 +70,27 @@ def run(symbols, timeframe: str = "15m", bars: int = 100, fetch=None, early_time
     return out
 
 
+def run_range(symbols, timeframe: str = "5m", bars: int = 160, fetch=None) -> list:
+    """区间系统（r3.0）：每个标的跑 brooks_rules.decide_range，结论里 plans 有两头的挂单计划。"""
+    fetch = fetch or (lambda sym, tf: pa_headless_run.fetch_frame(sym, tf, bars, "okx")[0])
+    out = []
+    for spec in symbols:
+        sym, _, tick = str(spec).partition(":")
+        t0 = time.time()
+        try:
+            frame = fetch(sym, timeframe)
+            res = brooks_rules.decide_range(frame, float(tick) if tick else None)
+            res["k1_ts"] = frame.bars[0].ts_open
+            res["k1_close"] = frame.bars[0].close
+        except Exception as e:   # 单个标的出错不影响其他标的
+            res = {"engine": brooks_rules.ENGINE_VERSION, "kind": "range", "stance": "区间",
+                   "outcome": "error", "reason": f"{type(e).__name__}: {e}"[:300], "checks": [],
+                   "setup": None, "plan": None, "plans": {}, "range": None}
+        res.update({"symbol": sym, "timeframe": timeframe, "elapsed_s": round(time.time() - t0, 2)})
+        out.append(res)
+    return out
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Brooks 规则引擎（不调用模型、不下单）")
     ap.add_argument("symbols", nargs="+", help="SYMBOL:TICK，例如 BTC:0.1")
@@ -76,10 +98,14 @@ def main(argv=None) -> int:
     ap.add_argument("--early-timeframe", default="")
     ap.add_argument("--stance", default=brooks_rules.DEFAULT_STANCE, choices=list(brooks_rules.STANCES))
     ap.add_argument("--trend-timeframe", default="")
+    ap.add_argument("--range", action="store_true", help="区间系统（r3.0）：两头挂单的区间判断")
     ap.add_argument("--out", required=True)
     args = ap.parse_args(argv)
-    results = run(args.symbols, args.timeframe, early_timeframe=args.early_timeframe or None,
-                  stance=args.stance, trend_timeframe=args.trend_timeframe or None)
+    if args.range:
+        results = run_range(args.symbols, args.timeframe)
+    else:
+        results = run(args.symbols, args.timeframe, early_timeframe=args.early_timeframe or None,
+                      stance=args.stance, trend_timeframe=args.trend_timeframe or None)
     p = Path(args.out)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(results, ensure_ascii=False, indent=1), encoding="utf-8")

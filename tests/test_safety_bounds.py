@@ -117,3 +117,32 @@ def test_tunable_parameters_within_bounds():
     assert WIN_COST_RANGE[0] <= tm.COST_WIN_PCT <= WIN_COST_RANGE[1]
     assert tm.COST_WIN_PCT <= tm.COST_LOSS_PCT
     assert tm.MIN_STOP_DISTANCE_PCT == cycle.MIN_RISK_PCT
+
+
+# r3.0（用户 2026-11-30 定“r3.0 按你的意思修改”）：股票合约区间系统——四分之一仓、最多 3 个标的、
+# 只在正股不交易的时段（盘前 04:00 到盘后 20:00 美东之外）、离正股开始交易 60 分钟停挂新单、15 分钟平仓
+LOCKED_R30_CYCLE = {"RANGE_MARGIN_FACTOR": 0.25, "RANGE_MAX_SYMBOLS": 3,
+                    "RANGE_REPRICE_FRAC": 0.1, "RANGE_REFRESH_TIMEOUT_MIN": 30,
+                    # r3.1（用户 2026-11-30 定“用户选了一个标的自行操作，系统就不再做这个标的”）
+                    "MANUAL_COOLDOWN_MIN": 30,
+                    "RANGE_NO_NEW_BEFORE_MIN": 60, "RANGE_FLAT_BEFORE_MIN": 15,
+                    "RANGE_UNDERLYING_START": (4, 0), "RANGE_UNDERLYING_END": (20, 0),
+                    "RANGE_UNDERLYING_END_EARLY": (17, 0), "RANGE_COOLDOWN_HOURS": 2,
+                    "RANGE_TIMEFRAME": "5m", "RANGE_TIER_LABEL": "股-区间",
+                    # r3.1（用户 2026-11-30 定“直接做到r3.1”）：币也跑区间系统（24 小时）
+                    "RANGE_CRYPTO_TIER_LABEL": "币-区间"}
+LOCKED_R30_ENGINE = {"RANGE_LOOKBACK": 100, "RANGE_MIN_TOUCHES": 2, "RANGE_EDGE_ZONE": 0.25,
+                     "RANGE_TOUCH_GAP": 3, "RANGE_MIN_HEIGHT_ATR": 2.0, "RANGE_ENTRY_INSET": 0.15,
+                     "RANGE_STOP_BUFFER": 0.20, "RANGE_TF": "5m",
+                     # r3.1（用户 2026-11-30 定“把成交量先加上”）：放量冲边不接
+                     "RANGE_PUSH_VOLUME_RATIO": 2.0, "VOLUME_AVG_BARS": 20}
+
+
+def test_locked_range_system():
+    # 区间系统的开关可以随时关（False 是更保守的方向，紧急停不必改锁）；打开它是用户 2026-11-30 批准的状态
+    assert cycle.RANGE_ENABLED in (True, False) and cycle.RANGE_CRYPTO_ENABLED in (True, False)
+    for k, v in LOCKED_R30_CYCLE.items():
+        assert getattr(cycle, k) == v, f"{k} 是锁定参数，改动需要用户批准"
+    engine = _consts("brooks_rules.py")
+    for k, v in LOCKED_R30_ENGINE.items():
+        assert engine.get(k) == v, f"brooks_rules.{k} 是锁定参数，改动需要用户批准"

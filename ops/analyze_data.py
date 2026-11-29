@@ -77,6 +77,12 @@ FUNNEL = [
     ("规则运行失败", r"\[规则\] (\S+ )?(运行失败|读结果失败|运行异常|执行异常)"),
     ("股票收盘前平仓", r"收盘前平仓：\S+ 仓"),
     ("股票收盘前不开新仓", r"收盘前 1 小时不开新仓"),
+    ("区间挂单", r"\[区间\] 已挂"),                       # r3.0 股票区间系统
+    ("区间成交", r"\[区间\] \S单成交"),
+    ("区间反手", r"\[区间\] 反手"),
+    ("区间收尾平仓", r"\[区间\] 收尾平仓"),
+    ("区间不做（非区间系统的仓/单、冷却）", r"不做区间|多半是真突破打了止损），先停"),
+    ("区间运行失败", r"\[区间\] \S*?(运行失败|读结果失败|运行异常|管理异常|登记异常|挂单异常|撤单异常)"),
     ("okx CLI 重装", r"okx CLI 缺失"),
     ("异常", r"Traceback|异常："),
 ]
@@ -568,8 +574,13 @@ def link_journal(positions: list, journal: list, stale_minutes: float) -> dict:
         best = None
         for j in rows:
             e = _f(j["epoch"])
+            window = 72 * 3600 if j.get("entry_mode") == "range" else (stale_minutes + 10) * 60   # r3.1
+            if j.get("entry_mode") == "range":   # 区间单是只做挂单，成交价就是挂单价：对不上的（比如手动单）不算
+                je, op = _f(j.get("entry")), _f(p.get("openAvgPx"))
+                if not je or not op or abs(op - je) > je * 0.001:
+                    continue
             if j.get("inst") == p.get("instId") and j.get("side") == side \
-                    and e - 300 <= ct <= e + (stale_minutes + 10) * 60:
+                    and e - 300 <= ct <= e + window:
                 if best is None or e > _f(best["epoch"]):
                     best = j
         if best is not None:
@@ -692,8 +703,22 @@ def replay_stop_entry(plan: dict, start_ms: float, bars: list, cost_win_pct: flo
     return {"result": "到时平仓", "r": round(move / risk - entry * cost_loss_pct / risk, 3)}
 
 
+def range_stats(rows: list) -> dict:
+    """区间系统的记录（r3.0，system=stocks_range）：结论分布、不做的主要原因、给出过的区间个数。
+    区间单是限价挂单，不能按突破单回放；实盘表现看执行记录对上的平仓（Tier「股-区间」，见 T10）。"""
+    outcomes = Counter(str(r.get("outcome")) for r in rows)
+    reasons = Counter(re.sub(r"-?\d+(?:\.\d+)?", "N", str(r.get("reason") or ""))[:60]
+                      for r in rows if r.get("outcome") in ("wait", "reject"))
+    ranges = {(r.get("inst"), (r.get("range") or {}).get("high"), (r.get("range") or {}).get("low"))
+              for r in rows if r.get("outcome") == "trade"}
+    return {"n": len(rows), "outcomes": dict(outcomes), "top_reasons": dict(reasons.most_common(6)),
+            "ranges": len(ranges)}
+
+
 def rules_stats(rows: list, candles: dict, consts: dict) -> dict:
-    """规则引擎影子记录（r2.6）：结论分布、不做的原因、本来会下的单按突破单回放。"""
+    """规则引擎影子记录（r2.6）：结论分布、不做的原因、本来会下的单按突破单回放。
+    r3.0 起区间系统的记录（system=stocks_range）不在这里算，见 range_stats。"""
+    rows = [r for r in rows if r.get("system") not in ("stocks_range", "crypto_range")]
     extra = 0.0003   # 突破单入场是吃单：两侧成本各加 0.03%（与 brooks_rules 一致）
     cw = (consts.get("COST_WIN_PCT") or 0.001) + extra
     cl = (consts.get("COST_LOSS_PCT") or 0.001) + extra
@@ -852,8 +877,13 @@ def triggers(m: dict, consts: dict, cur: str) -> list:
 
     # T10（r2.6.1；r2.7 起币、股票分开算）规则单实盘止损线：按执行记录对上的平仓，Tier「币-*」「股-*」
     tiers = m["positions_all"].get("by_tier") or {}
-    for label, name in (("币", "币系统"), ("股", "股票系统")):
-        parts = [v for k, v in tiers.items() if k.startswith(label + "-") or (label == "币" and k == "规则")]
+    # r3.0：股票区间系统（Tier「股-区间」）单独算，不和股票顺势系统混在一起
+    groups = (("币系统", lambda k: (k.startswith("币-") and k != "币-区间") or k == "规则"),
+              ("股票系统", lambda k: k.startswith("股-") and k != "股-区间"),
+              ("股票区间系统", lambda k: k == "股-区间"),
+              ("币区间系统", lambda k: k == "币-区间"))   # r3.1
+    for name, match in groups:
+        parts = [v for k, v in tiers.items() if match(k)]
         n = sum(v["n"] for v in parts)
         realized = round(sum(v["realized"] for v in parts), 4)
         mean_r = (sum(v["net_r_mean"] * v["n"] for v in parts) / n) if n else 0.0
@@ -969,6 +999,8 @@ def analyze(data_root, repo=None, now=None) -> dict:
                     "linked_positions": len(links)},
         "shadow": shadow_stats(data["shadow"], data["candles"], consts),
         "rules": rules_stats(data["rules"], data["candles"], consts),
+        "rules_range": range_stats([r for r in data["rules"] if r.get("system") == "stocks_range"]),
+        "rules_range_crypto": range_stats([r for r in data["rules"] if r.get("system") == "crypto_range"]),
         "atr_by_bucket_current": atr_outcomes(cur_log),
     }
     metrics["triggers"] = triggers(metrics, consts, cur)
@@ -1085,6 +1117,13 @@ def render(m: dict) -> str:
                  + (f"；平均净 {ru['net_r']['mean']:+.2f}R" if ru["net_r"].get("n") else ""))
         if ru.get("top_reasons"):
             L.append("- 规则不做的主要原因：" + "；".join(f"{k}（{v}）" for k, v in ru["top_reasons"].items()))
+    for key, name in (("rules_range", "股票区间系统"), ("rules_range_crypto", "币区间系统")):   # r3.1
+        rr = m.get(key) or {}
+        if rr.get("n"):
+            L.append(f"- {name}记录 {rr['n']} 条：" + "，".join(f"{k} {v}" for k, v in rr["outcomes"].items())
+                     + f"；给出过 {rr['ranges']} 个区间")
+            if rr.get("top_reasons"):
+                L.append(f"- {name}不做的主要原因：" + "；".join(f"{k}（{v}）" for k, v in rr["top_reasons"].items()))
     if m.get("atr_by_bucket_current"):
         L.append("- 当前版本按 15m 波动分档：" + "；".join(
             f"{k}：PA {v.get('PA', 0)}（trade {v.get('trade', 0)}），预筛跳过 {v.get('预筛跳过', 0)}"
