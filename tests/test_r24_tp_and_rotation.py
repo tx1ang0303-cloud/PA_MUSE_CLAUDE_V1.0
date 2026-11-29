@@ -148,7 +148,7 @@ def test_place_protection_stop_first(monkeypatch):
     monkeypatch.setattr(bridge, "query_rows", f.query)
     ok, method = bridge.place_protection("SOL-USDT-SWAP", "short", 20.0, 70.8, 70.3, 70.1, 0.01,
                                          execute=True, tick_sz=0.01)
-    assert ok and method.startswith("止损条件单 + 止盈 限价")
+    assert ok and method.startswith("止损条件单 1 段 + 止盈 限价")   # r3.2 起写明止损几段
     assert _kinds(f) == ["sl_algo", "limit", "limit"]
     assert f.algos[0]["sz"] == "20.0"
 

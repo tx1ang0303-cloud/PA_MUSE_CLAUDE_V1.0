@@ -1105,6 +1105,8 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
         "stop": dec.get("stop_loss_price"),
         "tp1": dec.get("take_profit_price"),
         "tp2": dec.get("take_profit_price_2"),
+        "tp3": dec.get("take_profit_price_3"),        # r3.2 分段止盈 / 止损
+        "stages": dec.get("stop_stages") or [],
         "confidence": dec.get("trade_confidence"),
         "margin": new_margin,
         "lev_mult": round(lev_mult, 3),
@@ -1426,6 +1428,7 @@ def _rule_order_context(sym, st, order_type):
     dec = {"order_type": order_type, "order_direction": "做多" if is_long else "做空",
            "entry_price": st["entry"], "stop_loss_price": st["stop"],
            "take_profit_price": st["tp1"], "take_profit_price_2": st["tp2"],
+           "take_profit_price_3": st.get("tp3"), "stop_stages": st.get("stages") or [],   # r3.2 分段
            "trade_confidence": st.get("confidence") or 60, "estimated_win_rate": st.get("win")}
     dec_path = BASE / f"headless_out_{sym['symbol'].lower()}_rules" / "decision_summary.json"
     try:
@@ -1516,6 +1519,7 @@ def register_rule_setups(results, now=None):
             "side": "long" if plan.get("order_direction") == "做多" else "short",
             "entry": plan.get("entry_price"), "stop": plan.get("stop_loss_price"),
             "tp1": plan.get("take_profit_price"), "tp2": plan.get("take_profit_price_2"),
+            "tp3": plan.get("take_profit_price_3"), "stages": plan.get("stop_stages") or [],   # r3.2 分段
             "win": plan.get("estimated_win_rate"), "confidence": plan.get("trade_confidence"),
             "cost_win_pct": plan.get("cost_win_pct") or 0.0008,
             "cost_loss_pct": plan.get("cost_loss_pct") or 0.0012,
@@ -1928,6 +1932,7 @@ def _range_decision_file(sym, plan):
     dec = {"order_type": "区间单", "order_direction": plan["order_direction"],
            "entry_price": plan["entry_price"], "stop_loss_price": plan["stop_loss_price"],
            "take_profit_price": plan["take_profit_price"], "take_profit_price_2": plan.get("take_profit_price_2"),
+           "take_profit_price_3": plan.get("take_profit_price_3"), "stop_stages": plan.get("stop_stages") or [],
            "trade_confidence": plan.get("trade_confidence") or 60, "estimated_win_rate": plan.get("estimated_win_rate")}
     dec_path = BASE / f"headless_out_{sym['symbol'].lower()}_range" / "decision_summary.json"
     try:
@@ -2538,9 +2543,9 @@ def main():
         except Exception as e:
             log(f"[{s['inst']}] 保护单对账异常：{e}")
         try:
-            trade_guard.move_sl_to_breakeven(s["inst"], log)
+            trade_guard.protect_profits(s["inst"], log)   # r3.2：TP1 后保本、TP2 后止损移到 TP1
         except Exception as e:
-            log(f"[{s['inst']}] 保本移动异常：{e}")
+            log(f"[{s['inst']}] 止盈后移止损异常：{e}")
         try:
             trade_guard.close_stale_positions(s["inst"], log)
         except Exception as e:

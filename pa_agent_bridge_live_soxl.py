@@ -234,18 +234,43 @@ def size_from_margin(margin_usdt: float, lever: int, price: float,
     return floor_lot(margin_usdt * lever / price / ct_val, lot_sz)
 
 
+def stage_sizes(sz: float, n: int, lot_sz: float) -> list:
+    """把 sz 平分成 n 段（r3.2 分段止损 / 止盈）：前 n-1 段各一份（按 lot 向下取整），最后一段拿余数；
+    张数分不出 n 段时减段（最少一段）。"""
+    n = max(1, int(n))
+    while n > 1:
+        part = floor_lot(sz / n, lot_sz)
+        if part > 0:
+            return [part] * (n - 1) + [round(sz - part * (n - 1), 8)]
+        n -= 1
+    return [sz]
+
+
+def split_tps(sz: float, tps, lot_sz: float):
+    """止盈分批（r3.2）：几个止盈价（离入场价由近到远，None 跳过）平分张数，最远那段拿余数；张数分不出那么多段时
+    只用离入场价近的几个。返回 [(price, sz), ...]。"""
+    prices = [p for p in (tps or []) if p]
+    if not prices:
+        return []
+    sizes = stage_sizes(sz, len(prices), lot_sz)
+    return list(zip(prices[:len(sizes)], sizes))
+
+
 def split_tp(sz: float, tp1: float, tp2, lot_sz: float):
-    """止盈分批：TP1 平一半，TP2 平剩下一半。返回 [(price, sz), ...]。"""
-    if tp2 is None:
-        return [(tp1, sz)]
-    half = floor_lot(sz / 2.0, lot_sz)
-    if half <= 0:
-        return [(tp1, sz)]
-    return [(tp1, half), (tp2, round(sz - half, 8))]
+    """止盈分批（两段的旧接口，r2.4）：TP1 平一半，TP2 平剩下一半。返回 [(price, sz), ...]。"""
+    return split_tps(sz, [tp1, tp2], lot_sz)
 
 
-def build_fallback_cmds(inst_id: str, pos_side: str, sl: float, tp_levels):
-    """分批挂单被拒时的退路：TP1 / TP2 / SL 各一张条件单。"""
+def sl_legs(sl: float, stages, sz: float, lot_sz: float) -> list:
+    """分段止损（r3.2，碰价就平）：[(价, 张数), …]，前两段（离入场价近的在前）在前、结构止损 sl 在最后，平分张数、
+    结构止损拿余数；张数分不出那么多段时只留离入场价近的内段（结构止损总在）。stages 为空就是原来的一张止损。"""
+    inner = [p for p in (stages or []) if p]
+    sizes = stage_sizes(sz, len(inner) + 1, lot_sz)
+    return list(zip(inner[:len(sizes) - 1] + [sl], sizes))
+
+
+def build_fallback_cmds(inst_id: str, pos_side: str, sl: float, tp_levels, legs=None):
+    """分批挂单被拒时的退路：每段止盈、每段止损各一张条件单（legs 不给时止损是一张，张数 = 止盈合计）。"""
     is_long = pos_side == "long"
     side = "sell" if is_long else "buy"
     cmds = []
@@ -256,11 +281,12 @@ def build_fallback_cmds(inst_id: str, pos_side: str, sl: float, tp_levels):
                      "--sz", str(s), "--tdMode", "isolated", "--reduceOnly",
                      "--tpTriggerPx", str(px), "--tpOrdPx=-1"])
     total = round(sum(s for _, s in tp_levels), 8)
-    cmds.append(["okx", "--profile", "live", "swap", "algo", "place",
-                 "--instId", inst_id, "--side", side,
-                 "--posSide", pos_side, "--ordType", "conditional",
-                 "--sz", str(total), "--tdMode", "isolated", "--reduceOnly",
-                 "--slTriggerPx", str(sl), "--slOrdPx=-1", f"--slTriggerPxType={trigger_px_type(inst_id)}"])
+    for px, s in (legs or [(sl, total)]):
+        cmds.append(["okx", "--profile", "live", "swap", "algo", "place",
+                     "--instId", inst_id, "--side", side,
+                     "--posSide", pos_side, "--ordType", "conditional",
+                     "--sz", str(s), "--tdMode", "isolated", "--reduceOnly",
+                     "--slTriggerPx", str(px), "--slOrdPx=-1", f"--slTriggerPxType={trigger_px_type(inst_id)}"])
     return cmds
 
 
@@ -391,14 +417,18 @@ def place_tp_legs(inst_id: str, pos_side: str, levels, tick_sz: float = 0.0,
 
 
 def place_protection(inst_id: str, pos_side: str, sz: float, sl: float,
-                     tp1: float, tp2, lot_sz: float, execute: bool, tick_sz: float = 0.0):
-    """挂保护单（r2.4）：先挂止损条件单（全仓、市价），再挂止盈腿（限价挂单，挂不上的腿退回条件单）。
+                     tp1: float, tp2, lot_sz: float, execute: bool, tick_sz: float = 0.0,
+                     tp3=None, stages=None):
+    """挂保护单（r2.4）：先挂止损条件单（市价），再挂止盈腿（限价挂单，挂不上的腿退回条件单）。
+    r3.2：止损按 stages 分段（碰价就平，各段平分张数、结构止损 sl 拿余数），止盈按 TP1 / TP2 / TP3 分段。
     返回 (ok, method)。dry-run 时只打印。
     注意：OCO + --tpLevel 在 OKX 服务端报 51000（tpTriggerPx error），
     conditional + tpLevel 会静默丢弃止盈腿（tpTriggerPx 为空，只剩止损），所以止损、止盈分开挂。"""
-    levels = split_tp(sz, tp1, tp2, lot_sz)
-    sl_cmd = build_sl_algo_cmd(inst_id, pos_side, sl, round(sum(s for _, s in levels), 8))
-    print("保护单（止损，条件单市价）：", " ".join(sl_cmd), flush=True)
+    levels = split_tps(sz, [tp1, tp2, tp3], lot_sz)
+    legs = sl_legs(sl, stages, round(sum(s for _, s in levels), 8), lot_sz)
+    sl_cmds = [build_sl_algo_cmd(inst_id, pos_side, px, s) for px, s in legs]
+    for c in sl_cmds:
+        print("保护单（止损，条件单市价）：", " ".join(c), flush=True)
     for px, s in levels:
         how = "限价挂单，挂不上退回条件单" if TP_LIMIT_ORDERS else "条件单市价"
         cmd = build_tp_limit_cmd(inst_id, pos_side, px, s) if TP_LIMIT_ORDERS \
@@ -406,9 +436,14 @@ def place_protection(inst_id: str, pos_side: str, sz: float, sl: float,
         print(f"保护单（止盈，{how}）：", " ".join(cmd), flush=True)
     if not execute:
         return True, "dry-run"
-    if not run_cmd(sl_cmd):
-        print("止损单挂单失败：", " ".join(sl_cmd), flush=True)
+    oks = [run_cmd(c) for c in sl_cmds]   # 每段都挂，不因为一段失败就停
+    if not any(oks):
+        print("止损单挂单失败：", " ".join(sl_cmds[-1]), flush=True)
         return False, "failed"
+    if not all(oks):   # 有几段没挂上：这几段的张数挂到结构止损上，整笔仓始终有止损
+        miss = round(sum(s for (_, s), ok in zip(legs, oks) if not ok), 8)
+        print(f"有 {oks.count(False)} 段止损没挂上，这 {miss} 张改挂在结构止损 {sl}", flush=True)
+        run_cmd(build_sl_algo_cmd(inst_id, pos_side, sl, miss))
     ok_tp, how = place_tp_legs(inst_id, pos_side, levels, tick_sz)
     # 止损复查（2026-11-28 复查）：run_cmd 只看进程退出码，OKX 拒单时 CLI 仍可能返回 0，
     # 必须复查算法单确实存在，否则系统会误以为已保护。复查失败返回 False，防护下轮补挂。
@@ -424,7 +459,7 @@ def place_protection(inst_id: str, pos_side: str, sz: float, sl: float,
     if not ok_tp:
         print(f"保护单复查：止损已挂，止盈未完成（{how}），防护下轮补挂。", flush=True)
         return False, "tp-incomplete"
-    return True, f"止损条件单 + 止盈 {how}"
+    return True, f"止损条件单 {len(legs)} 段 + 止盈 {how}"
 
 
 def round_tick(px: float, tick: float) -> float:
@@ -466,6 +501,8 @@ def build_commands(dec: dict, inst_id: str, long_margin: float,
     sl = round_tick(parse_float(dec.get("stop_loss_price")), tick_sz)
     tp = round_tick(parse_float(dec.get("take_profit_price")), tick_sz)
     tp2 = round_tick(parse_float(dec.get("take_profit_price_2")), tick_sz)
+    tp3 = round_tick(parse_float(dec.get("take_profit_price_3")), tick_sz)   # r3.2 第三段止盈（可能没有）
+    stages = [round_tick(parse_float(x), tick_sz) for x in (dec.get("stop_stages") or [])]   # r3.2 前两段止损
     # 市价执行（用户 2026-11-28 11:42 全员 5m + 市价执行）：实际入场就是现价，
     # 杠杆和张数按现价到止损的距离算，state 里记的入场也用现价（实际成交价以 avgPx 为准）。
     eff_entry = round_tick(live_px, tick_sz) if (force_market and live_px) else entry
@@ -486,6 +523,12 @@ def build_commands(dec: dict, inst_id: str, long_margin: float,
             sl = round_tick(eff_entry + risk, tick_sz)
             tp = round_tick(eff_entry - 2 * risk, tick_sz)
             tp2 = round_tick(eff_entry - 3 * risk, tick_sz)
+        tp3, stages = None, []   # 保护单按成交价重算过：分段价位不再适用
+    # r3.2：前两段止损只认严格在入场价和止损之间的（离入场价近的在前），第三段止盈只认在 TP2 外侧的
+    stages = sorted({s for s in stages if s and ((sl < s < eff_entry) if is_long else (eff_entry < s < sl))},
+                    reverse=is_long)[:2]
+    if tp3 and tp2 and not ((tp3 > tp2) if is_long else (tp3 < tp2)):
+        tp3 = None
     lever = dynamic_leverage(is_long, eff_entry, sl, dec.get("trade_confidence"),
                              mult=lev_mult)
     margin = long_margin if is_long else short_margin
@@ -508,6 +551,7 @@ def build_commands(dec: dict, inst_id: str, long_margin: float,
                   "lever": lever, "margin_usdt": margin, "sz": sz,
                   "entry_price": eff_entry, "stop_loss_price": sl,
                   "take_profit_price": tp, "take_profit_price_2": tp2,
+                  "take_profit_price_3": tp3 if tp2 else None, "stop_stages": stages,
                   "trade_confidence": dec.get("trade_confidence")}
 
 
@@ -535,6 +579,9 @@ def record_protection(detail: dict):
         "sl": detail["stop_loss_price"],
         "tp1": detail["take_profit_price"],
         "tp2": detail.get("take_profit_price_2"),
+        "tp3": detail.get("take_profit_price_3"),          # r3.2 分段
+        "stages": list(detail.get("stop_stages") or []),
+        "stages_placed": True,                             # 保护单是按分段挂的（防护不再补段）
         "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
     state["positions"] = positions
@@ -648,6 +695,8 @@ def record_plan(detail: dict):
         "sl": detail["stop_loss_price"],
         "tp1": detail["take_profit_price"],
         "tp2": detail.get("take_profit_price_2"),
+        "tp3": detail.get("take_profit_price_3"),          # r3.2 分段（成交后防护按计划补段）
+        "stages": list(detail.get("stop_stages") or []),
         "placed_at": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
     state["plans"] = plans
@@ -835,7 +884,7 @@ def main():
             args.inst_id, detail["posSide"], detail["sz"],
             detail["stop_loss_price"], detail["take_profit_price"],
             detail.get("take_profit_price_2"), args.lot_sz, execute=True,
-            tick_sz=args.tick_sz)
+            tick_sz=args.tick_sz, tp3=detail.get("take_profit_price_3"), stages=detail.get("stop_stages"))
         if ok_prot:
             record_protection(detail)
             print(f"保护单已挂（{method}），仓位信息已记入 trade_state.json。", flush=True)
@@ -846,7 +895,8 @@ def main():
         place_protection(args.inst_id, detail["posSide"], detail["sz"],
                          detail["stop_loss_price"], detail["take_profit_price"],
                          detail.get("take_profit_price_2"), args.lot_sz,
-                         execute=False)
+                         execute=False, tick_sz=args.tick_sz, tp3=detail.get("take_profit_price_3"),
+                         stages=detail.get("stop_stages"))
         print("dry-run：未下单。确认无误后加 --execute --confirm-live 再跑。", flush=True)
     return 0
 

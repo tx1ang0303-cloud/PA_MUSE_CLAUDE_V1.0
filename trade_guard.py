@@ -202,8 +202,8 @@ def attach_missing_oco(inst_id: str, lot_sz: float, log,
     最新决策不能用来保护已有仓位，见函数内注释。"""
     import sys
     sys.path.insert(0, str(BASE))
-    from pa_agent_bridge_live_soxl import (run_cmd, split_tp, round_tick, place_tp_legs,
-                                           tp_limit_orders, build_sl_algo_cmd)
+    from pa_agent_bridge_live_soxl import (run_cmd, split_tps, round_tick, place_tp_legs,
+                                           tp_limit_orders, build_sl_algo_cmd, sl_legs)
     algos = active_algos(inst_id)
     if algos is None:
         log(f"[{inst_id}] 查算法单失败，跳过本轮裸仓检查。")
@@ -276,11 +276,18 @@ def attach_missing_oco(inst_id: str, lot_sz: float, log,
         has_sl = any(_f(a.get("slTriggerPx")) for a in side_algos)
         has_tp = any(_f(a.get("tpTriggerPx")) for a in side_algos) \
             or bool(tp_limit_orders(orders_all, side))
-        if has_sl and has_tp:
-            continue
         key = f"{inst_id}|{side}"
         avg = p["avgPx"] or live_price(inst_id)
-        sl = tp1 = tp2 = None
+        rec0 = saved.get(key) or {}
+        if rec0 and not _cand_ok(rec0, avg):
+            rec0 = {}   # 上一笔仓的记录，不用
+        # r3.2 分段止损：触发单 / 区间单成交时交易所只挂了附带的结构止损，前两段要补上（补一次；保本后不再分段）
+        stage_due = has_sl and bool(rec0.get("stages")) and not rec0.get("stages_placed") \
+            and not rec0.get("breakeven")
+        if has_sl and has_tp and not stage_due:
+            continue
+        sl = tp1 = tp2 = tp3 = None
+        stages = []
         src = None
         # 候选优先级：state 记录 > 下单时记的计划（按入场价 0.5% 紧匹配）> Tier 2b 计划。
         # 2026-11-29：删掉“最新决策”——它每 15 分钟变一次，不能用来保护已有仓位。
@@ -293,12 +300,14 @@ def attach_missing_oco(inst_id: str, lot_sz: float, log,
                 # 同一标的+方向可能有多条计划（先后下单），取最近一条
                 _pv = _matches[-1]
                 plan_cand = {"sl": _f(_pv.get("sl")), "tp1": _f(_pv.get("tp1")),
-                             "tp2": _f(_pv.get("tp2")), "entry": _f(_pv.get("entry"))}
-        for name, cand in (("state 记录", saved.get(key)),
+                             "tp2": _f(_pv.get("tp2")), "entry": _f(_pv.get("entry")),
+                             "tp3": _f(_pv.get("tp3")), "stages": list(_pv.get("stages") or [])}   # r3.2
+        for name, cand in (("state 记录", rec0 or None),
                            ("下单计划", plan_cand),
                            ("Tier 2b 计划", t2b_prot.get(side))):
             if cand and _cand_ok(cand, avg):
                 sl, tp1, tp2 = cand["sl"], cand["tp1"], cand.get("tp2")
+                tp3, stages = cand.get("tp3"), list(cand.get("stages") or [])
                 src = name
                 break
         if src is None:
@@ -328,15 +337,40 @@ def attach_missing_oco(inst_id: str, lot_sz: float, log,
         sl = round_tick(sl, tick_sz)
         tp1 = round_tick(tp1, tick_sz)
         tp2 = round_tick(tp2, tick_sz) if tp2 else None
-        missing = ("止损" if not has_sl else "") + ("止盈" if not has_tp else "")
+        tp3 = round_tick(tp3, tick_sz) if tp3 else None
+        long = side == "long"
+        # r3.2：前两段止损只认严格在入场价和止损之间的（离入场价近的在前）；保本 / 锁利后止损只有一段（记录里的 sl）
+        stages = [] if rec0.get("breakeven") else sorted(
+            {round_tick(_f(s), tick_sz) for s in stages if _f(s) and avg
+             and ((sl < _f(s) < avg) if long else (avg < _f(s) < sl))}, reverse=long)[:2]
+        tp_done = int(rec0.get("tp_done") or 0)
+        tps_left = [x for x in (tp1, tp2, tp3) if x][tp_done:]   # 已经成交过的止盈段不再挂
+        need_stages = bool(stages) and not rec0.get("stages_placed")
+        missing = ("止损" if not has_sl else "") + ("止盈" if not has_tp else "") \
+            + ("分段止损" if has_sl and need_stages else "")
         log(f"[{inst_id}] {side} 仓 {p['pos']} 张缺{missing}腿，按{src}补挂 "
-            f"SL {sl} / TP1 {tp1} / TP2 {tp2}")
-        # 先补止损（条件单市价），再补止盈（r2.4：限价挂单，挂不上的腿退回条件单；place_tp_legs 自己复查）。
-        # 止损失败也照样去补止盈：两条腿互不依赖，不能因为一条失败就让另一条也空着。
-        ok_sl_cmd = run_cmd(build_sl_algo_cmd(inst_id, side, sl, p["pos"])) if not has_sl else True
+            f"SL {stages + [sl]} / TP {tps_left}")
+        # 先补止损（条件单市价，r3.2 分段、碰价就平），再补止盈（r2.4：限价挂单，挂不上的腿退回条件单；
+        # place_tp_legs 自己复查）。止损失败也照样去补止盈：两条腿互不依赖，不能因为一条失败就让另一条也空着。
+        live = live_price(inst_id) if stages else None
+        stages_ok = True
+        if not has_sl:
+            use = [s for s in stages if live is None or ((s < live) if long else (s > live))]   # 已越过的段不挂
+            legs = sl_legs(sl, use, p["pos"], lot_sz)
+            oks = [run_cmd(build_sl_algo_cmd(inst_id, side, px, s)) for px, s in legs]
+            ok_sl_cmd = any(oks)
+            if ok_sl_cmd and not all(oks):   # 有段没挂上：这几段的张数挂到结构止损上，下一轮对账再分
+                miss = round(sum(s for (_, s), ok in zip(legs, oks) if not ok), 8)
+                run_cmd(build_sl_algo_cmd(inst_id, side, sl, miss))
+            if len(legs) > 1:
+                log(f"[{inst_id}] {side} 仓止损分 {len(legs)} 段（碰价就平）：{legs}")
+        else:
+            ok_sl_cmd = True
+            if need_stages:
+                stages_ok = _add_sl_stages(inst_id, side, p, stages, lot_sz, log, live)
         ok_tp_place, tp_how = (True, "")
-        if not has_tp:
-            ok_tp_place, tp_how = place_tp_legs(inst_id, side, split_tp(p["pos"], tp1, tp2, lot_sz),
+        if not has_tp and tps_left:
+            ok_tp_place, tp_how = place_tp_legs(inst_id, side, split_tps(p["pos"], tps_left, lot_sz),
                                                 tick_sz)
             log(f"[{inst_id}] {side} 仓止盈补挂：{tp_how}")
         ok = ok_sl_cmd and ok_tp_place
@@ -355,8 +389,12 @@ def attach_missing_oco(inst_id: str, lot_sz: float, log,
                 f"止盈{'在' if ok_tp_place else '缺'}，下轮重试。")
         if ok:
             fixed.append(side)
-            saved[key] = {"instId": inst_id, "posSide": side, "sz": p["pos"],
-                          "entry": p["avgPx"], "sl": sl, "tp1": tp1, "tp2": tp2,
+            saved[key] = {"instId": inst_id, "posSide": side,
+                          "sz": max(_f(rec0.get("sz")) or 0, p["pos"]),   # 开仓张数（只增不减）
+                          "entry": p["avgPx"], "sl": sl, "tp1": tp1, "tp2": tp2, "tp3": tp3,
+                          "stages": stages, "stages_placed": bool(stages_ok) or not stages,   # r3.2 分段
+                          "tp_done": tp_done, "breakeven": bool(rec0.get("breakeven")),
+                          "locked": bool(rec0.get("locked")),
                           "updated_at": time.strftime("%Y-%m-%d %H:%M:%S")}
         else:
             log(f"[{inst_id}] {side} 仓保护单补挂失败，下轮重试。")
@@ -535,6 +573,121 @@ def position_owner(inst_id: str, p: dict) -> str:
     return "system" if _plan_matches(inst_id, side, _f(p.get("avgPx"))) else "manual"
 
 
+# ── 分段止损 / 止盈（r3.2）─────────────────────────────────────────────────────────────────────
+# 用户 2026-11-30：“止损还是分三段吧”“保留三段碰价就平，但是这三段应该是根据实际情况动态的”“止盈也是分段的吧，
+# 保证盈利最大化和安全性”。止损几段（交易所条件单，碰价就平）平分持仓、结构止损拿余数；止盈几段同样平分。
+# TP1 成交后止损移到入场价、只留一段；TP2 成交后止损移到 TP1（protect_profits）。
+
+def _sl_sorted(sls: list, side: str) -> list:
+    """止损单按离入场价由近到远排（多：价高的近；空：价低的近），最后一张是结构止损。"""
+    return sorted(sls, key=lambda a: _f(a.get("slTriggerPx")) or 0, reverse=(side == "long"))
+
+
+def _resize_sl_legs(inst_id: str, side: str, pos: float, lot_sz, sls: list, log):
+    """系统的几段止损按当前持仓重分张数：离入场价近的几段各一份、结构止损（最远那张）拿余数；持仓小到分不出
+    那么多段时撤掉多出来的内段（留离入场价近的和结构止损）。只有一张时它跟随全部持仓。没有 lot 信息又有多张时不动。"""
+    if not sls:
+        return
+    if len(sls) > 1 and not lot_sz:
+        log(f"[{inst_id}] {side} 仓有 {len(sls)} 段止损但没有 lot 信息，本轮不重分张数。")
+        return
+    from pa_agent_bridge_live_soxl import stage_sizes
+    sls = _sl_sorted(sls, side)
+    sizes = stage_sizes(pos, len(sls), lot_sz) if len(sls) > 1 else [pos]
+    inner, structural = sls[:-1], sls[-1]
+    keep = inner[:len(sizes) - 1] + [structural]
+    for a in inner[len(sizes) - 1:]:
+        ok, out = _okx("swap", "algo", "cancel", "--instId", inst_id, "--algoId", str(a.get("algoId")))
+        log(f"[{inst_id}] 撤多余的止损段 {a.get('algoId')} @ {a.get('slTriggerPx')}（持仓 {pos} 张分不出那么多段）"
+            + ("" if ok else f"：失败 {out[-120:]}"))
+    for a, tgt in zip(keep, sizes):
+        cur = _f(a.get("sz")) or 0
+        if abs(cur - tgt) > 1e-9:
+            # algo amend 必须用 --instId 旗标（2026-11-28 06:15 修复）
+            ok, out = _okx("swap", "algo", "amend", "--instId", inst_id,
+                           "--algoId", str(a.get("algoId")), "--newSz", str(tgt))
+            if ok:
+                log(f"[{inst_id}] 止损单 {a.get('algoId')} @ {a.get('slTriggerPx')} 张数 {cur} -> {tgt}（跟随持仓）")
+            else:
+                log(f"[{inst_id}] 止损单改张数失败 {a.get('algoId')}：{out[-200:]}")
+
+
+def _our_sls(algos: list, inst_id: str, side: str) -> list:
+    return [a for a in algos or [] if a.get("posSide") == side and _f(a.get("slTriggerPx"))
+            and _ours_algo(a, inst_id, side)]
+
+
+def _add_sl_stages(inst_id: str, side: str, p: dict, stages: list, lot_sz, log, live) -> bool:
+    """补上前两段止损：触发单 / 区间单成交时交易所只挂了附带的结构止损（全仓）。现价已经越过的段不补（交易所会拒）；
+    持仓太小分不出那么多段时只补离入场价近的。补完按分段重分张数。返回分段是不是已经处理完（补上或不用补）。"""
+    from pa_agent_bridge_live_soxl import run_cmd, build_sl_algo_cmd, stage_sizes
+    if live is None:
+        log(f"[{inst_id}] 拿不到现价，分段止损下一轮再补。")
+        return False
+    algos_now = active_algos(inst_id)
+    if algos_now is None:
+        return False
+    mine = _our_sls(algos_now, inst_id, side)
+    if not mine:
+        return False   # 连结构止损都不在：交给补挂（下一轮按分段整套挂）
+    long = side == "long"
+    have = [_f(a.get("slTriggerPx")) for a in mine]
+    todo = [s for s in stages if not any(abs(s - h) <= max(abs(s) * 1e-6, 1e-9) for h in have)]
+    passed = [s for s in todo if not ((s < live) if long else (s > live))]
+    if passed:
+        log(f"[{inst_id}] {side} 仓现价 {live} 已越过分段止损 {passed}，这几段不补（交易所会拒）。")
+    todo = [s for s in todo if s not in passed]
+    if not todo:
+        return True
+    fit = len(stage_sizes(p["pos"], len(mine) + len(todo), lot_sz)) - len(mine) if lot_sz else 0
+    if fit <= 0:
+        log(f"[{inst_id}] {side} 仓 {p['pos']} 张分不出更多段，分段止损不补。")
+        return True
+    todo = todo[:fit]
+    part = stage_sizes(p["pos"], len(mine) + len(todo), lot_sz)[0]
+    for s in todo:
+        run_cmd(build_sl_algo_cmd(inst_id, side, s, part))
+    after = active_algos(inst_id)
+    if after is None:
+        return False
+    mine2 = _our_sls(after, inst_id, side)
+    _resize_sl_legs(inst_id, side, p["pos"], lot_sz, mine2, log)
+    got = [_f(a.get("slTriggerPx")) for a in mine2]
+    missing = [s for s in todo if not any(abs(s - h) <= max(abs(s) * 1e-6, 1e-9) for h in got)]
+    if missing:
+        log(f"[{inst_id}] {side} 仓分段止损 {missing} 没挂上，下一轮再补。")
+        return False
+    log(f"[{inst_id}] {side} 仓补上分段止损 {todo}（连结构止损共 {len(mine2)} 段，碰价就平）")
+    return True
+
+
+def _tp_done(inst_id: str, side: str, p: dict, rec: dict):
+    """这笔仓成交过几段止盈：开仓以来这个方向的平仓成交里，成交价到过 TP1 / TP2 / TP3 的段数（容差 0.05%）。
+    只增不减（记录里的 tp_done 是下限）；查不到成交记录返回 None。"""
+    tps = [x for x in (_f(rec.get("tp1")), _f(rec.get("tp2")), _f(rec.get("tp3"))) if x]
+    before = int(rec.get("tp_done") or 0)
+    if not tps:
+        return before
+    fills = _recent_fills(inst_id)
+    if fills is None:
+        return None
+    long = side == "long"
+    c_time = _f(p.get("cTime")) or 0
+    close_side = "sell" if long else "buy"
+    pxs = [_f(f.get("fillPx") or f.get("px")) for f in fills
+           if isinstance(f, dict) and f.get("posSide") == side and f.get("side") == close_side
+           and f.get("instId", inst_id) == inst_id and (_f(f.get("ts")) or 0) >= c_time - 2000]
+    pxs = [x for x in pxs if x]
+    done = 0
+    if pxs:
+        best = max(pxs) if long else min(pxs)
+        for i, tp in enumerate(tps):
+            tol = abs(tp) * 0.0005
+            if (best >= tp - tol) if long else (best <= tp + tol):
+                done = i + 1
+    return max(done, before)
+
+
 def reconcile_algos(inst_id: str, log, lot_sz: float | None = None):
     """每轮对账：撤掉没有对应持仓的算法单；止损单和止盈单的张数跟随当前持仓张数。
     （TP1 成交一半后，止损单要从全仓改成剩余张数，否则触发时可能因超仓被拒；
@@ -618,18 +771,9 @@ def reconcile_algos(inst_id: str, log, lot_sz: float | None = None):
         if algos_now is None:
             log(f"[{inst_id}] 查算法单失败，跳过止损张数跟随。")
             return
-        for a in [x for x in algos_now
-                  if x.get("posSide") == side and _f(x.get("slTriggerPx")) and _ours_algo(x, inst_id, side)]:
-            cur = _f(a.get("sz")) or 0
-            if abs(cur - p["pos"]) > 1e-9:
-                # 同上：algo amend 也必须用 --instId 旗标（2026-11-28 06:15 修复）。
-                ok, out = _okx("swap", "algo", "amend", "--instId", inst_id,
-                               "--algoId", str(a.get("algoId")),
-                               "--newSz", str(p["pos"]))
-                if ok:
-                    log(f"[{inst_id}] 止损单 {a.get('algoId')} 张数 {cur} -> {p['pos']}（跟随持仓）")
-                else:
-                    log(f"[{inst_id}] 止损单改张数失败 {a.get('algoId')}：{out[-200:]}")
+        # r3.2：止损可能分了几段（碰价就平）——几段合起来等于持仓：内段各一份、结构止损拿余数；
+        # 只有一张时跟随全部持仓（原来的做法）
+        _resize_sl_legs(inst_id, side, p["pos"], lot_sz, _our_sls(algos_now, inst_id, side), log)
         # r2.4：止盈是限价挂单时，按“止盈腿合计剩余张数 = 持仓张数”对账。限价单会部分成交，
         # 不能像条件单那样逐腿按一半改；合计对不上（持仓因分批成交长大、或被别的单减小）才整体重挂：
         # 撤掉这一方向的全部止盈腿（限价和条件单），按原价位用当前持仓重新分两腿挂。
@@ -645,8 +789,8 @@ def reconcile_algos(inst_id: str, log, lot_sz: float | None = None):
             if abs(remaining - p["pos"]) > max(lot_sz * 0.5, 1e-9):
                 prices = sorted({_f(o.get("px")) for o in lim if _f(o.get("px"))}
                                 | {_f(x.get("tpTriggerPx")) for x in tp_algos},
-                                reverse=(side == "short"))  # TP1 在前（离入场近的价格）
-                log(f"[{inst_id}] {side} 仓止盈腿合计 {remaining} 张、持仓 {p['pos']} 张，按原价位 {prices[:2]} 重挂。")
+                                reverse=(side == "short"))[:3]  # TP1 在前（离入场近的价格）；r3.2 最多三段
+                log(f"[{inst_id}] {side} 仓止盈腿合计 {remaining} 张、持仓 {p['pos']} 张，按原价位 {prices} 重挂。")
                 cancelled_all = True
                 for o in lim:
                     ok, out = _okx("swap", "cancel", inst_id, "--ordId", str(o.get("ordId")))
@@ -655,8 +799,8 @@ def reconcile_algos(inst_id: str, log, lot_sz: float | None = None):
                     ok, out = _okx("swap", "algo", "cancel", "--instId", inst_id, "--algoId", str(x.get("algoId")))
                     cancelled_all = cancelled_all and ok
                 if cancelled_all and prices:
-                    from pa_agent_bridge_live_soxl import split_tp as _split_tp
-                    levels = _split_tp(p["pos"], prices[0], prices[1] if len(prices) > 1 else None, lot_sz)
+                    from pa_agent_bridge_live_soxl import split_tps as _split_tps
+                    levels = _split_tps(p["pos"], prices, lot_sz)   # r3.2：几段平分，分不出时只留近的
                     ok_tp, how = place_tp_legs(inst_id, side, levels)
                     log(f"[{inst_id}] {side} 仓止盈重挂：{how if ok_tp else '未完成，下轮裸仓检查补挂'}")
                 elif not cancelled_all:
@@ -665,18 +809,14 @@ def reconcile_algos(inst_id: str, log, lot_sz: float | None = None):
         # TP 腿张数跟随（2026-11-28 复查 H2）：TP1 = 当前持仓一半，TP2 = 剩下的一半；
         # 只剩一条 TP 腿时（TP1 已成交）把它改成全部剩余持仓。TP 腿价格不动，只改张数。
         if lot_sz:
-            from pa_agent_bridge_live_soxl import split_tp as _split_tp
+            from pa_agent_bridge_live_soxl import stage_sizes as _stage_sizes
             tp_list = sorted(
                 [x for x in algos_now
                  if x.get("posSide") == side and _f(x.get("tpTriggerPx")) and is_system_order(x)],
                 key=lambda a: _f(a.get("tpTriggerPx")),
                 reverse=(side == "short"))  # TP1 在前（离入场近的价格）
-            if len(tp_list) >= 2:
-                targets = [s for _, s in _split_tp(p["pos"], 1, 1, lot_sz)][:2]
-            elif len(tp_list) == 1:
-                targets = [p["pos"]]
-            else:
-                targets = []
+            # r3.2：最多三段，平分持仓、最远那段拿余数；分不出那么多段时多出来的（远的）撤掉
+            targets = _stage_sizes(p["pos"], min(len(tp_list), 3), lot_sz) if tp_list else []
             for a, tgt in zip(tp_list, targets):
                 cur = _f(a.get("sz")) or 0
                 if abs(cur - tgt) > 1e-9:
@@ -743,11 +883,13 @@ def close_position_market(inst_id: str, pos_side: str, log) -> bool:
     return True
 
 
-def move_sl_to_breakeven(inst_id: str, log):
-    """保本移动（平仓设计 1）：TP1 成交一半后，剩下那半的止损移到入场价。
-    判定：实时持仓张数 < state 记录的开仓张数 × 0.75（TP1 平了一半），且未移过。
-    移完把 state 里的 sl 也改成入场价并记 breakeven=True，免得裸仓补挂又用回原止损。
-    入场价优先用实际均价 avgPx。"""
+def protect_profits(inst_id: str, log):
+    """止盈后移止损（平仓设计 1；r3.2 用户“止盈也是分段的吧，保证盈利最大化和安全性”）：
+    TP1 成交后剩下的止损移到入场价（保本）、只留一段；TP2 成交后再移到 TP1（锁住利润）。
+    成交了几段止盈按成交记录判断（_tp_done：平仓成交价到过哪一段，只增不减）——r3.2 起止损也分段，
+    持仓变小可能是止损段成交，不能再按“张数少了一半”判断。分段止损的几张里留离入场价最远的那张移过去、
+    张数改成全部剩余持仓，再撤掉其余几张（先移后撤，任何时候都有止损）。
+    移完把 state 里的 sl 改成新止损并记 breakeven / locked，免得裸仓补挂又用回原止损。入场价优先用实际均价 avgPx。"""
     state = load_state()
     saved = state.get("positions") or {}
     changed = False
@@ -759,65 +901,84 @@ def move_sl_to_breakeven(inst_id: str, log):
         side = p["posSide"]
         key = f"{inst_id}|{side}"
         rec = saved.get(key)
-        if not rec or rec.get("breakeven"):
+        if not rec or rec.get("locked"):
             continue
         if position_owner(inst_id, p) != "system":
             continue   # r3.0：手动仓不管
-        # state 记录属于上一笔单时不可信：入场价对不上当前均价（2% 外）就跳过，
-        # 否则会拿旧仓的张数误判 TP1 是否成交——2026-11-28 复查发现。
+        # state 记录属于上一笔单时不可信：入场价对不上当前均价（2% 外）就跳过——2026-11-28 复查发现。
         rec_entry = _f(rec.get("entry"))
         if rec_entry and p["avgPx"] and abs(rec_entry - p["avgPx"]) / p["avgPx"] > 0.02:
             continue
         entry = p["avgPx"] or _f(rec.get("entry"))
-        orig_sz = _f(rec.get("sz")) or 0
-        if not entry or not orig_sz:
+        if not entry:
             continue
-        if p["pos"] >= orig_sz * 0.75:
-            continue  # 还没到 TP1（一半没平），不动
-        # 保本价必须在有效一侧：做多时入场价 < 现价（止损在现价下方），
-        # 做空时入场价 > 现价。价格已回到入场价一侧时 OKX 会拒单（51278，
-        # 如 LINK 2026-11-28 11:50 入场 9.225、现价 9.241 时移止损被拒），
-        # 这次不动、也不记已保本，下轮价格回来再移。
+        done = _tp_done(inst_id, side, p, rec)
+        if done is None:
+            log(f"[{inst_id}] 查成交记录失败，本轮不判断止盈成交了几段（止损不动）。")
+            continue
+        if done > int(rec.get("tp_done") or 0):
+            rec["tp_done"] = done
+            changed = True
+        tp1 = _f(rec.get("tp1"))
+        if done >= 2 and tp1 and len([x for x in (rec.get("tp1"), rec.get("tp2"), rec.get("tp3")) if _f(x)]) >= 3:
+            target, what = tp1, "锁利"           # TP2 也成交了（还剩第三段）：止损移到 TP1
+        elif done >= 1 and not rec.get("breakeven"):
+            target, what = entry, "保本"
+        else:
+            continue
+        # 新止损必须在有效一侧：做多时在现价下方，做空时在现价上方。价格已回到那一侧时 OKX 会拒单（51278，
+        # 如 LINK 2026-11-28 11:50 入场 9.225、现价 9.241 时移止损被拒），这次不动、也不记，下轮价格回来再移。
         live = live_price(inst_id)
         if not live:
-            # 2026-11-28 复查 L3：拿不到现价时不做保本移动（方向有效性无从判断），
-            # 下轮再试；盲目改单会被 51278 拒掉，白跑一趟。
-            log(f"[{inst_id}] 拿不到现价，跳过本轮保本移动。")
+            # 2026-11-28 复查 L3：拿不到现价时不移（方向有效性无从判断），下轮再试。
+            log(f"[{inst_id}] 拿不到现价，跳过本轮{what}移动。")
             continue
-        if side == "long" and not (entry < live * 0.9995):
-            log(f"[{inst_id}] 保本移动跳过：现价 {live} 已在入场价 {entry} 下方，"
-                f"止损不动（下轮价格回来再移）。")
+        if side == "long" and not (target < live * 0.9995):
+            log(f"[{inst_id}] {what}移动跳过：现价 {live} 已在 {target} 下方，止损不动（下轮价格回来再移）。")
             continue
-        if side == "short" and not (entry > live * 1.0005):
-            log(f"[{inst_id}] 保本移动跳过：现价 {live} 已在入场价 {entry} 上方，"
-                f"止损不动（下轮价格回来再移）。")
+        if side == "short" and not (target > live * 1.0005):
+            log(f"[{inst_id}] {what}移动跳过：现价 {live} 已在 {target} 上方，止损不动（下轮价格回来再移）。")
             continue
         algos_now = active_algos(inst_id)
         if algos_now is None:
             continue  # 查不到算法单，不知道止损单在哪，不动
-        sl_algos = [a for a in algos_now
-                    if a.get("posSide") == side and _f(a.get("slTriggerPx")) and _ours_algo(a, inst_id, side)]
-        if not sl_algos:
+        sls = _sl_sorted(_our_sls(algos_now, inst_id, side), side)
+        if not sls:
             continue
-        a = sl_algos[0]
-        if abs((_f(a.get("slTriggerPx")) or 0) - entry) < 1e-9:
-            rec["breakeven"] = True
-            rec["sl"] = entry
-            changed = True
-            continue
-        ok, out = _okx("swap", "algo", "amend", "--instId", inst_id,
-                       "--algoId", str(a.get("algoId")),
-                       "--newSlTriggerPx", str(entry), "--newSlOrdPx=-1")
-        if ok:
-            log(f"[{inst_id}] 保本移动：{side} 仓 TP1 已成交一半，止损 {a.get('slTriggerPx')} -> 入场价 {entry}")
-            rec["sl"] = entry
-            rec["breakeven"] = True
-            changed = True
-        else:
-            log(f"[{inst_id}] 保本移动失败 {a.get('algoId')}：{out[-200:]}")
+        tol = max(abs(target) * 1e-6, 1e-9)
+        at = [a for a in sls if abs((_f(a.get("slTriggerPx")) or 0) - target) <= tol]
+        a = at[0] if at else sls[-1]          # 已经移过去的那张，或者离入场价最远的那张（结构止损）
+        extra = [x for x in sls if x is not a]
+        if not at:
+            ok, out = _okx("swap", "algo", "amend", "--instId", inst_id,
+                           "--algoId", str(a.get("algoId")),
+                           "--newSlTriggerPx", str(target), "--newSlOrdPx=-1")
+            if not ok:
+                log(f"[{inst_id}] {what}移动失败 {a.get('algoId')}：{out[-200:]}")
+                continue
+            log(f"[{inst_id}] {what}移动：{side} 仓 TP{done} 已成交，止损 {a.get('slTriggerPx')} -> {target}")
+        if abs((_f(a.get("sz")) or 0) - p["pos"]) > 1e-9:
+            ok, out = _okx("swap", "algo", "amend", "--instId", inst_id,
+                           "--algoId", str(a.get("algoId")), "--newSz", str(p["pos"]))
+            if not ok:
+                log(f"[{inst_id}] {what}后止损张数改成 {p['pos']} 失败：{out[-200:]}（其余止损段先留着，下轮再试）")
+                continue
+        for x in extra:
+            ok_x, out_x = _okx("swap", "algo", "cancel", "--instId", inst_id, "--algoId", str(x.get("algoId")))
+            log(f"[{inst_id}] {what}后撤掉其余止损段 {x.get('algoId')} @ {x.get('slTriggerPx')}"
+                + ("" if ok_x else f"：失败 {out_x[-120:]}"))
+        rec["sl"] = target
+        rec["stages"] = []
+        rec["breakeven"] = True
+        if what == "锁利":
+            rec["locked"] = True
+        changed = True
     if changed:
         state["positions"] = saved
         save_state(state)
+
+
+move_sl_to_breakeven = protect_profits   # 旧名字（r3.2 前叫保本移动），周期和测试照常可用
 
 
 def close_stale_positions(inst_id: str, log):
@@ -843,9 +1004,13 @@ def close_stale_positions(inst_id: str, log):
         rec_entry = _f(rec.get("entry"))
         if rec_entry and p["avgPx"] and abs(rec_entry - p["avgPx"]) / p["avgPx"] > 0.02:
             rec = {}
+        # TP1 已成交（已保本或正在移）的不管，让它自己走到后面几段止盈 / 止损。r3.2 起止损也分段：被止损段平掉
+        # 一部分、还没碰过 TP1 的照样按时间止损（不能再按“张数少了”判断 TP1 成交）
+        if rec.get("breakeven") or int(rec.get("tp_done") or 0) >= 1:
+            continue
         orig_sz = _f(rec.get("sz")) or 0
-        if orig_sz and p["pos"] < orig_sz * 0.75:
-            continue  # TP1 已成交，保本了，不管
+        if orig_sz and p["pos"] < orig_sz * 0.75 and not (rec.get("stages") or rec.get("tp3")):
+            continue  # r3.2 之前的仓（两段止盈、一张止损）：张数少了一半就是 TP1 成交了
         c_time = _f(p.get("cTime"))
         if not c_time:
             continue  # 拿不到开仓时间就不猜，跳过本轮（2026-11-28 复查 L4）
