@@ -799,3 +799,29 @@ def test_unknown_owner_is_left_alone_this_round(monkeypatch, tmp_path):
     logs = []
     assert tg.attach_missing_oco(INST, 0.01, logs.append, None, 0.01) == [] and not calls
     assert any("认不出" in m for m in logs)
+
+
+# ── 成交量（用户 2026-11-30：“那把成交量先加上，买卖盘后面再看”）────────────────────────────
+
+def _with_k1_volume(frame, v):
+    k1 = frame.bars[0]
+    bars = (KlineBar(seq=k1.seq, ts_open=k1.ts_open, open=k1.open, high=k1.high, low=k1.low, close=k1.close,
+                     volume=v, closed=True),) + tuple(frame.bars[1:])
+    return KlineFrame(symbol=frame.symbol, timeframe=frame.timeframe, bars=bars, indicators=frame.indicators,
+                      snapshot_ts_local_ms=1)
+
+
+def test_volume_state():
+    vs = br.volume_state(_with_k1_volume(_frame(_rows()), 3.0).bars)
+    assert vs == {"k1": 3.0, "avg": 1.0, "bars": 20, "ratio": 3.0}
+    assert br.volume_state(_with_k1_volume(_frame(_rows()), 0.0).bars)["ratio"] == 0.0
+
+
+def test_volume_push_pulls_the_order_on_that_edge(pa):
+    up = _rows(last=(99.9, 100.3, 99.85, 100.2))                        # K1 阳线、收在区间里
+    res = br.decide_range(_with_k1_volume(_frame(up), 2.5), 0.01)
+    assert list(res["plans"]) == ["long"] and "放量 2.5 倍冲向上沿" in res["reason"]
+    assert res["volume"]["ratio"] == 2.5
+    down = _rows(last=(100.1, 100.15, 99.7, 99.8))                      # K1 阴线
+    assert list(br.decide_range(_with_k1_volume(_frame(down), 2.5), 0.01)["plans"]) == ["short"]
+    assert set(br.decide_range(_with_k1_volume(_frame(up), 1.9), 0.01)["plans"]) == {"long", "short"}   # 没放量：照挂

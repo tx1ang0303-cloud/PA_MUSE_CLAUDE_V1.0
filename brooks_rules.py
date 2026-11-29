@@ -118,15 +118,19 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
     def note(node: str, answer: str, text: str) -> None:
         checks.append({"node": node, "answer": answer, "note": text[:200]})
 
+    ctx: dict = {}
+
     def done(outcome: str, reason: str, **extra) -> dict:
         return {"engine": ENGINE_VERSION, "stance": stance, "outcome": outcome, "reason": reason,
-                "checks": checks, "setup": extra.pop("setup", None), "plan": extra.pop("plan", None), **extra}
+                "checks": checks, "setup": extra.pop("setup", None), "plan": extra.pop("plan", None),
+                "volume": ctx.get("volume"), **extra}
 
     pre = check_preflight_data(frame)
     if not pre.ok:
         note("1.1", "否", pre.reason)
         return done("wait", f"数据不足（§1.1）：{pre.reason}")
     bars = frame.bars
+    ctx["volume"] = volume_state(bars)   # r3.1：只记录，供以后看成交量有没有用
     tick = _tick_of(frame, tick)
     feats = compute_simple_market_features(frame)
     if feats.barbwire_candidate:
@@ -315,6 +319,24 @@ RANGE_MIN_HEIGHT_ATR = 2.0   # 区间高度至少 2 个 ATR（再窄就是噪音
 RANGE_ENTRY_INSET = 0.15     # 入场挂在边缘往里 15% 处（不等极点也能成交）
 RANGE_STOP_BUFFER = 0.20     # 止损在边缘外 20% 处（区间的假突破常常刺出去一点再回来）
 RANGE_TF = "5m"
+RANGE_PUSH_VOLUME_RATIO = 2.0   # K1 放量（≥ 前 20 根均量的 2 倍）冲向一边：那一边先不挂反手单（用户 2026-11-30 定加成交量）
+VOLUME_AVG_BARS = 20
+
+
+def volume_state(bars, n: int = VOLUME_AVG_BARS) -> dict:
+    """K1 的成交量和前 n 根的平均量（量比 = K1 / 均量）。两套规则都记下来，供以后用真实数据判断成交量有没有用；
+    区间系统现在用它把关“放量冲边”。数据缺失时 ratio 为 None。"""
+    def vol(b):
+        try:
+            v = float(getattr(b, "volume", 0) or 0)
+        except (TypeError, ValueError):
+            return 0.0
+        return v if v == v else 0.0
+    prev = [vol(b) for b in bars[1:n + 1]]
+    v1 = vol(bars[0]) if bars else 0.0
+    avg = sum(prev) / len(prev) if prev else 0.0
+    return {"k1": round(v1, 4), "avg": round(avg, 4) if avg > 0 else None, "bars": len(prev),
+            "ratio": round(v1 / avg, 2) if avg > 0 else None}
 
 
 def _pivots(bars) -> tuple[list, list]:
@@ -410,16 +432,20 @@ def decide_range(frame: Any, tick: float | None = None) -> dict:
     def note(node: str, answer: str, text: str) -> None:
         checks.append({"node": node, "answer": answer, "note": text[:200]})
 
+    ctx: dict = {}
+
     def done(outcome: str, reason: str, **extra) -> dict:
         return {"engine": ENGINE_VERSION, "kind": "range", "stance": "区间", "outcome": outcome,
                 "reason": reason, "checks": checks, "setup": "区间", "plan": None,
-                "plans": extra.pop("plans", {}), "range": extra.pop("range", None), **extra}
+                "plans": extra.pop("plans", {}), "range": extra.pop("range", None),
+                "volume": ctx.get("volume"), **extra}
 
     pre = check_preflight_data(frame)
     if not pre.ok:
         note("1.1", "否", pre.reason)
         return done("wait", f"数据不足（§1.1）：{pre.reason}")
     bars = frame.bars
+    ctx["volume"] = volume_state(bars)
     if len(bars) < RANGE_LOOKBACK + 1:
         return done("wait", f"K 线不足 {RANGE_LOOKBACK + 1} 根")
     tick = _tick_of(frame, tick)
@@ -481,8 +507,20 @@ def decide_range(frame: Any, tick: float | None = None) -> dict:
     note("2.3", f23.answer, direction)
     note("2.5", f25.answer, f25.branch or "")
     push = direction if (f25.answer == "是" and direction in ("bullish", "bearish")) else None
+    # 放量冲边也不接（用户 2026-11-30 定加成交量）：K1 量 ≥ 前 20 根均量 RANGE_PUSH_VOLUME_RATIO 倍，阳线冲上沿、
+    # 阴线冲下沿——放量的突破更可能是真的。只会少做，不会多做
+    vol = ctx["volume"]
+    vol_push = None
+    if vol.get("ratio") is not None and vol["ratio"] >= RANGE_PUSH_VOLUME_RATIO:
+        vol_push = ("bullish" if float(k1.close) > float(k1.open)
+                    else "bearish" if float(k1.close) < float(k1.open) else None)
+        note("VOL", "是", f"K1 放量 {vol['ratio']} 倍（{vol_push or '十字星'}）")
     plans, why = {}, []
     for long, entry, exit_px, stop in ((True, buy_px, sell_px, long_stop), (False, sell_px, buy_px, short_stop)):
+        if (vol_push == "bullish" and not long) or (vol_push == "bearish" and long):
+            why.append(f"K1 放量 {vol['ratio']} 倍{'冲向上沿，先不挂空' if vol_push == 'bullish' else '冲向下沿，先不挂多'}"
+                       "（放量突破更可能成功）")
+            continue
         if (push == "bullish" and not long) or (push == "bearish" and long):
             why.append(f"{'多' if push == 'bullish' else '空'}头惯性强（§2.3 {direction}、§2.5 是），"
                        f"{'上沿先不挂空' if push == 'bullish' else '下沿先不挂多'}（强推不去接）")

@@ -1616,6 +1616,7 @@ def _run_rules_market(market, todo):
             "plan": plan or None,
             "k1_ts": res.get("k1_ts"),
             "checks": res.get("checks"),
+            "volume": res.get("volume"),   # r3.1：只记录
         })
     return results
 
@@ -1785,7 +1786,7 @@ def run_range_rules(market="stocks", record=True):
             "system": system, "stance": "区间", "inst": sym.get("inst"), "symbol": res.get("symbol"),
             "outcome": res.get("outcome"), "setup": res.get("setup"), "reason": res.get("reason"),
             "plan": None, "plans": res.get("plans") or None, "range": res.get("range"),
-            "k1_ts": res.get("k1_ts"), "checks": res.get("checks"),
+            "k1_ts": res.get("k1_ts"), "checks": res.get("checks"), "volume": res.get("volume"),
         })
     return results
 

@@ -130,7 +130,9 @@ LOCKED_R30_CYCLE = {"RANGE_ENABLED": True, "RANGE_MARGIN_FACTOR": 0.25, "RANGE_M
                     "RANGE_CRYPTO_ENABLED": True, "RANGE_CRYPTO_TIER_LABEL": "币-区间"}
 LOCKED_R30_ENGINE = {"RANGE_LOOKBACK": 100, "RANGE_MIN_TOUCHES": 2, "RANGE_EDGE_ZONE": 0.25,
                      "RANGE_TOUCH_GAP": 3, "RANGE_MIN_HEIGHT_ATR": 2.0, "RANGE_ENTRY_INSET": 0.15,
-                     "RANGE_STOP_BUFFER": 0.20, "RANGE_TF": "5m"}
+                     "RANGE_STOP_BUFFER": 0.20, "RANGE_TF": "5m",
+                     # r3.1（用户 2026-11-30 定“把成交量先加上”）：放量冲边不接
+                     "RANGE_PUSH_VOLUME_RATIO": 2.0, "VOLUME_AVG_BARS": 20}
 
 
 def test_locked_range_system():
