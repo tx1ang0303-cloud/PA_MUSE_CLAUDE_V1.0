@@ -1034,3 +1034,33 @@ def test_refresh_stamp_only_after_a_clean_pass(monkeypatch, rsb, placer):
     monkeypatch.setattr(cycle, "_place_range_sides", boom)
     state = cycle.register_range_setups([_res()], now=1000.0)
     assert "refreshed" not in state[INST]                                # 出错的标的不记更新时间：30 分钟后撤单
+
+
+# ── r3.1 最后确认的意见 ───────────────────────────────────────────────────────────────
+
+def test_unknown_fresh_fill_defers_instead_of_marking_mixed(monkeypatch, rsb, ex):
+    mixed = []
+    monkeypatch.setattr(cycle.trade_guard, "mark_mixed", lambda *a: mixed.append(a))
+    answers = iter([0.3, None])                                         # 最终成交 0.3；复查时查不到
+    monkeypatch.setattr(cycle, "_order_fill", lambda inst, oid: next(answers))
+    _state({"long": dict(OL, placed=SUN - 600)})
+    ex["orders"] = []
+    ex["pos"] = [{"posSide": "long", "pos": 0.66, "margin": 25.0, "cTime": (SUN - 60) * 1000}]
+    cycle.manage_range_orders(now=SUN)
+    st = _st()
+    assert not mixed and "long" in st["orders"] and not st["filled"] and "下一轮再认" in _log(rsb)
+
+
+def test_withdraw_stops_placing_in_the_same_pass(monkeypatch, rsb, placer):
+    cycle._save_range({INST: {"symbol": "SOXL", "inst": INST,
+                              "orders": {"long": dict(OL, placed=900.0)}, "filled": {}}})
+
+    def drop(inst, st, side, o, why, now):   # 改价撤单时发现混了手动单
+        st["orders"].pop(side, None)
+        st["withdraw"] = True
+        return True
+    monkeypatch.setattr(cycle, "_drop_range_order", drop)
+    moved = _res()
+    moved["plans"]["long"]["entry_price"] = 38.12
+    state = cycle.register_range_setups([moved], now=1000.0)
+    assert not placer["placed"] and INST not in state                     # 这一轮也不再挂新单

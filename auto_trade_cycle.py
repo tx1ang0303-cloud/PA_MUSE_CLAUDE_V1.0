@@ -1906,12 +1906,15 @@ def _claim(inst, st, side, o, q, now, fill=None):
     lot = next((float(x.get("lot_sz") or 0) for x in POOL if x["inst"] == inst), 0.0)
     if q and fill and float(q.get("pos") or 0) > float(fill) + lot + 1e-9:
         fresh = _order_fill(inst, o.get("ord_id"))   # 先用最新成交量复查（快照之后可能又成交了一些）
-        if fresh is None or float(q.get("pos") or 0) > fresh + lot + 1e-9:
-            log(f"[{inst}] [区间] {_SIDE_CN[side]}仓 {q['pos']} 张比区间单成交的 {fresh if fresh is not None else fill} 张多"
+        if fresh is None:   # 查不到：不下结论，下一轮再认（r3.1 复审修正：原来直接判混合仓，自己的仓会永远没人管）
+            log(f"[{inst}] [区间] {_SIDE_CN[side]}仓比快照里的成交量大、查不到最新成交量，下一轮再认")
+            return "defer"
+        if float(q.get("pos") or 0) > fresh + lot + 1e-9:
+            log(f"[{inst}] [区间] {_SIDE_CN[side]}仓 {q['pos']} 张比区间单成交的 {fresh} 张多"
                 "（混了别的仓，可能是手动单）：不认领，按手动单处理不碰；区间系统撤出这个标的")
             _mark_mixed(inst, side, q.get("cTime"))
             st["withdraw"] = True
-            return False
+            return "mixed"
         fill = fresh
     c_time = (q or {}).get("cTime")
     st["filled"][side] = {"at": round(now, 1), "entry": o.get("px"), "sl": o.get("sl"),
@@ -1919,7 +1922,7 @@ def _claim(inst, st, side, o, q, now, fill=None):
     if c_time:
         _mark_owned(inst, side, c_time, "range")
     log(f"[{inst}] [区间] {_SIDE_CN[side]}单成交 @ {o.get('px')}（止损 {o.get('sl')} 已附带，止盈由防护按计划挂）")
-    return True
+    return "ok"
 
 
 def _sync_range(inst, st, now):
@@ -1952,7 +1955,8 @@ def _sync_range(inst, st, now):
                 continue
             fill = 1.0 if q else 0.0   # 连查 3 轮都查不到：有挂单之后开的同方向仓就按成交认（宁可多管）
         if fill > 0 and side not in st["filled"]:
-            _claim(inst, st, side, o, q, now, None if o.get("gone_checks", 0) >= 3 else fill)
+            if _claim(inst, st, side, o, q, now, None if o.get("gone_checks", 0) >= 3 else fill) == "defer":
+                continue   # 下一轮再认：单子的记录留着
         elif fill <= 0:
             log(f"[{inst}] [区间] {_SIDE_CN[side]}单 {o.get('ord_id')} 没成交就不在了（只做挂单被拒或已撤），下一轮重挂")
         st["orders"].pop(side, None)
@@ -1967,10 +1971,17 @@ def _sync_range(inst, st, now):
         elif not f.get("cTime") and q.get("cTime") and _opened_after(q, f):
             f["cTime"] = q["cTime"]   # 认领时还没看到仓位：第一次看到时补上开仓时间
             _mark_owned(inst, side, q["cTime"], "range")
-    if st.pop("withdraw", False):   # 认领时发现混了手动单：撤出这个标的（剩下的区间单全撤，免得继续并进去）
-        for side, o in list(st["orders"].items()):
-            _drop_range_order(inst, st, side, o, "仓位混了别的仓，区间系统撤出这个标的", now)
+    _withdraw_if_flagged(inst, st, now)
     return held, orders
+
+
+def _withdraw_if_flagged(inst, st, now):
+    """认领时发现混了手动单：撤出这个标的——剩下的区间单全撤，免得继续并进去（r3.1 复审修正：任何地方发现都当场撤）。"""
+    if not st.get("withdraw"):
+        return
+    for side, o in list(st["orders"].items()):
+        _drop_range_order(inst, st, side, o, "仓位混了别的仓，区间系统撤出这个标的", now)
+    st.pop("withdraw", None)
 
 
 def _drop_range_order(inst, st, side, o, why, now):
@@ -1984,7 +1995,8 @@ def _drop_range_order(inst, st, side, o, why, now):
         return False   # 撤掉了但查不到成交了多少：留着，下一轮对账（它已不在挂单里）
     if fill > 0 and side not in st["filled"]:
         q = next((x for x in (positions(inst) or []) if x["posSide"] == side and x["pos"] > 0), None)
-        _claim(inst, st, side, o, q if _opened_after(q, o) else None, now, fill)
+        if _claim(inst, st, side, o, q if _opened_after(q, o) else None, now, fill) == "defer":
+            return False   # 下一轮对账再认：单子的记录留着（它已不在挂单里）
     st["orders"].pop(side, None)
     return True
 
@@ -1995,6 +2007,8 @@ def _place_range_sides(sym, st, plans, rng, state, now):
     inst = sym["inst"]
     height = float((rng or {}).get("height") or 0)
     for side in ("long", "short"):
+        if st.get("withdraw"):
+            break   # 发现混了手动单：这个标的不再挂新单
         plan = plans.get(side)
         o = st["orders"].get(side)
         if side in st["filled"]:
@@ -2008,6 +2022,8 @@ def _place_range_sides(sym, st, plans, rng, state, now):
                 continue   # 同一个区间：原样保留
             if not _drop_range_order(inst, st, side, o, f"区间移动：{o.get('px')} → {plan['entry_price']}", now):
                 continue
+            if st.get("withdraw"):
+                break   # 撤单时发现混了手动单：这个标的不再挂新单
             if side in st["filled"]:
                 continue   # 撤之前已经部分成交：按成交认领了，这一边不再挂
         reserved = _range_reserved_margin(state) + _trigger_reserved_margin()
@@ -2078,6 +2094,7 @@ def register_range_setups(results, now=None):
                             _place_range_sides(sym, st, plans, res.get("range"), state, now)
                             st["range"] = res.get("range")
             st["refreshed"] = round(now, 1)   # 这个标的本轮处理完（中途出错不记，30 分钟后撤它的挂单）
+            _withdraw_if_flagged(inst, st, now)
         except Exception as e:
             log(f"[{inst}] [区间] 登记异常：{e}")
         if not (st["orders"] or st["filled"]):
@@ -2135,6 +2152,7 @@ def manage_range_orders(now=None):
                             if not trade_guard.close_position_market(inst, side, log):
                                 continue
                         st["filled"].pop(side, None)
+                _withdraw_if_flagged(inst, st, now)
         except Exception as e:
             log(f"[{inst}] [区间] 管理异常：{e}")
         if not st.get("orders") and not st.get("filled"):
@@ -2152,6 +2170,7 @@ def cancel_resting_entries(why):
         try:
             for side, o in list(st["orders"].items()):
                 _drop_range_order(inst, st, side, o, why, time.time())
+            _withdraw_if_flagged(inst, st, time.time())
         except Exception as e:
             log(f"[{inst}] [区间] 熔断撤单异常：{e}")
         if not (st["orders"] or st["filled"]):
@@ -2401,6 +2420,12 @@ def main():
         mark_trigger_fills()
     except Exception as e:
         log(f"[规则] 认领触发单成交异常：{e}")
+    # 区间系统（r3.0）也在防护之前：认领成交、判断混合仓、反手收尾、正股快开始交易时撤单平仓（熔断了也要收尾）。
+    # r3.1 复审修正：原来在防护之后，并进了手动单的仓会先被防护当成系统仓改止损、挂止盈，再被标成混合仓
+    try:
+        manage_range_orders()
+    except Exception as e:
+        log(f"[区间] 管理异常：{e}")
     for s in guard_syms:
         try:
             trade_guard.cancel_stale_orders(s["inst"], log, keep_ids=range_order_ids(s["inst"]))
@@ -2430,11 +2455,6 @@ def main():
         flat_stocks_before_close()
     except Exception as e:
         log(f"收盘前平仓检查异常：{e}")
-    # 0a''. 区间系统（r3.0）：认领成交、反手收尾、正股快开始交易时撤单平仓（熔断检查之前做，熔断了也要收尾）
-    try:
-        manage_range_orders()
-    except Exception as e:
-        log(f"[区间] 管理异常：{e}")
     # 0b. 每日熔断：触发后今天不再开新仓
     try:
         status = trade_guard.breaker_status(inst_ids, log)

@@ -406,6 +406,7 @@ def test_main_rules_branch_order():
     branch = body[i:body.index("return 0", i) + len("return 0")]   # 到规则分支结束（r3.0/r3.1 加了区间系统，分支变长）
     assert body.index("attach_missing_oco") < i and body.index("breaker_status") < i
     assert body.index("manage_range_orders()") < body.index("breaker_status")   # 区间收尾在熔断检查之前
+    assert body.index("manage_range_orders()") < body.index("cancel_stale_orders(")   # r3.1：也在防护之前
     assert branch.index("process_rule_triggers()") < branch.index("register_rule_setups(run_rules_shadow(")
     assert branch.count("process_rule_triggers()") == 2
     shadow_at = branch.index("register_rule_setups(run_rules_shadow(")
