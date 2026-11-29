@@ -178,10 +178,24 @@ MARKET_RULES = {
     "crypto15": {"label": "币", "name": "币 15m", "stance": "均衡", "timeframe": "15m",
                  "early_timeframe": None, "trend_timeframe": None, "confirm_minutes": RULES_TRIGGER_MINUTES,
                  "early_minutes": RULES_TRIGGER_MINUTES, "tier": "15m"},
+    # r3.2：交易时段的股票系统，日线 520 用正股三年的日线（market_history，拉不到退回合约日线）——日线为主
     "stocks": {"label": "股", "name": "股票", "stance": "均衡", "timeframe": "15m", "early_timeframe": None,
                "trend_timeframe": "1d", "confirm_minutes": RULES_TRIGGER_MINUTES,
                "early_minutes": RULES_TRIGGER_MINUTES},
+    # r3.2（用户 2026-11-30“股票合约在休市和交易日应该是不同的运行状态”“周末是否也可以考虑票做趋势”）：正股不交易的
+    # 时段（周末、休市日、平日夜里），股票合约照币的做法跑 1H 顺势（+15m 提前单）和 15m 独立顺势；均线用合约自己周期的
+    # （周末合约自己在走，正股日线不适用）；四分之一仓；离正股开始交易 1 小时起不开新仓、15 分钟前平掉（同区间系统）。
+    # 同一标的同一时间只走一套（和区间系统互斥、1H 优先于 15m），只做一个方向。记录里 Tier 为“股休-确认”等。
+    "stocks1h": {"label": "股休", "name": "股票休市 1H", "stance": "均衡", "timeframe": "1h", "early_timeframe": "15m",
+                 "trend_timeframe": None, "confirm_minutes": 120, "early_minutes": RULES_TRIGGER_MINUTES,
+                 "closed": True},
+    "stocks15": {"label": "股休", "name": "股票休市 15m", "stance": "均衡", "timeframe": "15m",
+                 "early_timeframe": None, "trend_timeframe": None, "confirm_minutes": RULES_TRIGGER_MINUTES,
+                 "early_minutes": RULES_TRIGGER_MINUTES, "tier": "15m", "closed": True},
 }
+STOCK_CLOSED_TREND_ENABLED = True      # r3.2：正股休市时段的股票顺势系统
+STOCK_CLOSED_MARGIN_FACTOR = 0.25      # 休市时段的股票顺势单一律四分之一仓（合约周末成交清淡）
+HOURLY_OF = {"crypto15": "crypto", "stocks15": "stocks1h"}   # 15m 系统让给同一市场的 1H 系统
 STOCK_NO_NEW_BEFORE_CLOSE_MIN = 60     # 收盘前 60 分钟起股票不开新仓
 STOCK_FLAT_BEFORE_CLOSE_MIN = 15       # 收盘前 15 分钟起平掉当天开的股票仓
 STOCK_FLAT_RETRY_AFTER_CLOSE_MIN = 30  # 收盘后 30 分钟内继续重试（平仓失败时）
@@ -1241,6 +1255,14 @@ def stock_entries_closed(now_utc=None):
     return now_et >= close_dt - timedelta(minutes=STOCK_NO_NEW_BEFORE_CLOSE_MIN)
 
 
+def _stock_entries_stopped(system, now_utc=None):
+    """股票的这套系统现在该不该停止开新仓（r3.2）：交易时段的系统按收盘前 1 小时（stock_entries_closed）；
+    休市时段的系统（stocks1h / stocks15）按离正股开始交易不到 1 小时、或者正股已经在交易（同区间系统）。"""
+    if MARKET_RULES.get(system or "", {}).get("closed"):
+        return not range_entries_allowed(now_utc)
+    return stock_entries_closed(now_utc)
+
+
 def _cancel_trigger(inst, st, why):
     """撤掉待触发单对应的交易所条件触发单；没有触发单返回 True，撤成功返回 True，失败返回 False。"""
     algo = (st or {}).get("algo_id")
@@ -1419,7 +1441,8 @@ def _rule_order_context(sym, st, order_type):
     is_long = st["side"] == "long"
     market = st.get("market") or _market_of(sym)
     tier = st.get("tier") or "确认"
-    tier_label = f"{MARKET_RULES[market]['label']}-{tier}"
+    system = st.get("system") or market
+    tier_label = f"{MARKET_RULES.get(system, MARKET_RULES[market])['label']}-{tier}"   # r3.2：休市时段的股票是“股休-”
     trend, dist = trend_state(inst)
     ok_t, why_t = trend_allows(trend, dist, is_long)
     if not ok_t:
@@ -1442,6 +1465,22 @@ def _rule_order_context(sym, st, order_type):
         log(f"[{inst}] {tier_label}：写决策文件失败 {e}，不开仓。")
         return None
     factor = {"提前": RULES_EARLY_MARGIN_FACTOR, "15m": RULES_FAST_MARGIN_FACTOR}.get(tier, RULES_MARGIN_FACTOR)
+    if MARKET_RULES.get(system, {}).get("closed"):
+        factor = STOCK_CLOSED_MARGIN_FACTOR   # r3.2：休市时段的股票顺势单四分之一仓
+    # r3.2 周线参考（用户“以日线为主要，周线来参考”“历史数据也要考虑的”）：周线 520 反向、顶着 52 周高 / 低点做，
+    # 仓位各减半（最低四分之一）；只减不加。用三年的日线 / 周线（股票用正股的），拿不到就不调
+    try:
+        import market_history
+        ctx = market_history.htf_context(sym["symbol"], inst, price=float(st["entry"]))
+        hf, why = market_history.htf_factor(ctx, is_long)
+        st["htf"] = {"factor": hf, "why": why, "pos52": None if ctx.get("pos52") is None else round(ctx["pos52"], 3),
+                     "weekly": None if not ctx.get("weekly") else ("above" if ctx["weekly"]["above"] else "below"),
+                     "src": ctx.get("src_weekly")}
+        if hf < 1:
+            log(f"[{inst}] {tier_label}：周线参考——{why}，仓位 × {hf:g}")
+            factor *= hf
+    except Exception as e:
+        log(f"[{inst}] {tier_label}：周线参考取不到（{e}），仓位不调。")
     return dec, dec_path, tier_label, factor
 
 
@@ -1493,15 +1532,16 @@ def register_rule_setups(results, now=None):
         if inst in range_busy and inst not in pend:
             log(f"[{inst}] [规则] 区间系统正在做这个标的（挂单或持仓），顺势单不登记")
             continue   # r3.1：同一个币同一时间只走一套
-        if system == "crypto15" and inst in pend and old_system == "crypto":
-            continue   # 同一标的已有 1H 的单：优先 1H，15m 的不登记
+        if HOURLY_OF.get(system) and inst in pend and old_system == HOURLY_OF[system]:
+            continue   # 同一标的已有 1H 的单：优先 1H，15m 的不登记（币、休市时段的股票都一样）
         if inst not in pend and inst not in SYSTEM_POS_INSTS and _market_full(inst):
             log(f"[{inst}] [规则] 已有 {MAX_SYMBOLS_PER_MARKET} 个{'股票' if market == 'stocks' else '币'}在做"
                 "（顺势 + 区间合计上限），本轮不加")
             continue   # r3.2：每个市场最多 3 个标的
-        if market == "stocks" and stock_entries_closed(now_utc):
-            log(f"[{inst}] [规则] 收盘前 1 小时不开新仓，不登记。")
-            _drop_pending(pend, inst, "股票收盘前 1 小时")
+        if market == "stocks" and _stock_entries_stopped(system, now_utc):
+            why_s = "正股快开始交易（不到 1 小时），休市时段不开新仓" if MARKET_RULES[system].get("closed")                 else "收盘前 1 小时不开新仓"
+            log(f"[{inst}] [规则] {why_s}，不登记。")
+            _drop_pending(pend, inst, why_s)
             continue
         prof = MARKET_RULES[system]
         tier = plan.get("tier") or "确认"
@@ -1582,8 +1622,9 @@ def _check_trigger_order(inst, st, sym, now, now_utc):
     why = st.get("cancel_reason")
     if not why and now > (st.get("expires") or 0):
         why = f"{int(round(((st.get('expires') or 0) - (st.get('created') or 0)) / 60))} 分钟内没有触发，作废"
-    if not why and sym and _market_of(sym) == "stocks" and stock_entries_closed(now_utc):
-        why = "股票收盘前 1 小时不开新仓，作废"
+    if not why and sym and _market_of(sym) == "stocks" and _stock_entries_stopped(st.get("system"), now_utc):
+        why = ("正股快开始交易，休市时段的顺势单作废" if MARKET_RULES.get(st.get("system") or "", {}).get("closed")
+               else "股票收盘前 1 小时不开新仓，作废")
     if not why:
         live = trade_guard.live_price(inst)
         stop = float(st["stop"])
@@ -1628,8 +1669,9 @@ def process_rule_triggers(now=None):
         elif now > (st.get("expires") or 0):
             mins = int(round(((st.get("expires") or 0) - (st.get("created") or 0)) / 60))
             drop = f"{mins} 分钟内没有触发，作废"
-        elif _market_of(sym) == "stocks" and stock_entries_closed(now_utc):
-            drop = "股票收盘前 1 小时不开新仓，作废"
+        elif _market_of(sym) == "stocks" and _stock_entries_stopped(st.get("system"), now_utc):
+            drop = ("正股快开始交易，休市时段的顺势单作废" if MARKET_RULES.get(st.get("system") or "", {}).get("closed")
+                    else "股票收盘前 1 小时不开新仓，作废")
         else:
             live = trade_guard.live_price(inst)
             if live is None:
@@ -1704,7 +1746,7 @@ def _run_rules_market(market, todo):
         return []
     for res in results:
         res["system"] = market
-        res["market"] = "stocks" if market == "stocks" else "crypto"
+        res["market"] = "stocks" if market.startswith("stocks") else "crypto"   # r3.2：stocks1h / stocks15 也是股票
         sym = POOL_BY_SYMBOL.get(res.get("symbol")) or {}
         plan = res.get("plan") or {}
         if plan and prof.get("tier"):
@@ -1750,6 +1792,59 @@ def run_rules_shadow(selected, modes):
         results += _run_rules_market("crypto", todo)
         results += _run_rules_market("crypto15", todo)   # r2.8：15m 独立规则（1H 有单时登记阶段优先 1H）
     return results
+
+
+def run_closed_stock_trend():
+    """正股休市时段的股票顺势系统（r3.2）：股票池过波动预筛（连续亏损暂停、15m 波动太小的跳过），按 stocks1h /
+    stocks15 两套参数跑规则引擎（不调用模型），结论记 rules_shadow.jsonl，交给 register_rule_setups 登记。"""
+    todo = symbols_for_pa(list(POOL_STOCKS))
+    return _run_rules_market("stocks1h", todo) + _run_rules_market("stocks15", todo)
+
+
+def _closed_flatten_window(now_utc=None):
+    """休市时段股票顺势仓的收尾时段：离正股开始交易不到 RANGE_FLAT_BEFORE_MIN 分钟起，到开始交易后 60 分钟
+    （平仓失败时继续重试）。"""
+    now_utc = now_utc or datetime.now(timezone.utc)
+    ok, mins = range_window(now_utc)
+    if ok:
+        return mins is not None and mins <= RANGE_FLAT_BEFORE_MIN
+    try:
+        from zoneinfo import ZoneInfo
+        tz = ZoneInfo("America/New_York")
+        now_et = now_utc.astimezone(tz)
+    except Exception:
+        return False
+    sess = underlying_session(now_et.date(), tz)
+    return bool(sess and sess[0] <= now_et < sess[0] + timedelta(minutes=60))
+
+
+def flatten_closed_stock_trend(now_utc=None):
+    """休市时段开的股票顺势仓不留到正股开始交易（r3.2，同区间系统）：收尾时段里，市价平掉正股不交易时开的系统
+    股票仓（区间系统的仓由它自己收尾；正股交易时开的仓、手动仓都不碰）。待触发单由 process_rule_triggers 按
+    _stock_entries_stopped 撤。"""
+    now_utc = now_utc or datetime.now(timezone.utc)
+    if not _closed_flatten_window(now_utc):
+        return
+    range_insts = set(_load_range())
+    for x in POOL_STOCKS:
+        inst = x["inst"]
+        if inst in range_insts:
+            continue
+        pos = positions(inst)
+        if pos is None:
+            log(f"[{inst}] 休市时段顺势仓收尾：查仓位失败，下一轮重试。")
+            continue
+        for q in pos:
+            c = float(q.get("cTime") or 0) / 1000
+            if q["pos"] <= 0 or not c:
+                continue
+            if not range_window(datetime.fromtimestamp(c, timezone.utc))[0]:
+                continue   # 正股交易时开的仓（交易时段系统的）：不在这里平
+            if _owner(inst, q) != "system":
+                log(f"[{inst}] 休市时段顺势仓收尾：{q['posSide']} 仓不是系统开的（手动单），不平。")
+                continue
+            log(f"[{inst}] 休市时段顺势仓收尾：{q['posSide']} 仓 {q['pos']} 张（正股快开始交易，不留），市价平掉。")
+            trade_guard.close_position_market(inst, q["posSide"], log)
 
 
 # ── 区间系统（r3.0）──────────────────────────────────────────────────────────────────────────
@@ -2115,7 +2210,11 @@ def _place_range_sides(sym, st, plans, rng, state, now):
         plan = plans.get(side)
         o = st["orders"].get(side)
         if side in st["filled"]:
-            continue   # 已经拿着这个方向：等它止盈 / 止损 / 反手
+            continue   # 已经拿着这个方向：等它止盈 / 止损
+        if st["filled"]:   # r3.2（用户“每个标的每次都只做一个方向”）：拿着另一个方向的区间仓时这一边不挂，挂着的撤掉
+            if o:
+                _drop_range_order(inst, st, side, o, "拿着另一个方向的区间仓（每个标的同一时间只做一个方向）", now)
+            continue
         if plan is None:
             if o:
                 _drop_range_order(inst, st, side, o, "这一边本轮不挂（现价已越过挂单价、冲劲太猛或扣成本期望不为正）", now)
@@ -2562,6 +2661,10 @@ def main():
         flat_stocks_before_close()
     except Exception as e:
         log(f"收盘前平仓检查异常：{e}")
+    try:   # r3.2：休市时段开的股票顺势仓，正股开始交易前平掉（熔断了也要平）
+        flatten_closed_stock_trend()
+    except Exception as e:
+        log(f"休市时段股票顺势仓收尾异常：{e}")
     # 0b. 每日熔断：触发后今天不再开新仓
     try:
         status = trade_guard.breaker_status(inst_ids, log)
@@ -2593,6 +2696,14 @@ def main():
         if modes and pa_round:
             register_rule_setups(run_rules_shadow(selected, modes))
             process_rule_triggers()
+        # r3.2：正股休市时段，股票合约照币的做法跑 1H / 15m 顺势（交易时段的股票系统这时不跑；离正股开始交易 1 小时起
+        # 不开新仓、15 分钟前平掉）。同一标的和区间系统互斥，先占住的那套做
+        if STOCK_CLOSED_TREND_ENABLED and pa_round and range_entries_allowed():
+            try:
+                register_rule_setups(run_closed_stock_trend())
+                process_rule_triggers()
+            except Exception as e:
+                log(f"[规则] 休市时段股票顺势异常：{e}")
         # r3.0：股票区间系统（正股不交易的时段；离正股开始交易不到 1 小时就不挂新单）。每轮（5 分钟）都按最新 K 线
         # 重算区间、调整挂单（用户 2026-11-30：挂单价要动态调整），记录只在 PA 轮次写，免得记录文件太大
         if RANGE_ENABLED and range_entries_allowed():

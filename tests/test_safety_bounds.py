@@ -107,6 +107,10 @@ LOCKED_MARKET_RULES = {
     # r2.8（用户 2026-11-30 定“符合条件的 15 分钟也可以下单”）
     "crypto15": {"stance": "均衡", "timeframe": "15m", "early_timeframe": None, "trend_timeframe": None,
                  "tier": "15m"},
+    # r3.2（用户 2026-11-30 定“股票合约在休市和交易日应该是不同的运行状态”）：正股休市时段照币的 1H / 15m
+    "stocks1h": {"stance": "均衡", "timeframe": "1h", "early_timeframe": "15m", "trend_timeframe": None, "closed": True},
+    "stocks15": {"stance": "均衡", "timeframe": "15m", "early_timeframe": None, "trend_timeframe": None,
+                 "tier": "15m", "closed": True},
 }
 
 
@@ -148,6 +152,28 @@ LOCKED_R30_ENGINE = {"RANGE_LOOKBACK": 100, "RANGE_MIN_TOUCHES": 2, "RANGE_EDGE_
                      "RANGE_STOP_BUFFER": 0.20, "RANGE_TF": "5m",
                      # r3.1（用户 2026-11-30 定“把成交量先加上”）：放量冲边不接
                      "RANGE_PUSH_VOLUME_RATIO": 2.0, "VOLUME_AVG_BARS": 20}
+
+
+# r3.2（用户 2026-11-30：“保留三段碰价就平，但是这三段应该是根据实际情况动态的”“止盈也是分段的吧”“每个标的每次
+# 都只做一个方向”“以日线为主要，周线来参考”“k线都可以包含历史数据，所以都去拉到三年前”）
+LOCKED_R32_CYCLE = {"STOCK_CLOSED_MARGIN_FACTOR": 0.25}
+LOCKED_R32_ENGINE = {"STAGE_NOISE_ATR": 1.0, "STAGE_GAP_ATR": 0.25, "STAGE_SNAP_ATR": 0.25, "STAGE_FIRST_FRAC": 0.5,
+                     "RANGE_TP2_FRAC": 0.75, "RANGE_SIDE_VOLUME_RATIO": 1.2}
+LOCKED_R32_HISTORY = {"HISTORY_YEARS": 3, "HTF_AGAINST_WEEKLY": 0.5, "HTF_EXTREME_PCT": 0.10,
+                      "HTF_EXTREME_FACTOR": 0.5, "HTF_MIN_FACTOR": 0.25}
+
+
+def test_locked_r32_parameters():
+    for k, v in LOCKED_R32_CYCLE.items():
+        assert getattr(cycle, k) == v, f"{k} 是锁定参数，改动需要用户批准"
+    engine = _consts("brooks_rules.py")
+    for k, v in LOCKED_R32_ENGINE.items():
+        assert engine.get(k) == v, f"brooks_rules.{k} 是锁定参数，改动需要用户批准"
+    hist = _consts("market_history.py")
+    for k, v in LOCKED_R32_HISTORY.items():
+        assert hist.get(k) == v, f"market_history.{k} 是锁定参数，改动需要用户批准"
+    # 周线参考只减不加
+    assert all(0 < hist[k] <= 1 for k in ("HTF_AGAINST_WEEKLY", "HTF_EXTREME_FACTOR", "HTF_MIN_FACTOR"))
 
 
 def test_locked_range_system():

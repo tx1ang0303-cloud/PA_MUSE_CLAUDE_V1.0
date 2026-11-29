@@ -347,10 +347,12 @@ def test_register_skips_foreign_cooldown_and_full_slots(monkeypatch, rsb, placer
 
 
 def test_register_does_not_add_to_a_held_side(rsb, placer):
-    cycle._save_range({INST: {"symbol": "SOXL", "inst": INST, "orders": {},
+    cycle._save_range({INST: {"symbol": "SOXL", "inst": INST, "orders": {"short": dict(OS)},
                               "filled": {"long": {"at": 500.0, "entry": 38.05}}}})
     st = cycle.register_range_setups([_res()], now=1000.0)[INST]
-    assert [p[1] for p in placer["placed"]] == ["做空"] and "long" not in st["orders"]
+    # r3.2：拿着多单时同方向不加、反方向也不挂（每个标的同一时间只做一个方向），挂着的空单撤掉
+    assert placer["placed"] == [] and not st["orders"] and [c[1] for c in placer["cancelled"]] == [OS["ord_id"]]
+    assert "只做一个方向" in placer["cancelled"][0][2]
 
 
 def test_trigger_orders_reserve_range_margin_too(monkeypatch, rsb):

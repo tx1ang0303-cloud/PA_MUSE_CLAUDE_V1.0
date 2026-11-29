@@ -881,6 +881,7 @@ def triggers(m: dict, consts: dict, cur: str) -> list:
     groups = (("币系统", lambda k: (k.startswith("币-") and k != "币-区间") or k == "规则"),
               ("股票系统", lambda k: k.startswith("股-") and k != "股-区间"),
               ("股票区间系统", lambda k: k == "股-区间"),
+              ("股票休市系统", lambda k: k.startswith("股休-")),   # r3.2：正股休市时段的股票顺势单
               ("币区间系统", lambda k: k == "币-区间"))   # r3.1
     for name, match in groups:
         parts = [v for k, v in tiers.items() if match(k)]
