@@ -105,7 +105,7 @@ def test_symbol_limit_is_per_market(rsb, placer):
     cycle._save_range({k: {"orders": {"long": {"ord_id": k, "margin": 25.0}}, "filled": {}}
                        for k in ("SOXL-USDT-SWAP", "TQQQ-USDT-SWAP", "NVDA-USDT-SWAP")})   # 股票已满 3 个
     st = cycle.register_range_setups([_res("ETH")], now=1000.0)
-    assert set(st[ETH]["orders"]) == {"long", "short"}                  # 不影响币
+    assert set(st[ETH]["orders"]) == {"long"}                           # 不影响币（r3.2：只挂一边）
     cycle._save_range({k: {"orders": {"long": {"ord_id": k, "margin": 25.0}}, "filled": {}}
                        for k in ("BTC-USDT-SWAP", "SOL-USDT-SWAP", "XRP-USDT-SWAP")})   # 币已满 3 个
     assert ETH not in cycle.register_range_setups([_res("ETH")], now=1900.0)

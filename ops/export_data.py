@@ -147,12 +147,21 @@ def sanitize_journal_row(row: dict) -> dict:
 _ID_KEYS = {"ord_id", "algo_id", "ordId", "algoId", "clOrdId", "posId", "uid", "acctId"}
 
 
+def _is_id_key(k) -> bool:
+    """订单号 / 仓位号这类编号字段（r3.2 审查修正：按键名规则认，attachAlgoId、tradeId、billId 之类也打码；
+    instId 是标的名，不打码）。"""
+    k = str(k)
+    return k in _ID_KEYS or (k.lower().endswith(("id", "_id")) and k.lower() not in ("instid", "inst_id"))
+
+
 def sanitize_state(obj):
     """状态文件打码（r3.2）：订单号、仓位号这类编号字段换成 <id>，其余（价位、方向、时间、张数）原样保留。"""
     if isinstance(obj, dict):
-        return {k: ("<id>" if k in _ID_KEYS and v not in (None, "") else sanitize_state(v)) for k, v in obj.items()}
+        return {k: ("<id>" if _is_id_key(k) and v not in (None, "") else sanitize_state(v)) for k, v in obj.items()}
     if isinstance(obj, list):
         return [sanitize_state(v) for v in obj]
+    if isinstance(obj, str):
+        return _LONG_ID_RE.sub("<id>", obj)   # 字符串里夹着的长编号也打码
     return obj
 
 

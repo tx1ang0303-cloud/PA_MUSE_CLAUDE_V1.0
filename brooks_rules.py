@@ -105,11 +105,15 @@ STAGE_GAP_ATR = 0.25      # 相邻两段（含结构止损）至少隔 0.25 个 
 STAGE_SNAP_ATR = 0.25     # 默认位置 0.25 个 ATR 以内有结构位，就挪到结构位外一跳
 STAGE_FIRST_FRAC = 0.5    # 第一段至少在止损距离的一半处（再近就太容易被扫）
 RANGE_TP2_FRAC = 0.75     # 区间单 TP2：走到对面挂单价的四分之三
+RANGE_STAGE_EDGE_GAP = 0.10   # 区间单前两段止损至少在边缘外 10% 区间高度（r3.2 审查修正：边缘外一两跳正是假突破刺出去的地方）
 
 
-def stop_stages(long: bool, entry: float, stop: float, atr, structure=(), tick: float = 0.0) -> list:
+def stop_stages(long: bool, entry: float, stop: float, atr, structure=(), tick: float = 0.0,
+                min_d: float = 0.0) -> list:
     """前两段止损的价位（不含结构止损），离入场价近的在前；放不下时少于两个（可能为空）。
-    structure：入场价和止损之间可能的结构位（做多给支撑 / 波段低点，做空给阻力 / 波段高点），止损放在它外面一跳。"""
+    structure：入场价和止损之间可能的结构位（做多给支撑 / 波段低点，做空给阻力 / 波段高点），止损放在它外面一跳。
+    min_d：离入场价的最小距离（区间单用来让前两段离开边缘）。前两段离入场价至少 1 个 ATR、不小于最小止损距离
+    MIN_STOP_PCT，第一段至少在止损距离一半处（r3.2 审查修正：挪到结构位以后也一样）。"""
     try:
         entry, stop = float(entry), float(stop)
     except (TypeError, ValueError):
@@ -119,8 +123,9 @@ def stop_stages(long: bool, entry: float, stop: float, atr, structure=(), tick: 
         return []
     a = float(atr) if atr and atr == atr and atr > 0 else r / 3.0
     nf, gap, snap = STAGE_NOISE_ATR * a, STAGE_GAP_ATR * a, STAGE_SNAP_ATR * a
-    lo_d, hi_d = nf, r - gap
-    if hi_d < lo_d:
+    lo_d, hi_d = max(nf, float(min_d or 0), MIN_STOP_PCT * entry), r - gap
+    lo1 = max(lo_d, STAGE_FIRST_FRAC * r)   # 第一段的下限
+    if hi_d < lo1:
         return []   # 止损距离相对波动太窄：只有结构止损一段
     levels = []
     for s in structure or ():
@@ -128,18 +133,20 @@ def stop_stages(long: bool, entry: float, stop: float, atr, structure=(), tick: 
             s = float(s)
         except (TypeError, ValueError):
             continue
+        if s != s:
+            continue
         d = (entry - (s - tick)) if long else ((s + tick) - entry)
         if lo_d <= d <= hi_d:
             levels.append(d)
 
-    def snapped(d):
-        near = [x for x in levels if abs(x - d) <= snap]
+    def snapped(d, floor):
+        near = [x for x in levels if abs(x - d) <= snap and x >= floor - 1e-12]
         return min(near, key=lambda x: abs(x - d)) if near else d
-    d1 = min(max(snapped(max(lo_d, STAGE_FIRST_FRAC * r)), lo_d), hi_d)
+    d1 = min(max(snapped(lo1, lo1), lo1), hi_d)
     ds = [d1]
     target = (d1 + r) / 2
     if target - d1 >= gap - 1e-12 and r - target >= gap - 1e-12:
-        d2 = snapped(target)
+        d2 = snapped(target, d1 + gap)
         if d2 - d1 >= gap - 1e-12 and r - d2 >= gap - 1e-12:
             ds.append(d2)
     out = []
@@ -158,6 +165,8 @@ def tp_ladder(long: bool, entry: float, tps, tick: float = 0.0) -> list:
         try:
             t = float(t)
         except (TypeError, ValueError):
+            continue
+        if not math.isfinite(t) or t <= 0:   # r3.2 审查修正：NaN / 非正价格不进止盈
             continue
         if (t <= entry) if long else (t >= entry):
             continue
@@ -346,7 +355,8 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
                 "take_profit_price_2": tp2, "take_profit_price_3": tp3, "stop_stages": stages,
                 "estimated_win_rate": round(p * 100),
                 "trade_confidence": RULE_CONFIDENCE, "rr": round(rr, 3), "stop_pct": round(stop_pct, 5),
-                "expectancy_r": round(e, 3), "tier": tier, "signal_tf": signal_tf, "stance": stance,
+                "expectancy_r": round(e, 3), "expectancy_model": "一张结构止损 + TP1（分段出场未计入）",
+                "tier": tier, "signal_tf": signal_tf, "stance": stance,
                 # 周期触发后按现价重算期望要用（r2.6.1）：突破单吃单入场的两侧成本
                 "cost_win_pct": round(cw, 6), "cost_loss_pct": round(cl, 6)}
         note("10.3", "是" if e > 0 else "否",
@@ -499,7 +509,7 @@ def _atr_of(frame) -> float | None:
 
 
 def _range_plan(long: bool, entry: float, exit_px: float, mid: float, stop: float, tick: float,
-                close: float, cw: float, cl: float, atr=None, structure=()):
+                close: float, cw: float, cl: float, atr=None, structure=(), min_d: float = 0.0):
     """一边的区间单计划：entry 入场挂单价，exit_px 对面边缘的挂单价（r3.2 起是 TP3）。
     返回 (plan, None) 或 (None, 不做的原因)。"""
     side = "多" if long else "空"
@@ -524,7 +534,7 @@ def _range_plan(long: bool, entry: float, exit_px: float, mid: float, stop: floa
     ladder = tp_ladder(long, entry, (tp1, tp2_raw, exit_px), tick)
     tp2 = ladder[1] if len(ladder) > 1 else exit_px
     tp3 = ladder[2] if len(ladder) > 2 else None
-    stages = stop_stages(long, entry, stop, atr, structure, tick)
+    stages = stop_stages(long, entry, stop, atr, structure, tick, min_d=min_d)
     rr = min(rr, MAX_RR)
     p = win_prob(rr)
     e = expectancy_r(p, rr, stop_pct, cw, cl)
@@ -533,7 +543,8 @@ def _range_plan(long: bool, entry: float, exit_px: float, mid: float, stop: floa
             "take_profit_price_2": tp2, "take_profit_price_3": tp3, "stop_stages": stages,
             "estimated_win_rate": round(p * 100),
             "trade_confidence": RULE_CONFIDENCE, "rr": round(rr, 3), "stop_pct": round(stop_pct, 5),
-            "expectancy_r": round(e, 3), "tier": "区间", "signal_tf": RANGE_TF, "stance": "区间",
+            "expectancy_r": round(e, 3), "expectancy_model": "一张结构止损 + TP1（分段出场未计入）",
+            "tier": "区间", "signal_tf": RANGE_TF, "stance": "区间",
             "cost_win_pct": round(cw, 6), "cost_loss_pct": round(cl, 6)}
     if e <= 0:
         return None, f"{side}单扣成本后期望 {e:+.3f}R 不为正（区间高度不够覆盖手续费）"
@@ -661,8 +672,11 @@ def decide_range(frame: Any, tick: float | None = None) -> dict:
             why.append(f"{'多' if push == 'bullish' else '空'}头惯性强（§2.3 {direction}、§2.5 是），"
                        f"{'上沿先不挂空' if push == 'bullish' else '下沿先不挂多'}（强推不去接）")
             continue
-        struct = ([lo] + [x for _, x in bottom]) if long else ([hi] + [x for _, x in top])
-        p, w = _range_plan(long, entry, exit_px, mid, stop, tick, float(k1.close), cw, cl, atr=atr, structure=struct)
+        # r3.2 审查修正：区间单的前两段止损至少在边缘外 RANGE_STAGE_EDGE_GAP 个区间高度（边缘本身不当结构位：刺出去
+        # 一两跳再回来是区间里最常见的假突破）
+        edge = lo if long else hi
+        p, w = _range_plan(long, entry, exit_px, mid, stop, tick, float(k1.close), cw, cl, atr=atr, structure=(),
+                           min_d=abs(entry - edge) + RANGE_STAGE_EDGE_GAP * height)
         if p:
             plans["long" if long else "short"] = p
         else:
@@ -685,6 +699,8 @@ def decide_range(frame: Any, tick: float | None = None) -> dict:
                 pick = "long" if (c - plans["long"]["entry_price"]) <= (plans["short"]["entry_price"] - c) else "short"
                 how = "没有偏向，挂离现价近的一边"
             why.append(f"只挂{'多' if pick == 'long' else '空'}单（{how}：{bias_txt}）")
+            if score == 0:   # 没有偏向：把另一边也带上，周期那边已挂着另一边时保留它，不来回换（r3.2 审查修正）
+                side_pick["alt"] = plans["short" if pick == "long" else "long"]
             plans = {pick: plans[pick]}
         else:
             only = next(iter(plans))

@@ -43,6 +43,7 @@
 本脚本不打印、不保存任何 API Key / Secret / Passphrase。
 """
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -1014,7 +1015,8 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
             log(f"[{inst}] {tier}：已有同向挂单 {o.get('ordId')} @ {o.get('px')}，不重复下单，跳过。")
             return
     # r3.0：区间单在拿着反向仓时挂是计划中的反手（到边缘时旧仓止盈、新仓开出），不按对冲处理
-    is_hedge = any(p["posSide"] != side and p["pos"] > 0 for p in pos) and not range_entry
+    # r3.2 审查修正：区间单也按对冲拦（每个标的同一时间只做一个方向；r3.0 的“反手”豁免取消）
+    is_hedge = any(p["posSide"] != side and p["pos"] > 0 for p in pos)
     if is_hedge and not ALLOW_HEDGE:
         # 2026-11-29 审查：对冲等于更贵、更复杂的平仓（锁住盈亏、付两份手续费、两条腿各有止损，
         # 震荡里可能两边都被打掉），而 PA 每轮都不记得上一轮的仓位，反向信号很常见。
@@ -1223,9 +1225,16 @@ def _load_pending():
         return {}
 
 
+def _atomic_write(path, text):
+    """先写临时文件再改名（r3.2 审查修正：进程在写的时候被杀，下一轮读到半个文件会当成空，交易所上的单就失管了）。"""
+    tmp = path.with_name(path.name + f".tmp{os.getpid()}")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def _save_pending(pend):
     try:
-        RULES_PENDING_FILE.write_text(json.dumps(pend, ensure_ascii=False, indent=1), encoding="utf-8")
+        _atomic_write(RULES_PENDING_FILE, json.dumps(pend, ensure_ascii=False, indent=1))
     except Exception as e:
         log(f"[规则] 写待触发形态失败：{e}")
 
@@ -1394,6 +1403,17 @@ def manual_busy_insts(now=None):
     return set(seen)
 
 
+def _correlated_busy(symbol, busy_insts):
+    """busy_insts 里有没有和 symbol 同一相关组（CORRELATION_GROUPS）的标的，有就返回它的 symbol（r3.2 审查修正）。"""
+    grp = CORRELATION_GROUPS.get(symbol)
+    if not grp:
+        return None
+    for x in POOL:
+        if x["inst"] in busy_insts and x["symbol"] != symbol and CORRELATION_GROUPS.get(x["symbol"]) == grp:
+            return x["symbol"]
+    return None
+
+
 def _system_active_insts(market):
     """这个市场里系统正在做的标的：顺势系统的待触发单、区间系统的挂单 / 仓位、系统的仓位（r3.2 合计上限用）。"""
     pool = {x["inst"] for x in (POOL_STOCKS if market == "stocks" else POOL_CRYPTO)}
@@ -1426,10 +1446,14 @@ def _mark_mixed(inst, side, c_time):
         log(f"[{inst}] 记混合仓失败：{e}")
 
 
-def _mark_owned(inst, side, c_time, source):
-    """记下这笔仓是系统开的（触发单 / 区间单成交时）；失败只记日志，不影响本轮。"""
+def _mark_owned(inst, side, c_time, source, sz=None):
+    """记下这笔仓是系统开的（触发单 / 区间单成交时）；失败只记日志，不影响本轮。
+    sz（r3.2 审查修正）：顺势单成交时的张数，之后仓位变大就按手动仓处理。"""
     try:
-        trade_guard.mark_owned(inst, side, c_time, source)
+        if sz:
+            trade_guard.mark_owned(inst, side, c_time, source, sz)
+        else:
+            trade_guard.mark_owned(inst, side, c_time, source)
     except Exception as e:
         log(f"[{inst}] 记系统仓失败：{e}")
 
@@ -1484,6 +1508,19 @@ def _rule_order_context(sym, st, order_type):
     return dec, dec_path, tier_label, factor
 
 
+def _claim_trigger_fill(inst, st, q, sym=None):
+    """触发单成交了：张数对得上计划就记成系统仓；比计划多一手以上（用户同方向的手动仓并进来了）就记成混合仓，
+    防护整笔不碰（r3.2 审查修正）。"""
+    lot = float((sym or POOL_BY_SYMBOL.get(st.get("symbol")) or {}).get("lot_sz") or 0)
+    plan_sz = float(st.get("sz") or 0)
+    if plan_sz and float(q.get("pos") or 0) > plan_sz + lot + 1e-9:
+        log(f"[{inst}] [规则] 触发单成交后 {q['posSide']} 仓 {q['pos']} 张，比计划的 {plan_sz} 张多（并进了别的仓，"
+            "可能是手动单）：按手动仓处理，防护不碰")
+        _mark_mixed(inst, q["posSide"], q.get("cTime"))
+        return
+    _mark_owned(inst, q["posSide"], q.get("cTime"), "trigger", sz=q.get("pos"))
+
+
 def place_rule_trigger(sym, st, reserved=0.0):
     """新登记的突破单直接挂交易所条件触发单（r2.9）：1H 趋势过滤 → 同一套护栏（总额度算上其他未触发的
     触发单）→ 桥接 --trigger-entry。返回 (algoId, 保证金)；没挂上返回 (None, 0)。"""
@@ -1496,6 +1533,9 @@ def place_rule_trigger(sym, st, reserved=0.0):
     if r is None:
         return None, 0.0
     m = re.search(r"TRIGGER_ALGO_ID=(\S+)", r.stdout or "")
+    mz = re.search(r'"sz": ([0-9.eE+-]+)', r.stdout or "")
+    if m and mz:
+        st["sz"] = float(mz.group(1))   # r3.2 审查修正：记下计划张数，成交时核对
     margin = (sym["long_margin"] if st["side"] == "long" else sym["short_margin"]) * factor
     return (m.group(1) if m else None), (margin if m else 0.0)
 
@@ -1508,7 +1548,14 @@ def register_rule_setups(results, now=None):
     now = time.time() if now is None else now
     now_utc = datetime.fromtimestamp(now, timezone.utc)
     pend = _load_pending()
-    range_busy = {k for k, v in _load_range().items() if v.get("orders") or v.get("filled")}   # r3.1
+    range_state = _load_range()
+    range_busy = {k for k, v in range_state.items() if v.get("orders") or v.get("filled")}   # r3.1
+
+    def active_now(market):
+        """这个市场现在在做的标的（r3.2 审查修正：按内存里的 pend 算，同一轮新登记的也算进去）。"""
+        pool = {x["inst"] for x in (POOL_STOCKS if market == "stocks" else POOL_CRYPTO)}
+        return ({k for k in pend if k in pool} | {k for k in range_busy if k in pool}
+                | {k for k in SYSTEM_POS_INSTS if k in pool})
     for res in results or []:
         plan = res.get("plan") or {}
         sym = POOL_BY_SYMBOL.get(res.get("symbol"))
@@ -1534,10 +1581,16 @@ def register_rule_setups(results, now=None):
             continue   # r3.1：同一个币同一时间只走一套
         if HOURLY_OF.get(system) and inst in pend and old_system == HOURLY_OF[system]:
             continue   # 同一标的已有 1H 的单：优先 1H，15m 的不登记（币、休市时段的股票都一样）
-        if inst not in pend and inst not in SYSTEM_POS_INSTS and _market_full(inst):
-            log(f"[{inst}] [规则] 已有 {MAX_SYMBOLS_PER_MARKET} 个{'股票' if market == 'stocks' else '币'}在做"
-                "（顺势 + 区间合计上限），本轮不加")
-            continue   # r3.2：每个市场最多 3 个标的
+        if inst not in pend and inst not in SYSTEM_POS_INSTS:
+            busy = active_now(market) - {inst}
+            if len(busy) >= MAX_SYMBOLS_PER_MARKET:
+                log(f"[{inst}] [规则] 已有 {MAX_SYMBOLS_PER_MARKET} 个{'股票' if market == 'stocks' else '币'}在做"
+                    "（顺势 + 区间合计上限），本轮不加")
+                continue   # r3.2：每个市场最多 3 个标的
+            mate = _correlated_busy(sym["symbol"], busy)
+            if mate:
+                log(f"[{inst}] [规则] 同一相关组的 {mate} 已经在做（同一相关组同时只做一个），本轮不加")
+                continue   # r3.2 审查修正：SOXL / TQQQ / NVDA / QQQ 这类同涨同跌的不同时做
         if market == "stocks" and _stock_entries_stopped(system, now_utc):
             why_s = "正股快开始交易（不到 1 小时），休市时段不开新仓" if MARKET_RULES[system].get("closed")                 else "收盘前 1 小时不开新仓"
             log(f"[{inst}] [规则] {why_s}，不登记。")
@@ -1600,7 +1653,7 @@ def execute_rule_setup(sym, st):
         side = "long" if dec.get("order_direction") in ("做多", "long") else "short"
         for q in positions(sym["inst"]) or []:   # 只认这次调用之后开的仓（桥接可能跳过了没下单）
             if q["posSide"] == side and q["pos"] > 0 and float(q.get("cTime") or 0) >= t0 * 1000 - 5000:
-                _mark_owned(sym["inst"], side, q.get("cTime"), "market")
+                _mark_owned(sym["inst"], side, q.get("cTime"), "market", sz=q.get("pos"))
     return True
 
 
@@ -1608,13 +1661,20 @@ def _check_trigger_order(inst, st, sym, now, now_utc):
     """挂了交易所触发单的待触发单：返回 \"keep\" / \"drop\"（已处理完）/ \"changed\"（仍保留但状态变了）。"""
     ids = _pending_trigger_ids(inst)
     if ids is None:
-        return "keep"   # 查询失败：下一轮再看
+        # 查询失败：下一轮再看。r3.2 审查修正：但到了该停的时候照样去撤（撤成功说明还没触发；撤不掉留原因下一轮再看）
+        if sym and _market_of(sym) == "stocks" and _stock_entries_stopped(st.get("system"), now_utc):
+            why = "查不到触发单列表，但已到停止开新仓的时候，照样撤"
+            if _cancel_trigger(inst, st, why):
+                return "drop"
+            st["cancel_reason"] = why
+            return "changed"
+        return "keep"
     if str(st["algo_id"]) not in ids:
         pos = positions(inst)
         filled = pos is not None and any(q["posSide"] == st["side"] and q["pos"] > 0 for q in pos)
         if filled:   # r3.0：记下这是系统的仓（触发后交易所下的单不一定带 tag）
             q = next(q for q in pos if q["posSide"] == st["side"] and q["pos"] > 0)
-            _mark_owned(inst, st["side"], q.get("cTime"), "trigger")
+            _claim_trigger_fill(inst, st, q, sym)
         log(f"[{inst}] [规则] 触发单 {st['algo_id']} " + (
             "已触发成交（止损已附带，止盈由防护按计划补挂）" if filled
             else "已不在交易所（已撤、或触发后下单失败）") + "，移除。")
@@ -1759,6 +1819,9 @@ def _run_rules_market(market, todo):
                 f"扣成本期望 {plan.get('expectancy_r')}R）" + ("——影子单，只记录不下单。" if SIGNAL_SOURCE == "off" else ""))
         else:
             log(f"[{sym.get('inst', res.get('symbol'))}] [规则] {res.get('outcome')}：{res.get('reason')}")
+        src = (res.get("trend_ma") or {}).get("src")
+        if prof.get("trend_timeframe") == "1d" and src and src != "yahoo":
+            log(f"[{sym.get('inst', res.get('symbol'))}] [规则] 日线 520 用的是 {src}（正股历史这一轮拉不到或用了缓存）")
         _append_jsonl(RULES_SHADOW_LOG, {
             "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
             "epoch": round(time.time(), 1),
@@ -1802,8 +1865,8 @@ def run_closed_stock_trend():
 
 
 def _closed_flatten_window(now_utc=None):
-    """休市时段股票顺势仓的收尾时段：离正股开始交易不到 RANGE_FLAT_BEFORE_MIN 分钟起，到开始交易后 60 分钟
-    （平仓失败时继续重试）。"""
+    """休市时段股票顺势仓的收尾时段：离正股开始交易不到 RANGE_FLAT_BEFORE_MIN 分钟起，到正股常规时段开盘（09:30）
+    为止（平仓失败继续重试；r3.2 审查修正：原来只到盘前开始后 60 分钟，盘前才成交的残留单会漏掉）。"""
     now_utc = now_utc or datetime.now(timezone.utc)
     ok, mins = range_window(now_utc)
     if ok:
@@ -1815,7 +1878,21 @@ def _closed_flatten_window(now_utc=None):
     except Exception:
         return False
     sess = underlying_session(now_et.date(), tz)
-    return bool(sess and sess[0] <= now_et < sess[0] + timedelta(minutes=60))
+    return bool(sess and sess[0] <= now_et and now_et.time() < dtime(9, 30))
+
+
+def cancel_due_closed_triggers(now_utc=None):
+    """休市时段系统的待触发单到了该停的时候就撤（r3.2 审查修正：放在熔断检查之前——熔断了、查不到平仓记录时
+    process_rule_triggers 不会跑，单会留到正股开始交易后成交）。撤不掉记下原因，下一轮再撤。"""
+    pend = _load_pending()
+    changed = False
+    for inst, st in list(pend.items()):
+        if MARKET_RULES.get(st.get("system") or "", {}).get("closed") and \
+                _stock_entries_stopped(st.get("system"), now_utc):
+            _drop_pending(pend, inst, "正股快开始交易，休市时段的顺势单撤掉")
+            changed = True
+    if changed:
+        _save_pending(pend)
 
 
 def flatten_closed_stock_trend(now_utc=None):
@@ -1838,8 +1915,8 @@ def flatten_closed_stock_trend(now_utc=None):
             c = float(q.get("cTime") or 0) / 1000
             if q["pos"] <= 0 or not c:
                 continue
-            if not range_window(datetime.fromtimestamp(c, timezone.utc))[0]:
-                continue   # 正股交易时开的仓（交易时段系统的）：不在这里平
+            if in_us_session(datetime.fromtimestamp(c, timezone.utc)):
+                continue   # 正股常规时段开的仓（交易时段系统的）：不在这里平；休市和盘前盘后开的都是残留，平掉
             if _owner(inst, q) != "system":
                 log(f"[{inst}] 休市时段顺势仓收尾：{q['posSide']} 仓不是系统开的（手动单），不平。")
                 continue
@@ -1917,7 +1994,7 @@ def _load_range():
 
 def _save_range(state):
     try:
-        RANGE_STATE_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
+        _atomic_write(RANGE_STATE_FILE, json.dumps(state, ensure_ascii=False, indent=1))
     except Exception as e:
         log(f"[区间] 写区间状态失败：{e}")
 
@@ -2204,6 +2281,16 @@ def _place_range_sides(sym, st, plans, rng, state, now):
     RANGE_REPRICE_FRAC 撤了重挂；这一边本轮没有计划就撤掉。每挂一张就存一次状态。"""
     inst = sym["inst"]
     height = float((rng or {}).get("height") or 0)
+    # r3.2 审查修正：先撤后挂——本轮不挂的那一边先撤；换边时旧的一边撤不掉（或者刚成交）就不挂新的一边
+    for side in ("long", "short"):
+        if st.get("withdraw"):
+            break
+        o = st["orders"].get(side)
+        if o and side not in st["filled"] and (plans.get(side) is None or st["filled"]):
+            why = ("拿着另一个方向的区间仓（每个标的同一时间只做一个方向）" if st["filled"]
+                   else f"换边：这一轮只挂{_SIDE_CN.get(next(iter(plans)), '')}单（按 K 线状态和成交量选边）" if plans
+                   else "这一边本轮不挂（现价已越过挂单价、冲劲太猛或扣成本期望不为正）")
+            _drop_range_order(inst, st, side, o, why, now)
     for side in ("long", "short"):
         if st.get("withdraw"):
             break   # 发现混了手动单：这个标的不再挂新单
@@ -2211,13 +2298,11 @@ def _place_range_sides(sym, st, plans, rng, state, now):
         o = st["orders"].get(side)
         if side in st["filled"]:
             continue   # 已经拿着这个方向：等它止盈 / 止损
-        if st["filled"]:   # r3.2（用户“每个标的每次都只做一个方向”）：拿着另一个方向的区间仓时这一边不挂，挂着的撤掉
-            if o:
-                _drop_range_order(inst, st, side, o, "拿着另一个方向的区间仓（每个标的同一时间只做一个方向）", now)
+        other = "short" if side == "long" else "long"
+        if st["filled"] or st["orders"].get(other):
+            # r3.2（用户“每个标的每次都只做一个方向”）：拿着仓、或者另一边的单还挂着（撤不掉 / 刚成交没认领），这一边不挂
             continue
         if plan is None:
-            if o:
-                _drop_range_order(inst, st, side, o, "这一边本轮不挂（现价已越过挂单价、冲劲太猛或扣成本期望不为正）", now)
             continue
         if o:
             if abs(float(o.get("px") or 0) - float(plan["entry_price"])) <= RANGE_REPRICE_FRAC * height + 1e-12:
@@ -2263,6 +2348,13 @@ def register_range_setups(results, now=None):
         st.setdefault("orders", {})
         st.setdefault("filled", {})
         plans = res.get("plans") or {}
+        pick = (res.get("range") or {}).get("side_pick") or {}
+        alt = pick.get("alt")
+        if alt and pick.get("score") == 0 and len(plans) == 1:
+            # r3.2 审查修正：没有偏向时引擎挂离现价近的一边；已经挂着另一边的话保留它，免得价格在中线附近来回时每 5 分钟换一次边
+            alt_side = "long" if alt.get("order_direction") == "做多" else "short"
+            if alt_side in st["orders"] and alt_side not in plans and alt_side not in st["filled"]:
+                plans = {alt_side: alt}
         try:
             if inst in MANUAL_BUSY:   # r3.1：用户在手动操作这个标的，系统不做（挂着的区间单撤掉，已成交的照常管）
                 if st["orders"] and _sync_range(inst, st, now) is not None:
@@ -2272,6 +2364,10 @@ def register_range_setups(results, now=None):
                 if st["orders"] and _sync_range(inst, st, now) is not None:
                     for side, o in list(st["orders"].items()):
                         _drop_range_order(inst, st, side, o, f"不再是可做的区间：{str(res.get('reason'))[:60]}", now)
+            elif not (st["orders"] or st["filled"]) and _correlated_busy(sym["symbol"], _system_active_insts(
+                    _range_market(inst)) - {inst}):
+                log(f"[{inst}] [区间] 同一相关组的 {_correlated_busy(sym['symbol'], _system_active_insts(_range_market(inst)) - {inst})}"
+                    " 已经在做（同一相关组同时只做一个），本轮不加")
             elif not (st["orders"] or st["filled"]) and (sum(
                     1 for k, v in state.items() if k != inst and _range_market(k) == _range_market(inst)
                     and (v.get("orders") or v.get("filled"))) >= RANGE_MAX_SYMBOLS or _market_full(inst)):
@@ -2309,6 +2405,15 @@ def register_range_setups(results, now=None):
     return state
 
 
+def _tp1_done(inst, side):
+    """这个方向的系统仓 TP1 是不是已经成交过（防护记的 breakeven / tp_done）；读不到按否。"""
+    try:
+        rec = (trade_guard.load_state().get("positions") or {}).get(f"{inst}|{side}") or {}
+        return bool(rec.get("breakeven")) or int(rec.get("tp_done") or 0) >= 1
+    except Exception:
+        return False
+
+
 def manage_range_orders(now=None):
     """每轮管理区间系统（熔断检查之前跑，熔断了也要收尾）：对账（认领成交、清掉不在了的单、仓位换过不再认领）、
     反手收尾（两个方向都是区间系统开的 → 平掉先开的）、股票离正股开始交易不到 1 小时撤掉没成交的单、
@@ -2343,6 +2448,10 @@ def manage_range_orders(now=None):
                     log(f"[{inst}] [区间] 反手：{_SIDE_CN[new]}单已成交，平掉先开的{_SIDE_CN[old]}单（{held[old]['pos']} 张）")
                     if trade_guard.close_position_market(inst, old, log):
                         st["filled"].pop(old, None)
+                for side in [x for x in list(st["orders"]) if x in st["filled"] and _tp1_done(inst, x)]:
+                    # r3.2 审查修正：部分成交后 TP1 已成交（止损已移到保本）：剩下没成交的入场单撤掉，免得新成交的那部分
+                    # 止损就在自己的入场价上、马上被扫掉
+                    _drop_range_order(inst, st, side, st["orders"][side], "TP1 已成交，剩下没成交的入场单不再挂", now)
                 if stop_new:
                     for side, o in list(st["orders"].items()):
                         _drop_range_order(inst, st, side, o, why_stop, now)
@@ -2402,7 +2511,7 @@ def mark_trigger_fills():
         for q in positions(inst) or []:
             if q["posSide"] == st.get("side") and q["pos"] > 0 and \
                     float(q.get("cTime") or 0) >= float(st.get("created") or 0) * 1000 - 60000:
-                _mark_owned(inst, q["posSide"], q.get("cTime"), "trigger")
+                _claim_trigger_fill(inst, st, q)
 
 
 def run_pa_parallel(syms, max_parallel=None, timeout=None):
@@ -2642,7 +2751,7 @@ def main():
         except Exception as e:
             log(f"[{s['inst']}] 保护单对账异常：{e}")
         try:
-            trade_guard.protect_profits(s["inst"], log)   # r3.2：TP1 后保本、TP2 后止损移到 TP1
+            trade_guard.protect_profits(s["inst"], log, s["tick_sz"])   # r3.2：TP1 后保本、TP2 后止损移到 TP1
         except Exception as e:
             log(f"[{s['inst']}] 止盈后移止损异常：{e}")
         try:
@@ -2661,7 +2770,8 @@ def main():
         flat_stocks_before_close()
     except Exception as e:
         log(f"收盘前平仓检查异常：{e}")
-    try:   # r3.2：休市时段开的股票顺势仓，正股开始交易前平掉（熔断了也要平）
+    try:   # r3.2：休市时段的股票顺势单到时撤掉、休市时段开的仓正股开始交易前平掉（熔断了也要做）
+        cancel_due_closed_triggers()
         flatten_closed_stock_trend()
     except Exception as e:
         log(f"休市时段股票顺势仓收尾异常：{e}")
@@ -2691,7 +2801,10 @@ def main():
     except Exception as e:
         log(f"[手动] 判断用户手动操作异常：{e}")
     if SIGNAL_SOURCE == "rules":
-        process_rule_triggers()
+        try:
+            process_rule_triggers()
+        except Exception as e:   # r3.2 审查修正：一个出错不让整轮的规则 / 区间都停
+            log(f"[规则] 检查待触发单异常：{e}")
         pa_round = datetime.now(timezone.utc).minute % 15 < 5
         if modes and pa_round:
             register_rule_setups(run_rules_shadow(selected, modes))

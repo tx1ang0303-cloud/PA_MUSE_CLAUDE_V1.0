@@ -83,6 +83,11 @@ FUNNEL = [
     ("区间收尾平仓", r"\[区间\] 收尾平仓"),
     ("区间不做（非区间系统的仓/单、冷却）", r"不做区间|多半是真突破打了止损），先停"),
     ("区间运行失败", r"\[区间\] \S*?(运行失败|读结果失败|运行异常|管理异常|登记异常|挂单异常|撤单异常)"),
+    ("休市时段顺势仓收尾", r"休市时段顺势仓收尾：\S+ 仓"),         # r3.2
+    ("分段止损补段", r"补上分段止损"),
+    ("保本 / 锁利移动", r"(保本|锁利)移动："),
+    ("周线参考减仓", r"周线参考——"),
+    ("同一相关组不加", r"同一相关组的 \S+ 已经在做"),
     ("okx CLI 重装", r"okx CLI 缺失"),
     ("异常", r"Traceback|异常："),
 ]
@@ -736,7 +741,9 @@ def rules_stats(rows: list, candles: dict, consts: dict) -> dict:
             continue
         seen.add(key)
         # 有效期与实盘一致（r2.7）：币的确认单（1H 信号棒）两小时 = 24 根 5m，其余 30 分钟 = 6 根
-        fill = 24 if (plan.get("tier") or "确认") == "确认" and r.get("market") == "crypto" else 6
+        # r3.2：休市时段的股票 1H 系统（stocks1h）确认单也是两小时
+        fill = 24 if (plan.get("tier") or "确认") == "确认" and (r.get("market") == "crypto"
+                                                              or r.get("system") == "stocks1h") else 6
         out = replay_stop_entry(plan, _f(r["epoch"]) * 1000, candles.get(r.get("inst"), []), cw, cl,
                                 fill_bars=fill)
         res[out["result"]] += 1

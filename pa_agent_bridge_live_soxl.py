@@ -57,6 +57,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import subprocess
 import sys
 import time
@@ -129,7 +130,8 @@ def parse_float(v):
     try:
         if v is None or str(v).strip() == "":
             return None
-        return float(str(v).strip())
+        x = float(str(v).strip())
+        return x if math.isfinite(x) else None   # r3.2 审查修正：NaN / inf 不当价格
     except (ValueError, TypeError):
         return None
 
@@ -164,6 +166,43 @@ def live_price(inst_id: str):
     return find_last(okx_json("market", "ticker", inst_id))
 
 
+def mark_price(inst_id: str):
+    """标记价格（r3.2）；查不到返回 None。"""
+    rows = query_rows("market", "mark-price", "--instType", "SWAP", "--instId", inst_id)
+    for r in rows or []:
+        v = parse_float((r or {}).get("markPx"))
+        if v:
+            return v
+    return None
+
+
+def trigger_side_ok(inst_id: str, long: bool, entry: float, last, mark=None):
+    """突破单的触发价必须还在现价和（按标记价格触发时）标记价格的外侧：做多在上方、做空在下方（r3.2 审查修正：
+    交易所按“触发价在当前价上方还是下方”定触发方向，已经越过时追突破的单会变成“回落到入场价才买 / 卖”）。
+    返回 (能不能挂, 用来比较的标记价格)；查不到标记价格按不能挂。"""
+    mk = mark if mark is not None else (mark_price(inst_id) if trigger_px_type(inst_id) == "mark" else last)
+    if last is None or mk is None:
+        return False, mk
+    bad = any((x >= entry) if long else (x <= entry) for x in (last, mk))
+    return (not bad), mk
+
+
+def leverage_ok(inst_id: str, pos_side: str, lever) -> bool:
+    """设杠杆后核对交易所上这个方向的杠杆就是要的（r3.2 审查修正：设杠杆被拒时 CLI 退出码也可能是 0，单子会按上一笔
+    留下的杠杆成交，防爆仓的杠杆上限就白算了）。查不到或对不上返回 False。"""
+    rows = query_rows("swap", "get-leverage", "--instId", inst_id, "--mgnMode", "isolated")
+    if rows is None:
+        print("杠杆核对：查不到当前杠杆。", flush=True)
+        return False
+    got = [parse_float(r.get("lever")) for r in rows if isinstance(r, dict)
+           and (r.get("posSide") in (pos_side, "", None, "net"))]
+    got = [g for g in got if g]
+    ok = any(abs(g - float(lever)) < 1e-9 for g in got)
+    if not ok:
+        print(f"杠杆核对：交易所上是 {got}，要的是 {lever}，不下单。", flush=True)
+    return ok
+
+
 def position_exists(inst_id: str, pos_side: str, timeout_s=60) -> bool:
     """轮询确认对应方向的仓位已成交（sz>0）。限价单未成交就返回 False。
     注意：okx --json 返回的是裸 JSON 数组，不是 {"data": [...]}。
@@ -180,6 +219,9 @@ def position_exists(inst_id: str, pos_side: str, timeout_s=60) -> bool:
     return False
 
 
+_LAST_CTIME: dict = {}
+
+
 def _actual_position_size(inst_id: str, pos_side: str):
     """成交后重读该方向实际持仓张数。查不到返回 None。
     （2026-11-28 复查 H2：保护单和 state 必须用实际成交张数，不用计划张数。）"""
@@ -189,6 +231,7 @@ def _actual_position_size(inst_id: str, pos_side: str):
             (data.get("data") or [] if isinstance(data, dict) else [])
         for e in entries:
             if e.get("posSide") == pos_side:
+                _LAST_CTIME[(inst_id, pos_side)] = parse_float(e.get("cTime"))   # r3.2：保护记录要记开仓时间
                 return parse_float(e.get("pos")) or 0.0
     except Exception:
         pass
@@ -440,10 +483,6 @@ def place_protection(inst_id: str, pos_side: str, sz: float, sl: float,
     if not any(oks):
         print("止损单挂单失败：", " ".join(sl_cmds[-1]), flush=True)
         return False, "failed"
-    if not all(oks):   # 有几段没挂上：这几段的张数挂到结构止损上，整笔仓始终有止损
-        miss = round(sum(s for (_, s), ok in zip(legs, oks) if not ok), 8)
-        print(f"有 {oks.count(False)} 段止损没挂上，这 {miss} 张改挂在结构止损 {sl}", flush=True)
-        run_cmd(build_sl_algo_cmd(inst_id, pos_side, sl, miss))
     ok_tp, how = place_tp_legs(inst_id, pos_side, levels, tick_sz)
     # 止损复查（2026-11-28 复查）：run_cmd 只看进程退出码，OKX 拒单时 CLI 仍可能返回 0，
     # 必须复查算法单确实存在，否则系统会误以为已保护。复查失败返回 False，防护下轮补挂。
@@ -451,9 +490,20 @@ def place_protection(inst_id: str, pos_side: str, sz: float, sl: float,
     if rows is None:
         print("保护单复查：查不到算法单，视为挂单失败。", flush=True)
         return False, "verify-failed"
-    legs = [e for e in rows if e.get("posSide") == pos_side
-            and (e.get("state") or "effective") in ("effective", "live")]
-    if not any(parse_float(e.get("slTriggerPx")) for e in legs):
+    alg = [e for e in rows if e.get("posSide") == pos_side
+           and (e.get("state") or "effective") in ("effective", "live")]
+    # r3.2 审查修正：逐段按价位核对（交易所当场拒单时 CLI 退出码也可能是 0）；没挂上的那几段的张数挂到结构止损上，
+    # 整笔仓始终有止损
+    have = [parse_float(e.get("slTriggerPx")) for e in alg if parse_float(e.get("slTriggerPx"))]
+    tol = (tick_sz or 0.0) * 0.5 + 1e-9
+    miss = round(sum(s for px, s in legs if not any(abs(px - h) <= tol for h in have)), 8)
+    if miss > 0:
+        print(f"保护单复查：有 {miss} 张的止损段没挂上，改挂在结构止损 {sl}", flush=True)
+        run_cmd(build_sl_algo_cmd(inst_id, pos_side, sl, miss))
+        rows = query_rows("swap", "algo", "orders", "--instId", inst_id)
+        alg = [e for e in (rows or []) if e.get("posSide") == pos_side
+               and (e.get("state") or "effective") in ("effective", "live")]
+    if not any(parse_float(e.get("slTriggerPx")) for e in alg):
         print("保护单复查：止损腿不在，视为挂单失败。", flush=True)
         return False, "verify-failed"
     if not ok_tp:
@@ -582,6 +632,8 @@ def record_protection(detail: dict):
         "tp3": detail.get("take_profit_price_3"),          # r3.2 分段
         "stages": list(detail.get("stop_stages") or []),
         "stages_placed": True,                             # 保护单是按分段挂的（防护不再补段）
+        "ctime": detail.get("ctime"),                      # r3.2 审查修正：按开仓时间认这条记录属于哪笔仓
+        "tp_done": 0, "breakeven": False, "locked": False,
         "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
     state["positions"] = positions
@@ -807,6 +859,12 @@ def main():
             if dev > 0.02:
                 print("偏离超过 2%，跳过，不下单。", flush=True)
                 return 0
+            if args.trigger_entry:
+                ok_side, mk = trigger_side_ok(args.inst_id, detail["posSide"] == "long", entry, px)
+                if not ok_side:
+                    print(f"触发单不挂：现价 {px}、标记价格 {mk} 已在入场价 {entry} 另一侧（或查不到标记价格），"
+                          "交易所会把突破单当成回落单。", flush=True)
+                    return 0
     if args.range_entry:
         # r3.0：设杠杆 → 挂只做挂单的区间单（附带止损）→ 记下单计划（成交后防护按计划挂止盈）。不等成交。
         print("OKX 命令：", " ".join(cmds[0]), flush=True)
@@ -814,7 +872,7 @@ def main():
         if not execute:
             print("dry-run：未下单。", flush=True)
             return 0
-        if not run_cmd(cmds[0]):
+        if not run_cmd(cmds[0]) or not leverage_ok(args.inst_id, detail["posSide"], detail["lever"]):
             print("杠杆设置失败，停止，不挂区间单。", flush=True)
             return 0
         ord_id = place_range_entry(args.inst_id, detail)
@@ -832,7 +890,7 @@ def main():
         if not execute:
             print("dry-run：未下单。", flush=True)
             return 0
-        if not run_cmd(cmds[0]):
+        if not run_cmd(cmds[0]) or not leverage_ok(args.inst_id, detail["posSide"], detail["lever"]):
             print("杠杆设置失败，停止，不挂触发单。", flush=True)
             return 0
         algo_id = place_trigger_entry(args.inst_id, detail)
@@ -850,7 +908,8 @@ def main():
         # 主单若是限价单未成交，绝不挂保护单，否则可能在没有仓位的情况下挂出反向单
         for i, c in enumerate(cmds):
             ok_run = run_cmd(c)
-            if i == 0 and not ok_run:
+            if i == 0 and ok_run and not leverage_ok(args.inst_id, detail["posSide"], detail["lever"]):
+                ok_run = False   # r3.2 审查修正：设杠杆后核对
                 # 2026-11-28 复查 M4：杠杆设置失败不能静默忽略，否则主单按
                 # 账户现有杠杆执行，实际保证金会被放大（计划 15x、实际 3x 时
                 # 40 USDT 的单实际占用 200 USDT）。设不上杠杆就不下单。
@@ -880,12 +939,15 @@ def main():
                 print(f"实际成交 {actual_sz} 张（计划 {detail['sz']} 张），"
                       f"保护单按实际张数挂。", flush=True)
             detail["sz"] = actual_sz
+            detail["ctime"] = _LAST_CTIME.get((args.inst_id, detail["posSide"]))
         ok_prot, method = place_protection(
             args.inst_id, detail["posSide"], detail["sz"],
             detail["stop_loss_price"], detail["take_profit_price"],
             detail.get("take_profit_price_2"), args.lot_sz, execute=True,
             tick_sz=args.tick_sz, tp3=detail.get("take_profit_price_3"), stages=detail.get("stop_stages"))
-        if ok_prot:
+        if ok_prot or method == "tp-incomplete":
+            # r3.2 审查修正：止损复查通过就写记录（止盈没挂全由防护下轮补）；不写的话防护看到腿都在会一直跳过，
+            # 这笔仓就永远不保本、TP1 之后还会被时间止损平掉
             record_protection(detail)
             print(f"保护单已挂（{method}），仓位信息已记入 trade_state.json。", flush=True)
         else:

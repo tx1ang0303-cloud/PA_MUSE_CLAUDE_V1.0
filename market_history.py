@@ -26,9 +26,14 @@ HISTORY_DIR = BASE / "history"
 HISTORY_YEARS = 3
 REFRESH_HOURS = 12
 MAX_STALE_DAYS = 7
+FRESH_CACHE_HOURS = 36    # 日线缓存超过 36 小时就先用合约自己的日线（定方向不能用好几天前的数据）
+FAIL_BACKOFF_MIN = 30     # 拉取失败后 30 分钟内不再重拉（每个周期是新进程，记在 history/*.fail 里）
+NET_TIMEOUT_S = 5.0       # 单次请求超时
+NET_BUDGET_S = 20.0       # 每个进程联网总时长上限：超过就只用缓存（不能拖住 5 分钟一轮的周期）
 STOCK_SYMBOLS = frozenset({"SOXL", "TQQQ", "NVDA", "TSLA", "PLTR", "MSTR", "COIN", "QQQ"})   # 与 POOL_STOCKS 一致（测试锁着）
 _UA = "Mozilla/5.0"   # 通用客户端标识，不带任何账户信息
 _MEM: dict = {}
+_NET = {"spent": 0.0}
 
 
 def _et(ts: float) -> datetime:
@@ -36,10 +41,16 @@ def _et(ts: float) -> datetime:
     return datetime.fromtimestamp(ts, timezone.utc).astimezone(ZoneInfo("America/New_York"))
 
 
-def _get_json(url: str, timeout: float = 15.0):
-    req = urllib.request.Request(url, headers={"User-Agent": _UA, "Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:   # 走环境变量里的代理（VM 的出网代理）
-        return json.loads(r.read().decode("utf-8"))
+def _get_json(url: str, timeout: float = NET_TIMEOUT_S):
+    if _NET["spent"] >= NET_BUDGET_S:
+        raise TimeoutError("本进程联网时长已用完，只用缓存")
+    t0 = time.time()
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": _UA, "Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:   # 走环境变量里的代理（VM 的出网代理）
+            return json.loads(r.read().decode("utf-8"))
+    finally:
+        _NET["spent"] += time.time() - t0
 
 
 # ── 解析 ──────────────────────────────────────────────────────────────────────────────
@@ -119,6 +130,8 @@ def fetch_okx(inst_id: str, interval: str, get=None, now: float | None = None, s
         url = (f"https://www.okx.com/api/v5/market/history-candles?instId={urllib.parse.quote(inst_id)}"
                f"&bar={bar}&limit=100" + (f"&after={after}" if after else ""))
         d = get(url)
+        if isinstance(d, dict) and str(d.get("code", "0")) != "0":   # 限频等错误：按拉取失败处理，不把截断的历史当新数据
+            raise RuntimeError(f"OKX 返回 {d.get('code')} {d.get('msg', '')}")
         page = (d or {}).get("data") or []
         if not page:
             break
@@ -154,6 +167,22 @@ def _write_cache(key: str, interval: str, rows: list, source: str, now: float | 
         pass
 
 
+def _failed_recently(key: str, interval: str, now: float) -> bool:
+    try:
+        t = float(_cache_path(key, interval).with_suffix(".fail").read_text(encoding="utf-8"))
+        return now - t < FAIL_BACKOFF_MIN * 60
+    except Exception:
+        return False
+
+
+def _mark_failed(key: str, interval: str, now: float):
+    try:
+        HISTORY_DIR.mkdir(parents=True, exist_ok=True)
+        _cache_path(key, interval).with_suffix(".fail").write_text(str(now), encoding="utf-8")
+    except Exception:
+        pass
+
+
 def series(symbol: str, inst_id: str, interval: str, now: float | None = None, get=None) -> dict:
     """某标的的日线 / 周线（三年，已收盘，旧到新）：{"rows": [...], "source": "yahoo|okx|okx-perp|cache", "age_h": …}。
     股票先用正股（Yahoo），币用 OKX；都拉不到用 7 天内的缓存，股票再退回 OKX 合约自己的 K 线；都没有 rows 为空。"""
@@ -171,26 +200,42 @@ def series(symbol: str, inst_id: str, interval: str, now: float | None = None, g
         _MEM[mk] = out
         return out
     rows, source = [], ""
-    try:
-        rows = fetch_yahoo(symbol.upper(), interval, get, now) if stock else fetch_okx(inst_id, interval, get, now)
-        source = "yahoo" if stock else "okx"
-    except Exception:
-        rows = []
+    if not _failed_recently(key, interval, now):   # r3.2 审查修正：刚失败过就不重拉（每次失败最多耗 5 秒 × 几页）
+        try:
+            rows = fetch_yahoo(symbol.upper(), interval, get, now) if stock else fetch_okx(inst_id, interval, get, now)
+            source = "yahoo" if stock else "okx"
+        except Exception:
+            rows = []
+            _mark_failed(key, interval, now)
     if rows:
         _write_cache(key, interval, rows, source, now)
         out = {"rows": rows, "source": source, "fetched": now}
         _MEM[mk] = out
         return out
-    if cached and now - float(cached.get("fetched") or 0) < MAX_STALE_DAYS * 86400 and cached["rows"]:
-        return {"rows": [tuple(x) for x in cached["rows"]], "source": "cache", "fetched": float(cached["fetched"])}
-    if stock:   # 正股历史拉不到：退回 OKX 合约自己的 K 线（上线以来，周线可能不够 23 根）
+    age = now - float((cached or {}).get("fetched") or 0)
+    old = {"rows": [tuple(x) for x in cached["rows"]], "source": "cache", "fetched": float(cached["fetched"])} \
+        if cached and cached.get("rows") and age < MAX_STALE_DAYS * 86400 else None
+    if old and (interval != "1d" or age < FRESH_CACHE_HOURS * 3600 or not stock):
+        _MEM[mk] = old
+        return old
+    if stock:   # 正股历史拉不到：退回 OKX 合约自己的 K 线（上线以来，周线可能不够 23 根）；日线缓存太旧时也先用它
+        pkey = inst_id
         try:
-            rows = fetch_okx(inst_id, interval, get, now)
+            rows = [] if _failed_recently(pkey, interval, now) else fetch_okx(inst_id, interval, get, now)
         except Exception:
             rows = []
+            _mark_failed(pkey, interval, now)
         if rows:
-            return {"rows": rows, "source": "okx-perp", "fetched": now}
-    return {"rows": [], "source": "none", "fetched": now}
+            out = {"rows": rows, "source": "okx-perp", "fetched": now}
+            _write_cache(key, interval, rows, "okx-perp", now - (REFRESH_HOURS - 1) * 3600)   # 1 小时后再试正股历史
+            _MEM[mk] = out
+            return out
+    if old:
+        _MEM[mk] = old
+        return old
+    out = {"rows": [], "source": "none", "fetched": now}
+    _MEM[mk] = out
+    return out
 
 
 def closes(symbol: str, inst_id: str, interval: str, now: float | None = None, get=None) -> list:
@@ -206,20 +251,20 @@ HTF_MIN_FACTOR = 0.25       # 两条都中也不低于四分之一
 
 
 def htf_context(symbol: str, inst_id: str, price: float | None = None, now: float | None = None, get=None) -> dict:
-    """日线 520、周线 520、52 周位置（用正股 / 币的长历史）。拿不到的项为 None。"""
+    """周线 520、52 周位置（用正股 / 币三年的周线）。拿不到的项为 None。只拉周线（r3.2 审查修正：日线这里用不到，
+    币拉三年日线要 11 页；交易时段股票的日线方向在规则进程里另外取）。"""
     import brooks_rules as br
-    d = series(symbol, inst_id, "1d", now, get)
     w = series(symbol, inst_id, "1w", now, get)
-    daily = br.ma_state([r[4] for r in reversed(d["rows"])])
+    daily = None
     weekly = br.ma_state([r[4] for r in reversed(w["rows"])])
     last52 = w["rows"][-52:]
-    px = price or (d["rows"][-1][4] if d["rows"] else (w["rows"][-1][4] if w["rows"] else None))
+    px = price or (w["rows"][-1][4] if w["rows"] else None)
     pos52 = hi52 = lo52 = None
     if len(last52) >= 26 and px:   # 至少半年的周线才算 52 周位置
         hi52, lo52 = max(r[2] for r in last52), min(r[3] for r in last52)
         pos52 = (px - lo52) / (hi52 - lo52) if hi52 > lo52 else None
     return {"daily": daily, "weekly": weekly, "pos52": pos52, "hi52": hi52, "lo52": lo52,
-            "src_daily": d["source"], "src_weekly": w["source"], "bars_daily": len(d["rows"]), "bars_weekly": len(w["rows"])}
+            "src_weekly": w["source"], "bars_weekly": len(w["rows"])}
 
 
 def htf_factor(ctx: dict, is_long: bool) -> tuple[float, str]:
