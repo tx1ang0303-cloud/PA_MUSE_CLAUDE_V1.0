@@ -312,7 +312,8 @@ def positions(inst_id):
                 continue
             out.append({"posSide": e.get("posSide"), "pos": _pos,
                         "margin": float(e.get("margin") or 0),
-                        "cTime": float(e.get("cTime") or 0) or None})
+                        "cTime": float(e.get("cTime") or 0) or None,
+                        "avgPx": float(e.get("avgPx") or 0) or None})
         except (TypeError, ValueError):
             continue
     return out
@@ -1286,8 +1287,28 @@ def flat_stocks_before_close(now_utc=None):
             continue
         for q in pos:
             if q["pos"] > 0 and (q.get("cTime") or 0) >= open_ms:
+                if _owner(x["inst"], q) != "system":
+                    log(f"[{x['inst']}] 收盘前平仓：{q['posSide']} 仓不是系统开的（手动单），不平。")
+                    continue
                 log(f"[{x['inst']}] 收盘前平仓：{q['posSide']} 仓 {q['pos']} 张（今天开的，不过夜），市价平掉。")
                 trade_guard.close_position_market(x["inst"], q["posSide"], log)
+
+
+def _owner(inst, q):
+    """这笔仓是不是系统开的（r3.0：防护只管系统单）；判断出错返回 \"unknown\"（按不是系统的处理，不碰）。"""
+    try:
+        return trade_guard.position_owner(inst, q)
+    except Exception as e:
+        log(f"[{inst}] 判断仓位归属出错：{e}（按手动单处理，不碰）")
+        return "unknown"
+
+
+def _mark_owned(inst, side, c_time, source):
+    """记下这笔仓是系统开的（触发单 / 区间单成交时）；失败只记日志，不影响本轮。"""
+    try:
+        trade_guard.mark_owned(inst, side, c_time, source)
+    except Exception as e:
+        log(f"[{inst}] 记系统仓失败：{e}")
 
 
 def _rule_order_context(sym, st, order_type):
@@ -1429,6 +1450,9 @@ def _check_trigger_order(inst, st, sym, now, now_utc):
     if str(st["algo_id"]) not in ids:
         pos = positions(inst)
         filled = pos is not None and any(q["posSide"] == st["side"] and q["pos"] > 0 for q in pos)
+        if filled:   # r3.0：记下这是系统的仓（触发后交易所下的单不一定带 tag）
+            q = next(q for q in pos if q["posSide"] == st["side"] and q["pos"] > 0)
+            _mark_owned(inst, st["side"], q.get("cTime"), "trigger")
         log(f"[{inst}] [规则] 触发单 {st['algo_id']} " + (
             "已触发成交（止损已附带，止盈由防护按计划补挂）" if filled
             else "已不在交易所（已撤、或触发后下单失败）") + "，移除。")
@@ -1907,6 +1931,7 @@ def manage_range_orders(now=None):
             if held.get(side) and side not in st["filled"] and (row is None or part):
                 st["filled"][side] = {"at": round(now, 1), "entry": o.get("px"), "sl": o.get("sl"),
                                       "ord_id": o.get("ord_id")}
+                _mark_owned(inst, side, ctime.get(side), "range")
                 log(f"[{inst}] [区间] {_SIDE_CN[side]}单成交 @ {o.get('px')}（止损 {o.get('sl')} 已附带，止盈由防护按计划挂）")
                 changed = True
             if row is None:

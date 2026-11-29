@@ -585,6 +585,7 @@ def test_flat_stocks_before_close(monkeypatch, live_sandbox):
     closed = []
     monkeypatch.setattr(cycle.trade_guard, "close_position_market",
                         lambda inst, side, log: closed.append((inst, side)))
+    monkeypatch.setattr(cycle.trade_guard, "position_owner", lambda inst, q: "system")   # r3.0：只平系统开的
     cycle._save_pending({"SOXL-USDT-SWAP": {"symbol": "SOXL"}, "SOL-USDT-SWAP": {"symbol": "SOL"}})
     cycle.flat_stocks_before_close(U(2026, 11, 30, 19, 0))       # 美东 14:00：不动
     assert closed == []

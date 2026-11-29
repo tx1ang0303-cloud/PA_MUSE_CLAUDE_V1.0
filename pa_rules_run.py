@@ -70,7 +70,7 @@ def run(symbols, timeframe: str = "15m", bars: int = 100, fetch=None, early_time
     return out
 
 
-def run_range(symbols, timeframe: str = "5m", bars: int = 100, fetch=None) -> list:
+def run_range(symbols, timeframe: str = "5m", bars: int = 160, fetch=None) -> list:
     """区间系统（r3.0）：每个标的跑 brooks_rules.decide_range，结论里 plans 有两头的挂单计划。"""
     fetch = fetch or (lambda sym, tf: pa_headless_run.fetch_frame(sym, tf, bars, "okx")[0])
     out = []

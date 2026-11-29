@@ -307,7 +307,7 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
 # 这就是 Brooks 的区间打法（规则书 §11.3：交易区间用限价单，低买高卖）：区间要先走出来（上下沿各碰过几次）
 # 再在两头反着做；区间里多数突破会失败，所以两头挂单多数时候是对的；真突破时止损在区间外认赔，之后先停一停。
 # 阈值是 Brooks 定性规则的保守落地，不用历史数据调参。
-RANGE_LOOKBACK = 24          # 区间看最近 24 根 5m K 线（2 小时）
+RANGE_LOOKBACK = 100         # 区间看最近 100 根 5m K 线（约 8 小时，用户 2026-11-30 定；原 24 根）
 RANGE_MIN_TOUCHES = 2        # 上沿、下沿各至少碰过 2 次（确认过的波段高点 / 低点落在边缘区域）
 RANGE_EDGE_ZONE = 0.25       # 离边缘不超过区间高度的 1/4 算“碰到边”
 RANGE_TOUCH_GAP = 3          # 两次碰边至少隔 3 根 K 线才算两次
