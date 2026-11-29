@@ -1328,21 +1328,26 @@ def manual_busy_insts(now=None):
     except Exception:
         seen = {}
     active = set()
+    system_sides = set()   # 系统仓所在的方向：上面的止损止盈算系统的（附带止损不一定带 tag）
     try:
         for e in _manual_rows(okx_json("account", "positions")) or []:
             inst = e.get("instId")
             if inst in pool and float(e.get("pos") or 0) > 0:
                 q = {"posSide": e.get("posSide"), "pos": float(e.get("pos") or 0),
                      "cTime": float(e.get("cTime") or 0) or None, "avgPx": float(e.get("avgPx") or 0) or None}
-                if _owner(inst, q) == "manual":
+                owner = _owner(inst, q)
+                if owner == "manual":
                     active.add(inst)
+                elif owner == "system":
+                    system_sides.add((inst, e.get("posSide")))
         for o in _manual_rows(okx_json("swap", "orders", "--state", "live")) or []:
             if o.get("instId") in pool and not trade_guard.is_system_order(o):
                 active.add(o["instId"])
         for args in (("swap", "algo", "orders"), ("swap", "algo", "orders", "--ordType", "trigger")):
             for a in _manual_rows(okx_json(*args)) or []:
                 inst = a.get("instId")
-                if inst in pool and not trade_guard._ours_algo(a, inst, a.get("posSide")):
+                ours_side = (inst, a.get("posSide")) in system_sides   # 系统仓那个方向上的止损止盈算系统的
+                if inst in pool and not ours_side and not trade_guard._ours_algo(a, inst, a.get("posSide")):
                     active.add(inst)
     except Exception as e:
         log(f"[手动] 判断用户手动操作出错：{e}（本轮按上次记下的时间算）")
@@ -1579,9 +1584,10 @@ def process_rule_triggers(now=None):
         sym = POOL_BY_SYMBOL.get(st.get("symbol"))
         if inst in MANUAL_BUSY:   # r3.1：用户在手动操作这个标的：系统的待触发单撤掉
             log(f"[{inst}] [规则] 用户在手动操作这个标的，撤销系统的待触发突破单")
-            _drop_pending(pend, inst, "用户在手动操作这个标的")
             changed = True
-            continue
+            if _drop_pending(pend, inst, "用户在手动操作这个标的"):
+                continue
+            # 撤不掉（可能已经触发成交）：照常走下面的检查，成交了就移除，不让它一直占着额度
         if st.get("algo_id"):
             res = _check_trigger_order(inst, st, sym, now, now_utc)
             if res == "drop":

@@ -222,3 +222,22 @@ def test_systems_skip_instruments_the_user_is_trading(monkeypatch, rsb, placer):
     src = (ROOT / "auto_trade_cycle.py").read_text(encoding="utf-8")
     body = src[src.index("def main():"):]
     assert body.index("MANUAL_BUSY = manual_busy_insts()") < body.index('if SIGNAL_SOURCE == "rules":')
+
+
+def test_untagged_stop_on_a_system_position_is_not_manual(monkeypatch, rsb):
+    monkeypatch.setattr(cycle, "MANUAL_BUSY_FILE", rsb / "manual_busy.json")
+    monkeypatch.setattr(cycle.trade_guard, "position_owner", lambda inst, q: "system")
+    _account(monkeypatch, positions=[{"instId": ETH, "posSide": "long", "pos": "1", "cTime": "1", "avgPx": "1650"}],
+             algos=[{"instId": ETH, "posSide": "long", "tag": "", "slTriggerPx": "1630"}])   # 系统仓上没带 tag 的止损
+    assert cycle.manual_busy_insts(now=1000.0) == set()
+
+
+def test_busy_trigger_that_cannot_be_cancelled_is_still_resolved(monkeypatch, rsb):
+    monkeypatch.setattr(cycle, "MANUAL_BUSY", {ETH})
+    cycle._save_pending({ETH: {"symbol": "ETH", "algo_id": "A1", "side": "long", "expires": 9e9, "created": 1.0}})
+    monkeypatch.setattr(cycle, "_cancel_trigger", lambda inst, st, why: False)   # 撤不掉：已经触发成交了
+    monkeypatch.setattr(cycle, "_pending_trigger_ids", lambda inst: set())
+    monkeypatch.setattr(cycle, "positions", lambda inst: [{"posSide": "long", "pos": 1.0, "margin": 50.0, "cTime": 2000.0}])
+    monkeypatch.setattr(cycle.trade_guard, "mark_owned", lambda *a: None)
+    cycle.process_rule_triggers(now=1000.0)
+    assert cycle._load_pending() == {} and "已触发成交" in _log(rsb)
