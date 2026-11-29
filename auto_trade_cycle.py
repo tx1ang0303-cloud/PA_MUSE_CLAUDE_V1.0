@@ -77,7 +77,7 @@ MIN_RISK_PCT = 0.003
 # 2026-11-29 审查新增的开关与记录：
 ALLOW_HEDGE = False  # False：已有反向仓位时 Tier 2a/2b 不开对冲仓，直接跳过（Tier 1 仍是先平反向仓再开）
 TIER2B_MODE = "shadow"  # "shadow" 只记录本来会下的单、不下单；回放验证期望为正后再改 "live"
-CONFIG_VERSION = "2026-11-29-r2.7"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
+CONFIG_VERSION = "2026-11-30-r2.8"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 TIER2B_SHADOW_LOG = BASE / "tier2b_shadow.jsonl"  # Tier 2b 影子单记录
 
@@ -116,6 +116,7 @@ RULES_TIMEOUT_SEC = 240
 # 就按市价进场（桥接 --force-market，止损/止盈按规则价位挂）；超过有效期没触发、或先打到止损位 → 作废。
 RULES_MARGIN_FACTOR = 0.5     # 确认单半仓起步（多 50 / 空 25）；实盘攒够样本、扣费后为正再加（需用户批准，测试锁着）
 RULES_EARLY_MARGIN_FACTOR = 0.25   # 提前单（r2.7）：确认单的一半（多 25 / 空 12.5）
+RULES_FAST_MARGIN_FACTOR = 0.25    # 币 15m 独立单（r2.8）：止损窄、手续费占比高，仓位同提前单
 RULES_TRIGGER_MINUTES = 30    # 15m 信号棒（币的提前单、股票的确认单）的有效期：两根 15m K 线
 RULES_MAX_CHASE_R = 0.3       # 触发后价格已超出入场价 0.3 倍风险就不追
 RULES_PENDING_FILE = BASE / "rules_pending.json"
@@ -126,9 +127,14 @@ RULE_TIER = "规则"
 #   股票：日线 MA5/MA20（520 状态）定方向，美股时段内 15m Brooks 形态入场；
 #       收盘前 1 小时不开新仓，收盘前 15 分钟平掉当天开的股票仓（不过夜，用户选）。
 MARKET_RULES = {
-    "crypto": {"label": "币", "stance": "均衡", "timeframe": "1h", "early_timeframe": "15m",
+    "crypto": {"label": "币", "name": "币 1H", "stance": "均衡", "timeframe": "1h", "early_timeframe": "15m",
                "trend_timeframe": None, "confirm_minutes": 120, "early_minutes": RULES_TRIGGER_MINUTES},
-    "stocks": {"label": "股", "stance": "均衡", "timeframe": "15m", "early_timeframe": None,
+    # r2.8（用户 2026-11-30 定“符合条件的 15 分钟也可以下单”）：币另跑一套 15m 独立规则（同 r2.6，均衡档，
+    # 520 用 15m 自己的均线）；记录里 Tier 为“币-15m”。同一标的 1H 有单时优先 1H（止损宽、手续费更划算）。
+    "crypto15": {"label": "币", "name": "币 15m", "stance": "均衡", "timeframe": "15m",
+                 "early_timeframe": None, "trend_timeframe": None, "confirm_minutes": RULES_TRIGGER_MINUTES,
+                 "early_minutes": RULES_TRIGGER_MINUTES, "tier": "15m"},
+    "stocks": {"label": "股", "name": "股票", "stance": "均衡", "timeframe": "15m", "early_timeframe": None,
                "trend_timeframe": "1d", "confirm_minutes": RULES_TRIGGER_MINUTES,
                "early_minutes": RULES_TRIGGER_MINUTES},
 }
@@ -1218,24 +1224,29 @@ def register_rule_setups(results, now=None):
         if not sym:
             continue
         inst = sym["inst"]
+        market = _market_of(sym)
+        system = res.get("system") or market        # crypto（1H）/ crypto15 / stocks
+        old_system = (pend.get(inst) or {}).get("system") or market
         if res.get("outcome") != "trade" or not plan:
-            if inst in pend:
+            # 只撤同一套系统登记的单：1H 的观望不撤 15m 的单，反过来也一样
+            if inst in pend and old_system == system:
                 log(f"[{inst}] [规则] 新一轮结论为 {res.get('outcome')}（{res.get('reason')}），撤销未触发的突破单")
                 pend.pop(inst, None)
             continue
-        market = _market_of(sym)
+        if system == "crypto15" and inst in pend and old_system == "crypto":
+            continue   # 同一标的已有 1H 的单：优先 1H，15m 的不登记
         if market == "stocks" and stock_entries_closed(now_utc):
             log(f"[{inst}] [规则] 收盘前 1 小时不开新仓，不登记。")
             pend.pop(inst, None)
             continue
-        prof = MARKET_RULES[market]
+        prof = MARKET_RULES[system]
         tier = plan.get("tier") or "确认"
         minutes = prof["early_minutes"] if tier == "提前" else prof["confirm_minutes"]
         old = pend.get(inst) or {}
         same = (old.get("entry") == plan.get("entry_price") and old.get("stop") == plan.get("stop_loss_price")
                 and old.get("tier") == tier)
         pend[inst] = {
-            "symbol": sym["symbol"], "inst": inst, "market": market, "tier": tier,
+            "symbol": sym["symbol"], "inst": inst, "market": market, "system": system, "tier": tier,
             "setup": res.get("setup"), "stance": plan.get("stance"),
             "side": "long" if plan.get("order_direction") == "做多" else "short",
             "entry": plan.get("entry_price"), "stop": plan.get("stop_loss_price"),
@@ -1281,7 +1292,7 @@ def execute_rule_setup(sym, st):
     except Exception as e:
         log(f"[{inst}] {tier_label}：写决策文件失败 {e}，不开仓。")
         return False
-    factor = RULES_EARLY_MARGIN_FACTOR if tier == "提前" else RULES_MARGIN_FACTOR
+    factor = {"提前": RULES_EARLY_MARGIN_FACTOR, "15m": RULES_FAST_MARGIN_FACTOR}.get(tier, RULES_MARGIN_FACTOR)
     guards_and_execute(sym, dec, dec_path, sym["long_margin"] * factor, sym["short_margin"] * factor,
                        tier_label, force_market=True)
     return True
@@ -1351,7 +1362,7 @@ def _run_rules_market(market, todo):
     """按一个市场的参数（MARKET_RULES）跑 pa_rules_run.py，结论逐个记日志和 rules_shadow.jsonl。"""
     prof = MARKET_RULES[market]
     if not todo:
-        log(f"[规则] {prof['label']}：本轮没有要分析的标的。")
+        log(f"[规则] {prof.get('name', prof['label'])}：本轮没有要分析的标的。")
         return []
     out = BASE / "rules_out" / f"{market}.json"
     cmd = [str(VENV_PY), "pa_rules_run.py", "--timeframe", prof["timeframe"], "--stance", prof["stance"],
@@ -1363,7 +1374,7 @@ def _run_rules_market(market, todo):
     cmd += [f"{x['symbol']}:{x['tick_sz']}" for x in todo]
     tf_desc = prof["timeframe"] + (f" + {prof['early_timeframe']} 提前单" if prof["early_timeframe"] else "") \
         + (f"，{prof['trend_timeframe']} 均线定方向" if prof["trend_timeframe"] else "")
-    log(f"[规则] {prof['label']}（{prof['stance']}档，{tf_desc}）本轮分析 {len(todo)} 个标的："
+    log(f"[规则] {prof.get('name', prof['label'])}（{prof['stance']}档，{tf_desc}）本轮分析 {len(todo)} 个标的："
         f"{[x['symbol'] for x in todo]}（规则引擎，不调用模型" + ("，只记录不下单）" if SIGNAL_SOURCE == "off" else "）"))
     try:
         r = run(cmd, timeout=RULES_TIMEOUT_SEC)
@@ -1379,9 +1390,12 @@ def _run_rules_market(market, todo):
         log(f"[规则] {prof['label']} 读结果失败：{e}")
         return []
     for res in results:
-        res["market"] = market
+        res["system"] = market
+        res["market"] = "stocks" if market == "stocks" else "crypto"
         sym = POOL_BY_SYMBOL.get(res.get("symbol")) or {}
         plan = res.get("plan") or {}
+        if plan and prof.get("tier"):
+            plan["tier"] = prof["tier"]
         if res.get("outcome") == "trade":
             log(f"[{sym.get('inst', res.get('symbol'))}] [规则] {prof['label']}-{plan.get('tier', '确认')} "
                 f"{res.get('setup')} {plan.get('order_direction')} 突破单 {plan.get('entry_price')} "
@@ -1395,7 +1409,8 @@ def _run_rules_market(market, todo):
             "epoch": round(time.time(), 1),
             "config_version": CONFIG_VERSION,
             "engine": res.get("engine"),
-            "market": market,
+            "market": res["market"],
+            "system": market,
             "stance": res.get("stance"),
             "inst": sym.get("inst"),
             "symbol": res.get("symbol"),
@@ -1419,6 +1434,7 @@ def run_rules_shadow(selected, modes):
     if "crypto" in modes:
         todo = rotate_crypto() if CRYPTO_ROTATE else symbols_for_pa([x for x in selected if x not in POOL_STOCKS])
         results += _run_rules_market("crypto", todo)
+        results += _run_rules_market("crypto15", todo)   # r2.8：15m 独立规则（1H 有单时登记阶段优先 1H）
     return results
 
 
