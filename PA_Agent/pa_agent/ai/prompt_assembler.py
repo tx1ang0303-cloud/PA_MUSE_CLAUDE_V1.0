@@ -501,7 +501,7 @@ JSON 字符串内不要用英文双引号强调，改用「」或不用引号。
   - 做多：stop < entry < take_profit_price < take_profit_price_2
   - 做空：take_profit_price_2 < take_profit_price < entry < stop
   - §10.3 交易者方程与 RR 校验**仅使用 take_profit_price（TP1）**；TP2 不得用于方程计算
-- 有下单时：盈亏比须 **≥ 1.0**（回报÷风险），且须满足 **胜率%×(回报−成本) > (100−胜率)%×(风险+成本)**；成本 = 入场价×0.1%（往返手续费与滑点，程序校验同样扣除）
+- 有下单时：盈亏比须 **≥ 1.0**（回报÷风险），且须满足 **胜率%×(回报−盈利成本) > (100−胜率)%×(风险+亏损成本)**；盈利成本 = 入场价×0.05%（限价入场 + 挂单止盈），亏损成本 = 入场价×0.09%（限价入场 + 市价止损 + 滑点），程序校验同样扣除
 - 不满足上述任一条 → **10.3 必须判「否」**，order_type=**不下单**，不得输出限价/突破/市价单
 - **10.3 通过之前**不得输出具体下单类型；**10.3 之后**才写 §11
 - 因方程不通过而放弃（已有三价方案）：terminal.node_id 应为 **10.3**，outcome=**reject**（有方案可拒，不用 wait）
@@ -1838,7 +1838,7 @@ class PromptAssembler:
         0.05%–0.16%，成本是风险的 0.6–2.2 倍：模型没有真正用入场价算成本。这里由程序按
         K1 收盘价把数字算好，模型只需要拿自己的止损距离来比。
         """
-        from pa_agent.util.trade_metrics import MIN_STOP_DISTANCE_PCT, ROUND_TRIP_COST_PCT
+        from pa_agent.util.trade_metrics import COST_LOSS_PCT, COST_WIN_PCT, MIN_STOP_DISTANCE_PCT
 
         bars = getattr(frame, "bars", None) or ()
         if not bars:
@@ -1849,21 +1849,25 @@ class PromptAssembler:
             return ""
         if not math.isfinite(close) or close <= 0:
             return ""
-        cost = close * ROUND_TRIP_COST_PCT
+        win_cost = close * COST_WIN_PCT
+        loss_cost = close * COST_LOSS_PCT
         min_stop = close * MIN_STOP_DISTANCE_PCT
+        cw, cl = COST_WIN_PCT / MIN_STOP_DISTANCE_PCT, COST_LOSS_PCT / MIN_STOP_DISTANCE_PCT
 
         def fmt(x: float) -> str:
             return f"{x:.4g}"
 
         return (
             "## 本标的成本与最小止损（程序按 K1 收盘价算好，直接用）\n\n"
-            f"- K1 收盘价约 {fmt(close)}：一次往返成本约 **{fmt(cost)}**"
-            f"（入场价×{ROUND_TRIP_COST_PCT:.1%}，手续费加滑点）。\n"
+            f"- K1 收盘价约 {fmt(close)}：盈利出场的往返成本约 **{fmt(win_cost)}**"
+            f"（入场价×{COST_WIN_PCT:.2%}：限价入场 + 挂单止盈），"
+            f"亏损出场约 **{fmt(loss_cost)}**（入场价×{COST_LOSS_PCT:.2%}：限价入场 + 市价止损 + 滑点）。\n"
             f"- 止损距离（entry 到 stop）**至少 {fmt(min_stop)}**（入场价的 {MIN_STOP_DISTANCE_PCT:.1%}）。"
             "比它近的方案程序一定否决，不要输出；要么换更远的结构失效位，要么不下单。\n"
-            f"- 方程与信心④都按扣成本计算：c = {fmt(cost)} ÷ 止损距离（单位 R），"
-            "E = 胜率×(RR − c) − 败率×(1 + c)。"
-            f"例：止损 {fmt(min_stop)} 时 c≈0.33；止损 {fmt(min_stop * 2)} 时 c≈0.17。\n"
+            f"- 方程与信心④都按扣成本计算：c赢 = {fmt(win_cost)} ÷ 止损距离，"
+            f"c亏 = {fmt(loss_cost)} ÷ 止损距离（单位 R），E = 胜率×(RR − c赢) − 败率×(1 + c亏)。"
+            f"例：止损 {fmt(min_stop)} 时 c赢≈{cw:.2f}、c亏≈{cl:.2f}；"
+            f"止损 {fmt(min_stop * 2)} 时 c赢≈{cw / 2:.2f}、c亏≈{cl / 2:.2f}。\n"
         )
 
     @staticmethod

@@ -70,11 +70,12 @@ def test_rr_cap_text_matches_trade_metrics():
 
 
 def test_cost_text_matches_trade_metrics():
-    # 提示词里的往返成本比例必须与 trade_metrics.ROUND_TRIP_COST_PCT 一致
-    from pa_agent.util.trade_metrics import ROUND_TRIP_COST_PCT
+    # 提示词里的盈利/亏损两侧成本比例必须与 trade_metrics 一致（2026-11-29 r2.4 起分两侧）
+    from pa_agent.util.trade_metrics import COST_LOSS_PCT, COST_WIN_PCT
 
     text = build_decision_stance_guidance("extreme_aggressive")
-    assert f"入场价×{ROUND_TRIP_COST_PCT:.1%}" in text
+    assert f"入场价×{COST_WIN_PCT:.2%}" in text
+    assert f"入场价×{COST_LOSS_PCT:.2%}" in text
 
 
 def test_stance_label_zh():

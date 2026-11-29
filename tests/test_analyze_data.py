@@ -174,7 +174,7 @@ def test_classify_adjustment():
 
 
 def test_analyze_end_to_end_and_cost_trigger(tmp_path):
-    # 20 笔平仓、往返费率都是 0.04%（假设是 0.1%）→ T1 命中，建议值 = p75 + 0.02% = 0.06% → 下限 0.07%
+    # 当前版本 20 笔盈利平仓、往返费率都是 0.04%（未给仓库时两侧假设都是 0.1%）→ T1 命中：盈利侧高估
     positions = []
     for i in range(20):
         ct = (T0 + 3600 * i) * 1000
@@ -189,7 +189,7 @@ def test_analyze_end_to_end_and_cost_trigger(tmp_path):
             manifest={"config_version": "2026-11-29-r2.3", "exported_at_epoch": T0 + 86400})
     m = an.analyze(tmp_path, repo=None, now=T0 + 90000)
     t = {x["id"]: x for x in m["triggers"]}
-    assert t["T1"]["status"] == "命中" and "0.070%" in t["T1"]["detail"]
+    assert t["T1"]["status"] == "命中" and "可下调到 0.040%" in t["T1"]["detail"]
     assert t["T0"]["status"] == "正常"
     assert t["T5"]["status"] in ("命中", "正常")          # 160 条决策，样本够了
     assert m["positions_all"]["fee_rate"]["p50"] == pytest.approx(0.0004)
@@ -207,13 +207,17 @@ def test_cli_writes_report_and_json(tmp_path):
                     "--out-md", str(md), "--out-json", str(js)]) == 0
     assert md.read_text(encoding="utf-8").startswith("# PA 系统数据分析")
     m = json.loads(js.read_text(encoding="utf-8"))
-    assert m["constants"]["ROUND_TRIP_COST_PCT"] == pytest.approx(0.001)   # 从仓库源码读到的
+    assert m["constants"]["COST_WIN_PCT"] == pytest.approx(0.0005)     # 从仓库源码读到的（r2.4）
+    assert m["constants"]["COST_LOSS_PCT"] == pytest.approx(0.0009)
     assert m["constants"]["CONFIG_VERSION"].startswith("2026-")
 
 
 def test_funnel_patterns_still_match_cycle_log_texts():
     # 周期脚本的日志文字改了，漏斗统计会悄悄变成 0；这里核对关键文字还在源码里
     src = (Path(__file__).resolve().parents[1] / "auto_trade_cycle.py").read_text(encoding="utf-8")
+    bridge_src = (Path(__file__).resolve().parents[1] / "pa_agent_bridge_live_soxl.py").read_text(encoding="utf-8")
+    for text in ("止盈限价挂单已挂上", "止盈退回条件单"):
+        assert text in bridge_src, text
     for text in ("PA 决策：outcome=", "执行桥接。", "结构止损难以达到最小止损距离", "暂停开新仓",
                  "对冲已关闭", "计划信心 {conf} 不在", "趋势确认否决", "桥接校验未通过", "进入本轮 PA",
                  "=== 周期开始 === 配置版本"):

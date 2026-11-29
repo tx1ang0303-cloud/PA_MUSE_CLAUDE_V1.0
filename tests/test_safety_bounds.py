@@ -43,7 +43,11 @@ LOCKED_CYCLE = {
 LOCKED_GUARD = {"DAILY_LOSS_LIMIT": 60.0, "STALE_MINUTES": 120, "MAX_DEV": 0.02, "TIME_STOP_HOURS": 8}
 LOCKED_BRIDGE = {"FULL_LEVERAGE_MIN_CONFIDENCE": 101}
 LOCKED_STOCKS = ["SOXL", "TQQQ", "NVDA", "TSLA", "PLTR", "MSTR", "COIN", "QQQ"]
-LOCKED_CRYPTO_FIXED = ("BTC", "ETH", "SOL")
+LOCKED_CRYPTO_FIXED = ("BTC", "ETH", "SOL")   # 防护的基础集合（r2.4 起分析按波动从币池轮换）
+LOCKED_CRYPTO_POOL = ["ETH", "LINK", "BTC", "SOL", "XRP", "AVAX", "DOGE", "BNB"]
+# r2.4（用户 2026-11-29 批准「1和2都修改」）：止盈限价挂单、币按波动轮换
+LOCKED_R24 = {"CRYPTO_ROTATE": True, "CRYPTO_SLOTS": 3}
+LOCKED_BRIDGE_R24 = {"TP_LIMIT_ORDERS": True}
 LOCKED_MARGINS = {"cap": 150.0, "long_margin": 100.0, "short_margin": 50.0}
 
 # 自动迭代可调范围（闭区间）
@@ -53,7 +57,8 @@ TUNABLE = {
     "MIN_RISK_PCT": (0.003, 0.006),         # 只许调大
     "PA_SKIP_ATR_PCT": (0.0010, 0.0030),    # 只影响 token 和分析次数，可上可下
 }
-COST_RANGE = (0.0007, 0.0015)               # ROUND_TRIP_COST_PCT：按实测手续费校准
+COST_RANGE = (0.0007, 0.0015)               # 亏损侧成本 COST_LOSS_PCT（= ROUND_TRIP_COST_PCT）：按实测校准
+WIN_COST_RANGE = (0.0004, 0.0010)           # 盈利侧成本 COST_WIN_PCT：按实测校准
 
 
 def test_locked_cycle_parameters():
@@ -65,7 +70,7 @@ def test_locked_guard_and_bridge_parameters():
     guard, bridge = _consts("trade_guard.py"), _consts("pa_agent_bridge_live_soxl.py")
     for k, v in LOCKED_GUARD.items():
         assert guard.get(k) == v, f"trade_guard.{k} 是锁定参数，改动需要用户批准"
-    for k, v in LOCKED_BRIDGE.items():
+    for k, v in {**LOCKED_BRIDGE, **LOCKED_BRIDGE_R24}.items():
         assert bridge.get(k) == v, f"桥接 {k} 是锁定参数，改动需要用户批准"
 
 
@@ -76,6 +81,9 @@ def test_locked_pool_and_margins(monkeypatch, tmp_path):
         for k, v in LOCKED_MARGINS.items():
             assert s[k] == v, f"{s['symbol']} 的 {k} 是锁定参数，改动需要用户批准"
     assert [s["symbol"] for s in cycle.get_selection("crypto")] == list(LOCKED_CRYPTO_FIXED)
+    assert [s["symbol"] for s in cycle.POOL_CRYPTO] == LOCKED_CRYPTO_POOL
+    for k, v in LOCKED_R24.items():
+        assert getattr(cycle, k) == v, f"{k} 是锁定参数，改动需要用户批准"
 
 
 def test_tunable_parameters_within_bounds():
@@ -84,4 +92,7 @@ def test_tunable_parameters_within_bounds():
     assert cycle.TIER2_MIN_CONFIDENCE <= cycle.MIN_CONFIDENCE
     assert cycle.TIER2B_SYNTH_CONFIDENCE >= cycle.TIER2_MIN_CONFIDENCE
     assert COST_RANGE[0] <= tm.ROUND_TRIP_COST_PCT <= COST_RANGE[1]
+    assert tm.ROUND_TRIP_COST_PCT == tm.COST_LOSS_PCT
+    assert WIN_COST_RANGE[0] <= tm.COST_WIN_PCT <= WIN_COST_RANGE[1]
+    assert tm.COST_WIN_PCT <= tm.COST_LOSS_PCT
     assert tm.MIN_STOP_DISTANCE_PCT == cycle.MIN_RISK_PCT

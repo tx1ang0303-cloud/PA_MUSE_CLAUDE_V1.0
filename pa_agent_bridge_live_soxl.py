@@ -38,8 +38,10 @@ PA Agent -> OKX 实盘永续桥接（dry-run 为默认，实盘专用）
      成交价 0.3% 的较大值，TP1 2:1、TP2 3:1），跳过计划有效性校验。
      对冲单是保险、不是方向单，等回踩的限价对冲在下跌趋势里永远成交不了。
   7. 实盘执行必须同时加 --execute 和 --confirm-live，缺一个就是 dry-run
-  8. 止盈分批：TP1 平一半，TP2 平剩下一半（OKX --tpLevel），止损全仓；
-     若分批挂单被拒，退回三张条件单（TP1 / TP2 / SL 各一张）
+  8. 止盈分批：TP1 平一半，TP2 平剩下一半，止损全仓。
+     2026-11-29 r2.4（用户批准）：止盈改成只减仓的 post_only 限价挂单（maker 0.02%），
+     原来是条件单触发后市价成交（taker 0.05%）；止损仍是条件单市价（必须保证成交），先挂止损。
+     某条止盈腿挂不上（价格已越过 TP 被交易所撤掉 / 下单失败），这条腿退回条件单市价止盈。
   9. 主单成交后才挂保护单；保护单挂好后把仓位信息写入 trade_state.json，
      供每轮的防护检查（裸仓补挂）使用
   10. 本脚本不保存、不打印任何 API Key / Secret / Passphrase，
@@ -243,40 +245,167 @@ def build_fallback_cmds(inst_id: str, pos_side: str, sl: float, tp_levels):
     return cmds
 
 
+# ── 止盈限价挂单（2026-11-29 r2.4，用户批准「1和2都修改」）──────────────────────────
+# 止盈用只减仓的 post_only 限价单挂在 TP 价上，成交按 maker 0.02%；原来是条件单触发后市价成交
+# （taker 0.05%），盈利单一进一出 0.07% → 0.04%。止损仍是条件单触发后市价成交（必须保证成交）。
+# post_only 单在价格已越过 TP 时会被交易所直接撤掉（它会吃单），这时这条腿退回条件单市价止盈
+# （会立刻触发，等于按市价止盈）。改回 False 即恢复三张条件单（原来的做法）。
+TP_LIMIT_ORDERS = True
+TP_ORDER_STATES = ("live", "partially_filled")
+
+
+def is_close_order(o: dict) -> bool:
+    """平仓方向的挂单。多空双向持仓下 sell+long、buy+short 一定是平仓单；也认只减仓标记。"""
+    if str(o.get("reduceOnly") or "").strip().lower() == "true":
+        return True
+    side, ps = o.get("side"), o.get("posSide")
+    return (side == "sell" and ps == "long") or (side == "buy" and ps == "short")
+
+
+def tp_limit_orders(rows, pos_side: str) -> list:
+    """该方向挂着的止盈限价单：平仓方向的 limit / post_only，含部分成交。"""
+    return [o for o in (rows or [])
+            if o.get("posSide") == pos_side
+            and (o.get("ordType") or "") in ("limit", "post_only")
+            and (o.get("state") or "live") in TP_ORDER_STATES
+            and is_close_order(o)]
+
+
+def build_tp_limit_cmd(inst_id: str, pos_side: str, px: float, sz: float,
+                       reduce_only: bool = True):
+    side = "sell" if pos_side == "long" else "buy"
+    cmd = ["okx", "--profile", "live", "swap", "place",
+           "--instId", inst_id, "--side", side, "--posSide", pos_side,
+           "--ordType", "post_only", "--px", str(px), "--sz", str(sz), "--tdMode", "isolated"]
+    if reduce_only:
+        cmd.append("--reduceOnly")
+    return cmd
+
+
+def build_tp_algo_cmd(inst_id: str, pos_side: str, px: float, sz: float):
+    side = "sell" if pos_side == "long" else "buy"
+    return ["okx", "--profile", "live", "swap", "algo", "place",
+            "--instId", inst_id, "--side", side,
+            "--posSide", pos_side, "--ordType", "conditional",
+            "--sz", str(sz), "--tdMode", "isolated", "--reduceOnly",
+            "--tpTriggerPx", str(px), "--tpOrdPx=-1"]
+
+
+def build_sl_algo_cmd(inst_id: str, pos_side: str, sl: float, sz: float):
+    side = "sell" if pos_side == "long" else "buy"
+    return ["okx", "--profile", "live", "swap", "algo", "place",
+            "--instId", inst_id, "--side", side,
+            "--posSide", pos_side, "--ordType", "conditional",
+            "--sz", str(sz), "--tdMode", "isolated", "--reduceOnly",
+            "--slTriggerPx", str(sl), "--slOrdPx=-1"]
+
+
+def query_rows(*args):
+    """OKX 查询的行列表；查询失败返回 None（绝不当成空列表）。"""
+    rows = okx_json(*args)
+    if isinstance(rows, list):
+        return rows
+    if isinstance(rows, dict) and rows.get("code") in (None, "0") and isinstance(rows.get("data"), list):
+        return rows["data"]
+    return None
+
+
+def _px_near(a, b, tol: float) -> bool:
+    a, b = parse_float(a), parse_float(b)
+    return a is not None and b is not None and abs(a - b) <= tol
+
+
+def place_tp_legs(inst_id: str, pos_side: str, levels, tick_sz: float = 0.0,
+                  run=None, query=None, sleep=None):
+    """挂止盈腿（r2.4）：每条腿先挂 post_only 限价单，确认挂上就用它；没挂上的腿退回条件单市价止盈。
+    返回 (ok, 说明)。ok=False：有腿没挂上或无法确认（查询失败）——不重复挂，防护下一轮会核对补挂。"""
+    run = run or run_cmd
+    query = query or query_rows
+    sleep = sleep or time.sleep
+    tol = (tick_sz or 0.0) * 0.5 + 1e-9
+    placed = []
+    if TP_LIMIT_ORDERS:
+        for px, sz in levels:
+            ok = run(build_tp_limit_cmd(inst_id, pos_side, px, sz))
+            if not ok:
+                # CLI 若不认 --reduceOnly：去掉再试一次（多空双向持仓下 sell+long / buy+short 本身就是平仓单）
+                ok = run(build_tp_limit_cmd(inst_id, pos_side, px, sz, reduce_only=False))
+            if ok:
+                placed.append(px)
+    resting = []
+    if placed:
+        rows = None
+        for _ in range(2):
+            sleep(1.5)  # 等交易所处理：会吃单的 post_only 单会被立刻撤掉
+            rows = query("swap", "orders", "--instId", inst_id)
+            if rows is not None:
+                break
+        if rows is None:
+            print("止盈挂单复查：查不到挂单，无法确认，防护下一轮核对。", flush=True)
+            return False, "止盈挂单复查失败"
+        resting = tp_limit_orders(rows, pos_side)
+    done, fallback = [], []
+    for px, sz in levels:
+        if any(_px_near(o.get("px"), px, tol) for o in resting):
+            done.append(f"限价 {px}")
+            print(f"止盈限价挂单已挂上：{px} × {sz}", flush=True)
+        else:
+            fallback.append((px, sz))
+    for px, sz in fallback:
+        print(f"止盈退回条件单：{px} × {sz}（限价挂单没挂上，价格可能已越过 TP）", flush=True)
+        if not run(build_tp_algo_cmd(inst_id, pos_side, px, sz)):
+            print(f"止盈条件单也挂单失败：{px}", flush=True)
+            return False, "止盈条件单挂单失败"
+    if fallback:
+        # 复查：run 只看进程退出码，OKX 拒单时 CLI 仍可能返回 0
+        rows = query("swap", "algo", "orders", "--instId", inst_id)
+        if rows is None:
+            return False, "止盈条件单复查失败"
+        legs = [e for e in rows if e.get("posSide") == pos_side
+                and (e.get("state") or "effective") in ("effective", "live")]
+        for px, sz in fallback:
+            if not any(_px_near(e.get("tpTriggerPx"), px, tol) for e in legs):
+                print(f"止盈条件单复查：{px} 不在，视为挂单失败。", flush=True)
+                return False, "止盈条件单复查失败"
+            done.append(f"条件单 {px}")
+    return True, "、".join(done)
+
+
 def place_protection(inst_id: str, pos_side: str, sz: float, sl: float,
-                     tp1: float, tp2, lot_sz: float, execute: bool):
-    """挂保护单：三张条件单（TP1 / TP2 / SL 各一张）。返回 (ok, method)。
+                     tp1: float, tp2, lot_sz: float, execute: bool, tick_sz: float = 0.0):
+    """挂保护单（r2.4）：先挂止损条件单（全仓、市价），再挂止盈腿（限价挂单，挂不上的腿退回条件单）。
+    返回 (ok, method)。dry-run 时只打印。
     注意：OCO + --tpLevel 在 OKX 服务端报 51000（tpTriggerPx error），
-    conditional + tpLevel 会静默丢弃止盈腿（tpTriggerPx 为空，只剩止损），
-    所以分批止盈只能用三张条件单。dry-run 时只打印。"""
+    conditional + tpLevel 会静默丢弃止盈腿（tpTriggerPx 为空，只剩止损），所以止损、止盈分开挂。"""
     levels = split_tp(sz, tp1, tp2, lot_sz)
-    cmds = build_fallback_cmds(inst_id, pos_side, sl, levels)
-    for c in cmds:
-        print("保护单：", " ".join(c), flush=True)
+    sl_cmd = build_sl_algo_cmd(inst_id, pos_side, sl, round(sum(s for _, s in levels), 8))
+    print("保护单（止损，条件单市价）：", " ".join(sl_cmd), flush=True)
+    for px, s in levels:
+        how = "限价挂单，挂不上退回条件单" if TP_LIMIT_ORDERS else "条件单市价"
+        cmd = build_tp_limit_cmd(inst_id, pos_side, px, s) if TP_LIMIT_ORDERS \
+            else build_tp_algo_cmd(inst_id, pos_side, px, s)
+        print(f"保护单（止盈，{how}）：", " ".join(cmd), flush=True)
     if not execute:
         return True, "dry-run"
-    for c in cmds:
-        if not run_cmd(c):
-            print("保护单挂单失败：", " ".join(c), flush=True)
-            return False, "failed"
-    # 复查（2026-11-28 复查）：run_cmd 只看进程退出码，OKX 拒单时 CLI 仍可能返回 0，
+    if not run_cmd(sl_cmd):
+        print("止损单挂单失败：", " ".join(sl_cmd), flush=True)
+        return False, "failed"
+    ok_tp, how = place_tp_legs(inst_id, pos_side, levels, tick_sz)
+    # 止损复查（2026-11-28 复查）：run_cmd 只看进程退出码，OKX 拒单时 CLI 仍可能返回 0，
     # 必须复查算法单确实存在，否则系统会误以为已保护。复查失败返回 False，防护下轮补挂。
-    try:
-        rows = okx_json("swap", "algo", "orders", "--instId", inst_id)
-        entries = rows if isinstance(rows, list) else \
-            (rows.get("data") or [] if isinstance(rows, dict) else [])
-        legs = [e for e in entries
-                if e.get("posSide") == pos_side
-                and (e.get("state") or "effective") in ("effective", "live")]
-        has_sl = any(parse_float(e.get("slTriggerPx")) for e in legs)
-        tp_legs = [e for e in legs if parse_float(e.get("tpTriggerPx"))]
-        if not has_sl or len(tp_legs) < (2 if tp2 else 1):
-            print("保护单复查：止损/止盈腿不全，视为挂单失败。", flush=True)
-            return False, "verify-failed"
-    except Exception as e:
-        print(f"保护单复查异常 {e}，视为挂单失败。", flush=True)
+    rows = query_rows("swap", "algo", "orders", "--instId", inst_id)
+    if rows is None:
+        print("保护单复查：查不到算法单，视为挂单失败。", flush=True)
         return False, "verify-failed"
-    return True, "conditional-x3"
+    legs = [e for e in rows if e.get("posSide") == pos_side
+            and (e.get("state") or "effective") in ("effective", "live")]
+    if not any(parse_float(e.get("slTriggerPx")) for e in legs):
+        print("保护单复查：止损腿不在，视为挂单失败。", flush=True)
+        return False, "verify-failed"
+    if not ok_tp:
+        print(f"保护单复查：止损已挂，止盈未完成（{how}），防护下轮补挂。", flush=True)
+        return False, "tp-incomplete"
+    return True, f"止损条件单 + 止盈 {how}"
 
 
 def round_tick(px: float, tick: float) -> float:
@@ -555,7 +684,8 @@ def main():
         ok_prot, method = place_protection(
             args.inst_id, detail["posSide"], detail["sz"],
             detail["stop_loss_price"], detail["take_profit_price"],
-            detail.get("take_profit_price_2"), args.lot_sz, execute=True)
+            detail.get("take_profit_price_2"), args.lot_sz, execute=True,
+            tick_sz=args.tick_sz)
         if ok_prot:
             record_protection(detail)
             print(f"保护单已挂（{method}），仓位信息已记入 trade_state.json。", flush=True)
