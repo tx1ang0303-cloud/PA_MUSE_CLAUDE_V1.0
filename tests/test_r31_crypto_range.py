@@ -93,7 +93,10 @@ def placer(monkeypatch):
     monkeypatch.setattr(cycle, "place_range_order", place)
     monkeypatch.setattr(cycle, "_cancel_range_order",
                         lambda inst, o, why: calls["cancelled"].append(o.get("ord_id")) or True)
-    monkeypatch.setattr(cycle, "_range_foreign", lambda inst, st: None)
+    monkeypatch.setattr(cycle, "_range_foreign", lambda inst, st, held, orders: (None, False))
+    monkeypatch.setattr(cycle, "_sync_range", lambda inst, st, now: (st.setdefault("orders", {}),
+                                                                     st.setdefault("filled", {}), ({}, []))[-1])
+    monkeypatch.setattr(cycle, "_order_fill", lambda inst, oid: 0.0)
     monkeypatch.setattr(cycle.trade_guard, "recent_losing_closes", lambda inst, hours=2: 0)
     return calls
 
@@ -111,9 +114,8 @@ def test_symbol_limit_is_per_market(rsb, placer):
 
 def test_range_skips_coins_with_trend_pending(monkeypatch, rsb):
     cycle._save_pending({ETH: {"symbol": "ETH", "algo_id": "A1", "margin": 50.0}})
-    monkeypatch.setattr(cycle, "positions", lambda inst: [])
-    monkeypatch.setattr(cycle.trade_guard, "open_orders", lambda inst: [])
-    assert "顺势系统有待触发" in cycle._range_foreign(ETH, {"orders": {}, "filled": {}})
+    reason, hard = cycle._range_foreign(ETH, {"orders": {}, "filled": {}}, {}, [])
+    assert "顺势系统有待触发" in reason and hard
 
 
 def test_trend_system_skips_coins_the_range_system_is_working(monkeypatch, rsb):
@@ -141,6 +143,7 @@ def test_us_wind_down_leaves_crypto_ranges_alone(monkeypatch, rsb):
     monkeypatch.setattr(cycle.trade_guard, "close_position_market", lambda inst, side, log: closed.append(inst) or True)
     monkeypatch.setattr(cycle, "_cancel_range_order", lambda inst, o, why: cancelled.append(inst) or True)
     monkeypatch.setattr(cycle.trade_guard, "mark_owned", lambda *a: None)
+    monkeypatch.setattr(cycle, "_order_fill", lambda inst, oid: 0.0)
     cycle.manage_range_orders(now=datetime(2026, 11, 30, 15, 0, tzinfo=timezone.utc).timestamp())  # 美股时段
     assert closed == [SOXL] and cancelled == [SOXL]
     st = cycle._load_range()

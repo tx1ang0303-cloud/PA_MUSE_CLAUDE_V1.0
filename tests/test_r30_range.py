@@ -285,7 +285,10 @@ def placer(monkeypatch):
     monkeypatch.setattr(cycle, "place_range_order", place)
     monkeypatch.setattr(cycle, "_cancel_range_order",
                         lambda inst, o, why: calls["cancelled"].append((inst, o.get("ord_id"), why)) or True)
-    monkeypatch.setattr(cycle, "_range_foreign", lambda inst, st: None)
+    monkeypatch.setattr(cycle, "_range_foreign", lambda inst, st, held, orders: (None, False))
+    monkeypatch.setattr(cycle, "_sync_range", lambda inst, st, now: (st.setdefault("orders", {}),
+                                                                     st.setdefault("filled", {}), ({}, []))[-1])
+    monkeypatch.setattr(cycle, "_order_fill", lambda inst, oid: 0.0)
     monkeypatch.setattr(cycle.trade_guard, "recent_losing_closes", lambda inst, hours=2: 0)
     return calls
 
@@ -313,10 +316,11 @@ def test_register_places_both_sides_keeps_same_range_and_reprices(rsb, placer):
 
 def test_register_skips_foreign_cooldown_and_full_slots(monkeypatch, rsb, placer):
     cycle.register_range_setups([_res()], now=1000.0)
-    monkeypatch.setattr(cycle, "_range_foreign", lambda inst, st: "有不是区间系统开的空仓（50.0 张，可能是手动单）")
+    monkeypatch.setattr(cycle, "_range_foreign",
+                        lambda inst, st, held, orders: ("有不是区间系统开的空仓（50.0 张，可能是手动单）", True))
     assert INST not in cycle.register_range_setups([_res()], now=1900.0)       # 有手动单：撤掉自己的、不碰
     assert {c[1] for c in placer["cancelled"]} == {"O1", "O2"} and "不做区间" in _log(rsb)
-    monkeypatch.setattr(cycle, "_range_foreign", lambda inst, st: None)
+    monkeypatch.setattr(cycle, "_range_foreign", lambda inst, st, held, orders: (None, False))
     monkeypatch.setattr(cycle.trade_guard, "recent_losing_closes", lambda inst, hours=2: 1)
     assert INST not in cycle.register_range_setups([_res()], now=2800.0)
     assert len(placer["placed"]) == 2 and "先停" in _log(rsb)
@@ -349,26 +353,23 @@ def test_trigger_orders_reserve_range_margin_too(monkeypatch, rsb):
     assert seen == [37.5]
 
 
-def test_range_foreign_detection(monkeypatch):
+def test_range_foreign_detection(monkeypatch, rsb):
     st = {"orders": {"long": {"ord_id": "O1"}}, "filled": {}}
-    monkeypatch.setattr(cycle, "positions", lambda inst: [{"posSide": "short", "pos": 50.0, "margin": 38.0}])
-    monkeypatch.setattr(cycle.trade_guard, "open_orders", lambda inst: [])
-    assert "空仓" in cycle._range_foreign(INST, st)
-    monkeypatch.setattr(cycle, "positions", lambda inst: [])
-    monkeypatch.setattr(cycle.trade_guard, "open_orders", lambda inst: [
-        {"ordId": "O1", "side": "buy", "posSide": "long", "ordType": "post_only", "px": "38.05"},
-        {"ordId": "X9", "side": "buy", "posSide": "long", "ordType": "limit", "px": "38.05"}])
-    assert "X9" in cycle._range_foreign(INST, st)
-    monkeypatch.setattr(cycle.trade_guard, "open_orders", lambda inst: [
-        {"ordId": "O1", "side": "buy", "posSide": "long", "ordType": "post_only", "px": "38.05"}])
-    assert cycle._range_foreign(INST, st) is None
+    short = {"short": {"posSide": "short", "pos": 50.0}}
+    reason, hard = cycle._range_foreign(INST, st, short, [])
+    assert "空仓" in reason and hard                                    # 没有区间单的方向有仓：手动的
+    o1 = {"ordId": "O1", "side": "buy", "posSide": "long", "ordType": "post_only", "px": "38.05"}
+    x9 = {"ordId": "X9", "side": "buy", "posSide": "long", "ordType": "limit", "px": "38.05"}
+    reason, hard = cycle._range_foreign(INST, st, {}, [o1, x9])
+    assert "X9" in reason and hard
+    assert cycle._range_foreign(INST, st, {}, [o1]) == (None, False)
+    reason, hard = cycle._range_foreign(INST, st, {"long": {"posSide": "long", "pos": 0.3}}, [o1])
+    assert "可能刚成交" in reason and not hard                           # 两次查询之间刚成交：这轮不动、不撤
     held = {"orders": {}, "filled": {"long": {"at": 1}}}
-    monkeypatch.setattr(cycle, "positions", lambda inst: [{"posSide": "long", "pos": 0.66, "margin": 25.0}])
-    monkeypatch.setattr(cycle.trade_guard, "open_orders", lambda inst: [   # 自己多单的止盈挂单
-        {"ordId": "T1", "side": "sell", "posSide": "long", "ordType": "post_only", "px": "38.22"}])
-    assert cycle._range_foreign(INST, held) is None
-    monkeypatch.setattr(cycle, "positions", lambda inst: None)
-    assert "查询" in cycle._range_foreign(INST, held) or "失败" in cycle._range_foreign(INST, held)
+    tp = {"ordId": "T1", "side": "sell", "posSide": "long", "ordType": "post_only", "px": "38.22"}
+    assert cycle._range_foreign(INST, held, {"long": {"posSide": "long", "pos": 0.66}}, [tp]) == (None, False)
+    cycle._save_pending({INST: {"symbol": "SOXL", "algo_id": "A1"}})
+    assert cycle._range_foreign(INST, held, {}, []) == ("顺势系统有待触发的突破单", True)
 
 
 OL = {"ord_id": "O1", "px": 38.05, "sl": 37.88, "margin": 25.0}
@@ -392,6 +393,8 @@ def ex(monkeypatch):
     monkeypatch.setattr(cycle, "_cancel_range_order",
                         lambda inst, o, why: box["cancelled"].append((o.get("ord_id"), why)) or True)
     box["owned"] = []
+    box["fill"] = 0.0
+    monkeypatch.setattr(cycle, "_order_fill", lambda inst, oid: box["fill"])
     monkeypatch.setattr(cycle.trade_guard, "mark_owned",
                         lambda inst, side, c_time, source: box["owned"].append((inst, side, c_time, source)))
     return box
@@ -405,6 +408,7 @@ def test_manage_claims_fills_partial_fills_and_drops_missing(rsb, ex):
     _state({"long": OL, "short": OS})
     ex["orders"] = [{"ordId": "O2", "accFillSz": "0"}]
     ex["pos"] = [{"posSide": "long", "pos": 0.66, "margin": 25.0, "cTime": 1.0}]
+    ex["fill"] = 0.66                                                   # O1 不在挂单里：查到成交了 0.66 张
     cycle.manage_range_orders(now=SUN)
     st = _st()
     assert st["filled"]["long"]["entry"] == 38.05 and list(st["orders"]) == ["short"]
@@ -421,14 +425,14 @@ def test_manage_claims_fills_partial_fills_and_drops_missing(rsb, ex):
     cycle.manage_range_orders(now=SUN)
     assert not _st()["filled"]                                               # 不是区间系统的仓：不认领
     _state({"long": OL})
-    ex["orders"], ex["pos"] = [], []
+    ex["orders"], ex["pos"], ex["fill"] = [], [], 0.0               # 查到一张没成交：被拒或已撤
     cycle.manage_range_orders(now=SUN)
-    assert _st() is None and "已不在交易所" in _log(rsb)
+    assert _st() is None and "没成交就不在了" in _log(rsb)
 
 
 def test_manage_reverse_closes_the_older_side(rsb, ex):
     _state({"short": OS}, {"long": {"at": SUN - 3600, "entry": 38.05}})
-    ex["orders"] = []
+    ex["orders"], ex["fill"] = [], 0.33
     ex["pos"] = [{"posSide": "long", "pos": 0.33, "margin": 12.5, "cTime": 1000.0},
                  {"posSide": "short", "pos": 0.33, "margin": 12.5, "cTime": 2000.0}]
     cycle.manage_range_orders(now=SUN)
@@ -469,6 +473,7 @@ def test_breaker_cancels_resting_entries(monkeypatch, rsb):
                          "ETH-USDT-SWAP": {"symbol": "ETH", "mode": "poll"}})
     cancelled = []
     monkeypatch.setattr(cycle, "_cancel_range_order", lambda inst, o, why: cancelled.append(o["ord_id"]) or True)
+    monkeypatch.setattr(cycle, "_order_fill", lambda inst, oid: 0.0)
     monkeypatch.setattr(cycle, "_cancel_trigger", lambda inst, st, why: cancelled.append(st["algo_id"]) or True)
     cycle.cancel_resting_entries("熔断：今天不再开新仓")
     assert sorted(cancelled) == ["A1", "O1", "O2"]
@@ -584,10 +589,16 @@ def test_position_owner(monkeypatch, tmp_path):
         {"posSide": "long", "side": "buy", "tag": "", "ts": "3000000"}]})   # 更早那笔属于以前的仓
     assert tg2.position_owner(INST, {"posSide": "long", "cTime": 7000000, "avgPx": 38.05}) == "system"
     assert tg2.position_owner(INST, {"posSide": "short", "cTime": 7000000, "avgPx": 38.4}) == "manual"
-    tg3, _ = _guard(monkeypatch, tmp_path / "c", {("swap", "fills"): None},   # 成交查不到：按下单计划认
+    tg3, _ = _guard(monkeypatch, tmp_path / "c", {("swap", "fills"): []},   # 成交里看不到这笔仓：按下单计划认
                     state={"plans": {"k": {"instId": INST, "posSide": "long", "entry": 38.05}}})
     assert tg3.position_owner(INST, {"posSide": "long", "cTime": 7000000, "avgPx": 38.07}) == "system"
     assert tg3.position_owner(INST, {"posSide": "long", "cTime": 7000000, "avgPx": 38.6}) == "manual"
+    tg4, _ = _guard(monkeypatch, tmp_path / "d", {("swap", "fills"): None},   # 成交查询失败：认不出，这轮不动
+                    state={"plans": {"k": {"instId": INST, "posSide": "long", "entry": 38.05}}})
+    assert tg4.position_owner(INST, {"posSide": "long", "cTime": 7000000, "avgPx": 38.07}) == "unknown"
+    tg5, _ = _guard(monkeypatch, tmp_path / "e", {("swap", "fills"): [   # 别的标的的成交不算
+        {"instId": "ETH-USDT-SWAP", "posSide": "short", "side": "sell", "tag": "CLI", "ts": "5000000"}]})
+    assert tg5.position_owner(INST, {"posSide": "short", "cTime": 5000000, "avgPx": 38.4}) == "manual"
 
 
 def test_is_system_order():
@@ -670,3 +681,121 @@ def test_trigger_fill_marks_the_position_as_system(monkeypatch, rsb):
     monkeypatch.setattr(cycle.trade_guard, "mark_owned", lambda *a: owned.append(a))
     cycle.process_rule_triggers(now=1060.0)
     assert owned == [("SOL-USDT-SWAP", "long", 1060000.0, "trigger")]
+
+
+# ── r3.1 发布前审查修正 ─────────────────────────────────────────────────────────────
+
+def test_sync_settles_vanished_orders_by_their_final_fill(rsb, ex):
+    o = dict(OL, placed=SUN - 600)
+    _state({"long": o})
+    ex["orders"], ex["pos"] = [], [{"posSide": "long", "pos": 0.66, "margin": 25.0, "cTime": (SUN - 300) * 1000}]
+    ex["fill"] = None                                                    # 查不到最终状态：先留着
+    cycle.manage_range_orders(now=SUN)
+    assert _st()["orders"]["long"]["gone_checks"] == 1 and not _st()["filled"]
+    cycle.manage_range_orders(now=SUN)
+    cycle.manage_range_orders(now=SUN)                                    # 第 3 轮：有挂单之后开的多仓 → 按成交认
+    st = _st()
+    assert "long" not in st["orders"] and st["filled"]["long"]["cTime"] == (SUN - 300) * 1000
+    assert ex["owned"] == [(INST, "long", (SUN - 300) * 1000, "range")]
+
+
+def test_sync_does_not_claim_a_position_opened_before_the_order(rsb, ex):
+    _state({"long": dict(OL, placed=SUN - 600)})
+    ex["orders"] = [{"ordId": "O1", "accFillSz": "0.3"}]
+    ex["pos"] = [{"posSide": "long", "pos": 5.0, "margin": 40.0, "cTime": (SUN - 7200) * 1000}]   # 挂单前就有的仓
+    cycle.manage_range_orders(now=SUN)
+    assert not _st()["filled"]
+
+
+def test_sync_forgets_a_side_when_the_position_was_replaced(rsb, ex):
+    _state({}, {"long": {"at": SUN - 3600, "cTime": (SUN - 3600) * 1000}})
+    ex["pos"] = [{"posSide": "long", "pos": 1.0, "margin": 25.0, "cTime": (SUN - 60) * 1000}]   # 换成了一笔新仓
+    cycle.manage_range_orders(now=SUN)
+    assert _st() is None and "开仓时间变了" in _log(rsb)
+    _state({}, {"long": {"at": SUN - 3600, "cTime": (SUN - 3600) * 1000}})
+    ex["pos"] = [{"posSide": "long", "pos": 1.0, "margin": 25.0, "cTime": (SUN - 3600) * 1000}]
+    ex["closed"].clear()
+    cycle.manage_range_orders(now=_utc(2026, 11, 30, 8, 50).timestamp())   # 收尾：只平还是原来那笔的
+    assert ex["closed"] == ["long"]
+
+
+def test_cancel_after_a_partial_fill_claims_it(monkeypatch, rsb, ex):
+    st = {"orders": {"long": dict(OL, placed=SUN - 600)}, "filled": {}}
+    ex["fill"] = 0.3
+    ex["pos"] = [{"posSide": "long", "pos": 0.3, "margin": 11.0, "cTime": (SUN - 60) * 1000}]
+    assert cycle._drop_range_order(INST, st, "long", st["orders"]["long"], "测试", SUN)
+    assert not st["orders"] and st["filled"]["long"]["cTime"] == (SUN - 60) * 1000
+    st = {"orders": {"long": dict(OL)}, "filled": {}}
+    ex["fill"] = None                                                    # 撤掉了但查不到成交量：留着下一轮对账
+    assert not cycle._drop_range_order(INST, st, "long", st["orders"]["long"], "测试", SUN)
+    assert "long" in st["orders"]
+
+
+def test_register_survives_one_bad_instrument(monkeypatch, rsb, placer):
+    def place_sides(sym, st, plans, rng, state, now):
+        if sym["symbol"] == "SOXL":
+            raise RuntimeError("查询超时")
+        st["orders"]["long"] = {"ord_id": "T1", "px": 50.0, "margin": 25.0}
+    monkeypatch.setattr(cycle, "_place_range_sides", place_sides)
+    state = cycle.register_range_setups([_res("SOXL"), _res("TQQQ")], now=1000.0)
+    assert "TQQQ-USDT-SWAP" in state and INST not in state and "登记异常" in _log(rsb)
+    assert "TQQQ-USDT-SWAP" in cycle._load_range()
+
+
+def test_trigger_fills_are_marked_before_protection(monkeypatch, rsb):
+    cycle._save_pending({"SOL-USDT-SWAP": {"symbol": "SOL", "side": "long", "algo_id": "A1", "created": 1000.0},
+                         "ETH-USDT-SWAP": {"symbol": "ETH", "side": "short", "algo_id": "A2", "created": 1000.0}})
+    monkeypatch.setattr(cycle, "_pending_trigger_ids", lambda inst: {"A2"})       # SOL 的触发单没了，ETH 的还在
+    monkeypatch.setattr(cycle, "positions", lambda inst: [{"posSide": "long", "pos": 1.0, "cTime": 1030000.0},
+                                                           {"posSide": "short", "pos": 1.0, "cTime": 500000.0}])
+    owned = []
+    monkeypatch.setattr(cycle.trade_guard, "mark_owned", lambda *a: owned.append(a))
+    cycle.mark_trigger_fills()
+    assert owned == [("SOL-USDT-SWAP", "long", 1030000.0, "trigger")]
+    assert set(cycle._load_pending()) == {"SOL-USDT-SWAP", "ETH-USDT-SWAP"}       # 只记录，不改待触发单
+    src = (ROOT / "auto_trade_cycle.py").read_text(encoding="utf-8")
+    body = src[src.index("def main():"):]
+    assert body.index("mark_trigger_fills()") < body.index("cancel_stale_orders(")
+
+
+def test_poll_fallback_counts_resting_entries(monkeypatch, rsb):
+    cycle._save_range({INST: {"orders": {"long": {"ord_id": "O1", "margin": 25.0}}, "filled": {}}})
+    cycle._save_pending({"ETH-USDT-SWAP": {"symbol": "ETH", "algo_id": "A1", "margin": 50.0}})
+    seen = []
+    monkeypatch.setattr(cycle, "_rule_order_context", lambda sym, st, t: ({"order_direction": "做多"}, rsb / "d.json",
+                                                                           "币-确认", 0.5))
+    monkeypatch.setattr(cycle, "guards_and_execute", lambda *a, **kw: seen.append(kw.get("reserved_margin")))
+    cycle.execute_rule_setup(cycle.POOL_BY_SYMBOL["SOL"], {"side": "long"})
+    assert seen == [75.0]
+
+
+def test_guard_only_touches_its_own_orders_on_system_positions(monkeypatch, tmp_path):
+    pos = [{"posSide": "long", "pos": "0.5", "avgPx": "38.05", "margin": "12", "cTime": "9000"}]
+    fills = [{"posSide": "long", "side": "buy", "tag": "CLI", "ts": "9000"}]
+    algos = [{"algoId": "SYS", "posSide": "long", "slTriggerPx": "37.88", "sz": "1", "state": "live",
+              "cTime": "9500", "tag": ""},        # 区间单附带的止损（没带 tag，但价位是计划止损）
+             {"algoId": "USR", "posSide": "long", "slTriggerPx": "37.5", "sz": "1", "state": "live",
+              "cTime": "9600", "tag": ""},        # 用户自己加的止损
+             {"algoId": "ORPH", "posSide": "short", "slTriggerPx": "38.56", "sz": "1", "state": "live",
+              "tag": ""},                            # 空单已平、附带止损成了孤儿（价位是计划止损）
+             {"algoId": "UORPH", "posSide": "short", "slTriggerPx": "39", "sz": "1", "state": "live",
+              "tag": ""}]                            # 用户自己的、没有对应仓位
+    state = {"plans": {"a": {"instId": INST, "posSide": "long", "entry": 38.05, "sl": 37.88, "tp1": 38.22},
+                       "b": {"instId": INST, "posSide": "short", "entry": 38.39, "sl": 38.56, "tp1": 38.22}}}
+    tg, calls = _guard(monkeypatch, tmp_path, {("account", "positions"): pos, ("swap", "algo", "orders"): algos,
+                                               ("swap", "orders"): [], ("swap", "fills"): fills}, state=state)
+    tg.reconcile_algos(INST, lambda m: None, 0.01)
+    cancelled = [c[c.index("--algoId") + 1] for c in calls if c[:3] == ("swap", "algo", "cancel")]
+    amended = [c[c.index("--algoId") + 1] for c in calls if c[:3] == ("swap", "algo", "amend")]
+    assert cancelled == ["ORPH"] and amended == ["SYS"]               # 用户的两张都不碰
+    assert tg._ours_algo({"tag": "", "slTriggerPx": "37.88"}, INST, "long")
+    assert not tg._ours_algo({"tag": "", "slTriggerPx": "37.5"}, INST, "long")
+
+
+def test_unknown_owner_is_left_alone_this_round(monkeypatch, tmp_path):
+    pos = [{"posSide": "long", "pos": "1", "avgPx": "38.05", "margin": "25", "cTime": "9000"}]
+    tg, calls = _guard(monkeypatch, tmp_path, {("account", "positions"): pos, ("swap", "algo", "orders"): [],
+                                               ("swap", "orders"): [], ("swap", "fills"): None})
+    logs = []
+    assert tg.attach_missing_oco(INST, 0.01, logs.append, None, 0.01) == [] and not calls
+    assert any("认不出" in m for m in logs)

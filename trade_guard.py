@@ -269,8 +269,8 @@ def attach_missing_oco(inst_id: str, lot_sz: float, log,
     fixed = []
     for p in positions:
         side = p["posSide"]
-        if position_owner(inst_id, p) == "manual":
-            log(f"[{inst_id}] {side} 仓不是系统开的（手动单），防护不管。")
+        if position_owner(inst_id, p) != "system":
+            log(f"[{inst_id}] {side} 仓不是系统开的（手动单，或这一轮认不出），防护不管。")
             continue
         side_algos = [a for a in algos if a.get("posSide") == side]
         has_sl = any(_f(a.get("slTriggerPx")) for a in side_algos)
@@ -456,18 +456,31 @@ def _plan_matches(inst_id: str, side: str, avg_px) -> bool:
     return False
 
 
+def _ours_algo(a: dict, inst_id: str, side) -> bool:
+    """算法单是不是系统的：tag=CLI（或没有 tag 字段），或者止损价就是系统下单计划的止损（交易所按 attachAlgoOrds
+    建的附带止损不一定带 tag）。用户自己挂的止损止盈两样都不满足。"""
+    if is_system_order(a):
+        return True
+    return bool(_f(a.get("slTriggerPx"))) and _matches_recorded_sl(inst_id, side, a.get("slTriggerPx"))
+
+
 def position_owner(inst_id: str, p: dict) -> str:
-    """这笔仓是谁开的：\"system\" / \"manual\"。顺序：周期记的 owned（开仓时间对得上）→ 开仓成交的 tag
-    （有 CLI 就是系统；全是别的 tag 就是手动）→ 成交记录里看不到这笔仓时按下单计划。"""
+    """这笔仓是谁开的：\"system\" / \"manual\" / \"unknown\"。顺序：周期记的 owned（开仓时间对得上）→ 开仓成交的
+    tag（有 CLI 就是系统；全是别的 tag 就是手动）→ 成交记录里看不到这笔仓（太久远）时按下单计划。
+    成交记录查询失败返回 unknown：防护这一轮对它什么都不做，下一轮再判断（r3.1 审查修正：原来退回按计划认，
+    会把价位贴着系统计划的手动仓认成系统仓）。"""
     side = p.get("posSide")
     c_time = _f(p.get("cTime"))
     rec = (load_state().get("owned") or {}).get(f"{inst_id}|{side}") or {}
     if c_time and _f(rec.get("cTime")) and abs(_f(rec.get("cTime")) - c_time) <= 5000:
         return "system"
     fills = _recent_fills(inst_id)
+    if fills is None:
+        return "unknown"
     if fills:
         open_side = "buy" if side == "long" else "sell"
         opening = [f for f in fills if isinstance(f, dict) and f.get("posSide") == side
+                   and f.get("instId", inst_id) == inst_id
                    and f.get("side") == open_side
                    and (not c_time or (_f(f.get("ts")) or 0) >= c_time - 2000)]
         if any(f.get("tag") == SYSTEM_TAG for f in opening):
@@ -491,7 +504,7 @@ def reconcile_algos(inst_id: str, log, lot_sz: float | None = None):
         return
     positions = {p["posSide"]: p for p in pos_list}
     # r3.0：用户手动开的仓整个方向都不管——止盈止损不撤、不改张数（哪怕是以前系统补挂的）
-    manual_sides = {s for s, p in positions.items() if position_owner(inst_id, p) == "manual"}
+    manual_sides = {s for s, p in positions.items() if position_owner(inst_id, p) != "system"}   # 含认不出的
     algos = active_algos(inst_id)
     if algos is None:
         log(f"[{inst_id}] 查算法单失败，跳过本轮保护单对账。")
@@ -525,7 +538,7 @@ def reconcile_algos(inst_id: str, log, lot_sz: float | None = None):
         side = a.get("posSide")
         if side in manual_sides:
             continue   # r3.0：手动仓上的保护单不碰
-        if side not in positions and not is_system_order(a):
+        if side not in positions and not _ours_algo(a, inst_id, side):
             continue   # r3.0：用户自己挂的算法单（没有对应仓位）也不碰
         if side not in positions:
             # 2026-11-28 06:15 修复：algo cancel 必须用 --instId 旗标，
@@ -561,7 +574,7 @@ def reconcile_algos(inst_id: str, log, lot_sz: float | None = None):
             log(f"[{inst_id}] 查算法单失败，跳过止损张数跟随。")
             return
         for a in [x for x in algos_now
-                  if x.get("posSide") == side and _f(x.get("slTriggerPx"))]:
+                  if x.get("posSide") == side and _f(x.get("slTriggerPx")) and _ours_algo(x, inst_id, side)]:
             cur = _f(a.get("sz")) or 0
             if abs(cur - p["pos"]) > 1e-9:
                 # 同上：algo amend 也必须用 --instId 旗标（2026-11-28 06:15 修复）。
@@ -578,9 +591,10 @@ def reconcile_algos(inst_id: str, log, lot_sz: float | None = None):
         lim = []
         if orders_all is not None and lot_sz:
             lim = [o for o in tp_limit_orders(orders_all, side)
-                   if str(o.get("ordId")) not in cancelled_ids]
+                   if str(o.get("ordId")) not in cancelled_ids and is_system_order(o)]
         if lim:
-            tp_algos = [x for x in algos_now if x.get("posSide") == side and _f(x.get("tpTriggerPx"))]
+            tp_algos = [x for x in algos_now if x.get("posSide") == side and _f(x.get("tpTriggerPx"))
+                        and is_system_order(x)]
             remaining = sum(max(0.0, (_f(o.get("sz")) or 0) - (_f(o.get("accFillSz")) or 0)) for o in lim) \
                 + sum(_f(x.get("sz")) or 0 for x in tp_algos)
             if abs(remaining - p["pos"]) > max(lot_sz * 0.5, 1e-9):
@@ -609,7 +623,7 @@ def reconcile_algos(inst_id: str, log, lot_sz: float | None = None):
             from pa_agent_bridge_live_soxl import split_tp as _split_tp
             tp_list = sorted(
                 [x for x in algos_now
-                 if x.get("posSide") == side and _f(x.get("tpTriggerPx"))],
+                 if x.get("posSide") == side and _f(x.get("tpTriggerPx")) and is_system_order(x)],
                 key=lambda a: _f(a.get("tpTriggerPx")),
                 reverse=(side == "short"))  # TP1 在前（离入场近的价格）
             if len(tp_list) >= 2:
@@ -702,7 +716,7 @@ def move_sl_to_breakeven(inst_id: str, log):
         rec = saved.get(key)
         if not rec or rec.get("breakeven"):
             continue
-        if position_owner(inst_id, p) == "manual":
+        if position_owner(inst_id, p) != "system":
             continue   # r3.0：手动仓不管
         # state 记录属于上一笔单时不可信：入场价对不上当前均价（2% 外）就跳过，
         # 否则会拿旧仓的张数误判 TP1 是否成交——2026-11-28 复查发现。
@@ -737,7 +751,7 @@ def move_sl_to_breakeven(inst_id: str, log):
         if algos_now is None:
             continue  # 查不到算法单，不知道止损单在哪，不动
         sl_algos = [a for a in algos_now
-                    if a.get("posSide") == side and _f(a.get("slTriggerPx"))]
+                    if a.get("posSide") == side and _f(a.get("slTriggerPx")) and _ours_algo(a, inst_id, side)]
         if not sl_algos:
             continue
         a = sl_algos[0]
@@ -776,7 +790,7 @@ def close_stale_positions(inst_id: str, log):
     for p in positions:
         side = p["posSide"]
         key = f"{inst_id}|{side}"
-        if position_owner(inst_id, p) == "manual":
+        if position_owner(inst_id, p) != "system":
             continue   # r3.0：手动仓不管（不做时间止损）
         rec = saved.get(key) or {}
         # state 记录属于上一笔单时不可信：入场价对不上当前均价（2% 外）就不用
