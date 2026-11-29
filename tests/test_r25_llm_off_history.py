@@ -27,7 +27,7 @@ def test_signal_source_off_returns_before_any_pa():
     assert body.index("breaker_tripped") < off
     for later in ("symbols_for_pa(", "rotate_crypto()", "run_pa_parallel(", "trade_one("):
         assert off < body.index(later), later
-    assert "本轮只做防护，不开新仓" in body[off:off + 200]
+    assert "本轮只做防护，不开新仓" in body[off:off + 400]
 
 
 # ── 历史 K 线导出 ────────────────────────────────────────────────────────────

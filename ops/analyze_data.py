@@ -226,6 +226,7 @@ def load_export(d: Path) -> dict:
             "decisions": _read_jsonl(d / "decisions.jsonl.gz"),
             "journal": _read_jsonl(d / "trade_journal.jsonl"),
             "shadow": _read_jsonl(d / "tier2b_shadow.jsonl"),
+            "rules": _read_jsonl(d / "rules_shadow.jsonl"),
             "deploys": _read_jsonl(d / "deploy_history.jsonl"),
             "positions": positions if isinstance(positions, list) else [],
             "log": log, "candles": candles}
@@ -251,7 +252,7 @@ def new_log_lines(prev: list, cur: list) -> list:
 
 
 def merge(exports: list) -> dict:
-    data = {"exports": [], "decisions": [], "journal": [], "shadow": [], "positions": [],
+    data = {"exports": [], "decisions": [], "journal": [], "shadow": [], "rules": [], "positions": [],
             "deploys": [], "candles": {}, "log": []}
     seen = defaultdict(set)
     prev_log = None
@@ -267,7 +268,7 @@ def merge(exports: list) -> dict:
                 seen["decisions"].add(key)
                 data["decisions"].append(dict(r, _export=e["name"],
                                               _export_version=m.get("config_version")))
-        for name in ("journal", "shadow", "deploys"):
+        for name in ("journal", "shadow", "rules", "deploys"):
             for r in e[name]:
                 key = json.dumps(r, sort_keys=True, ensure_ascii=False)
                 if key not in seen[name]:
@@ -651,6 +652,69 @@ def replay_plan(plan: dict, start_ms: float, bars: list, cost_pct: float,
     return {"result": "到时平仓", "r": round(move / risk - loss_r, 3)}
 
 
+def replay_stop_entry(plan: dict, start_ms: float, bars: list, cost_win_pct: float, cost_loss_pct: float,
+                      fill_bars: int = 6, hold_bars: int = 96) -> dict:
+    """回放突破单（r2.6 规则引擎）：fill_bars 根 5m K 线内价格突破入场价才成交（跳空越过按开盘价成交），
+    之后先到止损（同一根两边都到也算止损）还是先到 TP1（成交那根不算止盈）；hold_bars 内都没到按收盘价平。"""
+    entry, stop, tp = (_f(plan.get(k)) for k in ("entry_price", "stop_loss_price", "take_profit_price"))
+    is_long = plan.get("order_direction") in ("做多", "long")
+    if None in (entry, stop, tp) or entry <= 0 or entry == stop:
+        return {"result": "价格不全"}
+    after = [b for b in bars if b[0] >= start_ms]
+    fill, px = None, None
+    for i, b in enumerate(after[:fill_bars]):
+        if is_long and b[2] >= entry:
+            fill, px = i, max(entry, b[1])
+            break
+        if not is_long and b[3] <= entry:
+            fill, px = i, min(entry, b[1])
+            break
+    if fill is None:
+        return {"result": "未触发" if len(after) >= fill_bars else "数据不足"}
+    risk = abs(entry - stop)
+    seg = after[fill:fill + hold_bars]
+    slip = (px - entry) if is_long else (entry - px)       # 跳空多付的部分（R 里扣掉）
+    for j, b in enumerate(seg):
+        if (b[3] <= stop) if is_long else (b[2] >= stop):
+            return {"result": "止损", "r": round(-1 - slip / risk - entry * cost_loss_pct / risk, 3)}
+        if j > 0 and ((b[2] >= tp) if is_long else (b[3] <= tp)):
+            return {"result": "止盈", "r": round(abs(tp - entry) / risk - slip / risk - entry * cost_win_pct / risk, 3)}
+    if len(seg) < hold_bars:
+        return {"result": "数据不足"}
+    last = seg[-1][4]
+    move = (last - px) if is_long else (px - last)
+    return {"result": "到时平仓", "r": round(move / risk - entry * cost_loss_pct / risk, 3)}
+
+
+def rules_stats(rows: list, candles: dict, consts: dict) -> dict:
+    """规则引擎影子记录（r2.6）：结论分布、不做的原因、本来会下的单按突破单回放。"""
+    extra = 0.0003   # 突破单入场是吃单：两侧成本各加 0.03%（与 brooks_rules 一致）
+    cw = (consts.get("COST_WIN_PCT") or 0.001) + extra
+    cl = (consts.get("COST_LOSS_PCT") or 0.001) + extra
+    outcomes = Counter(str(r.get("outcome")) for r in rows)
+    reasons = Counter(re.sub(r"-?\d+(?:\.\d+)?", "N", str(r.get("reason") or ""))[:60]
+                      for r in rows if r.get("outcome") in ("wait", "reject"))
+    res, rs, seen = Counter(), [], set()
+    by_setup = defaultdict(list)
+    for r in rows:
+        plan = r.get("plan") or {}
+        if r.get("outcome") != "trade" or _f(r.get("epoch")) is None:
+            continue
+        key = (r.get("inst"), plan.get("entry_price"), plan.get("stop_loss_price"))
+        if key in seen:      # 同一个计划连续几轮都给出，只算一次
+            continue
+        seen.add(key)
+        out = replay_stop_entry(plan, _f(r["epoch"]) * 1000, candles.get(r.get("inst"), []), cw, cl)
+        res[out["result"]] += 1
+        if "r" in out:
+            rs.append(out["r"])
+            by_setup[str(r.get("setup"))].append(out["r"])
+    return {"n": len(rows), "outcomes": dict(outcomes), "top_reasons": dict(reasons.most_common(6)),
+            "plans": len(seen), "replay": dict(res), "net_r": summary(rs),
+            "wins": sum(1 for x in rs if x > 0),
+            "by_setup": {k: {"n": len(v), "mean_r": round(statistics.fmean(v), 3)} for k, v in sorted(by_setup.items())}}
+
+
 def shadow_stats(shadow: list, candles: dict, consts: dict) -> dict:
     fill_bars = int((consts.get("STALE_MINUTES") or 120) / 5)
     hold_bars = int((consts.get("TIME_STOP_HOURS") or 8) * 12)
@@ -774,6 +838,15 @@ def triggers(m: dict, consts: dict, cur: str) -> list:
         add("T8", "Tier 2b 影子单转实盘", "命中" if mean_r > 0.1 else "未命中",
             f"回放 {fills} 笔，平均净 {mean_r:+.2f}R（>0.1R 命中）")
 
+    ru = m.get("rules") or {}
+    fills = sum(v for k, v in (ru.get("replay") or {}).items() if k in ("止盈", "止损", "到时平仓"))
+    if fills < 30:
+        add("T9", "规则引擎影子单转实盘", "样本不足",
+            f"规则影子记录 {ru.get('n', 0)} 条、计划 {ru.get('plans', 0)} 个，可回放成交 {fills} 笔（需 ≥30）")
+    else:
+        mean_r = (ru.get("net_r") or {}).get("mean") or 0
+        add("T9", "规则引擎影子单转实盘", "命中" if mean_r > 0.1 else "未命中",
+            f"回放成交 {fills} 笔，平均净 {mean_r:+.2f}R（>0.1R 命中：可提议半仓上线）")
     atr = m.get("atr_by_bucket_current") or {}
     th = consts.get("PA_SKIP_ATR_PCT") or 0.0015
     near = None
@@ -868,6 +941,7 @@ def analyze(data_root, repo=None, now=None) -> dict:
                     "bridge_failures": sum(1 for j in data["journal"] if (j.get("bridge_rc") or 0) != 0),
                     "linked_positions": len(links)},
         "shadow": shadow_stats(data["shadow"], data["candles"], consts),
+        "rules": rules_stats(data["rules"], data["candles"], consts),
         "atr_by_bucket_current": atr_outcomes(cur_log),
     }
     metrics["triggers"] = triggers(metrics, consts, cur)
@@ -977,6 +1051,13 @@ def render(m: dict) -> str:
     sh = m["shadow"]
     L.append(f"- Tier 2b 影子单 {sh['n']} 条，回放：" + ("，".join(f"{k} {n}" for k, n in sh["results"].items()) or "无")
              + (f"；平均净 {sh['net_r']['mean']:+.2f}R" if sh["net_r"].get("n") else ""))
+    ru = m.get("rules") or {}
+    if ru.get("n"):
+        L.append(f"- 规则引擎影子记录 {ru['n']} 条：" + "，".join(f"{k} {v}" for k, v in ru["outcomes"].items())
+                 + f"；计划 {ru['plans']} 个，回放：" + ("，".join(f"{k} {v}" for k, v in ru["replay"].items()) or "无")
+                 + (f"；平均净 {ru['net_r']['mean']:+.2f}R" if ru["net_r"].get("n") else ""))
+        if ru.get("top_reasons"):
+            L.append("- 规则不做的主要原因：" + "；".join(f"{k}（{v}）" for k, v in ru["top_reasons"].items()))
     if m.get("atr_by_bucket_current"):
         L.append("- 当前版本按 15m 波动分档：" + "；".join(
             f"{k}：PA {v.get('PA', 0)}（trade {v.get('trade', 0)}），预筛跳过 {v.get('预筛跳过', 0)}"

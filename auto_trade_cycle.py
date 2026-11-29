@@ -5,7 +5,10 @@
   信号来源（SIGNAL_SOURCE，2026-11-29 r2.5 用户定“直接去掉 LLM”）：
     "off"：不调用 LLM、不开新仓，只做防护（持仓的止盈止损、保本、时间止损、熔断照常）；
     "llm"：原来的 PA + LLM 两阶段分析（下面 Tier 分流的说明都是这个模式的）。
-    规则策略回测、影子验证通过后会加 "rules"。
+    规则策略影子验证通过后会加 "rules"。
+  规则引擎影子模式（RULES_SHADOW，2026-11-29 r2.6）：信号关闭时，PA 轮次照常选标、预筛，改跑
+    brooks_rules（按《交易二元决策树》串起现有程序的判断，不调用模型），本来会下的单记进
+    rules_shadow.jsonl，不下单。
   交易模式（active_modes，2026-11-29 r2.2 用户选方案 A）：
     stocks：美股常规时段（美东 09:30–16:00；休市日不做、提前收盘日到 13:00，见 US_MARKET_HOLIDAYS），股票/ETF 永续
     crypto：全天 24 小时（CRYPTO_ALL_DAY=True）；r2.4 起每个 PA 轮次从币池按 15m 波动取前 3 个分析
@@ -71,7 +74,7 @@ MIN_RISK_PCT = 0.003
 # 2026-11-29 审查新增的开关与记录：
 ALLOW_HEDGE = False  # False：已有反向仓位时 Tier 2a/2b 不开对冲仓，直接跳过（Tier 1 仍是先平反向仓再开）
 TIER2B_MODE = "shadow"  # "shadow" 只记录本来会下的单、不下单；回放验证期望为正后再改 "live"
-CONFIG_VERSION = "2026-11-29-r2.5"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
+CONFIG_VERSION = "2026-11-29-r2.6"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 TIER2B_SHADOW_LOG = BASE / "tier2b_shadow.jsonl"  # Tier 2b 影子单记录
 
@@ -100,6 +103,11 @@ CRYPTO_SLOTS = 3
 # 每天却要几千万 token。"off" = 不调用 LLM、不开新仓，只做防护；规则策略回测通过、
 # 影子验证一致后再加 "rules"。改回 "llm" 即恢复原来的 LLM 下单（需用户批准，测试里锁着）。
 SIGNAL_SOURCE = "off"
+# 规则引擎影子模式（2026-11-29 r2.6，用户定“直接根据现有系统写策略”）：信号关闭时每个 PA 轮次
+# 跑 brooks_rules（不调用模型、不花 token），把本来会下的单记进 rules_shadow.jsonl，不下单。
+RULES_SHADOW = True
+RULES_SHADOW_LOG = BASE / "rules_shadow.jsonl"
+RULES_TIMEOUT_SEC = 240
 
 # 动态选标的（用户 2026-11-28 11:12 批准现在做；15:54 用户定只做股票/ETF 合约，不再考虑币，
 # 选标只取股票组振幅前 2，共 2 个标的；为把 token 从约 ¥31/天降到约 ¥5/天）：
@@ -1100,6 +1108,62 @@ def rotate_crypto(n=None):
     return symbols_for_pa([s for _, s in scored], limit=n)
 
 
+def run_rules_shadow(selected, modes):
+    """规则引擎影子模式（r2.6）：选标与预筛和原来一样（股票按当日选标，币按波动轮换），
+    改跑 pa_rules_run.py（一次跑完本轮全部标的，不调用模型），结果记 rules_shadow.jsonl，不下单。"""
+    todo = symbols_for_pa([s for s in selected if s in POOL_STOCKS])
+    if "crypto" in modes:
+        todo += rotate_crypto() if CRYPTO_ROTATE else symbols_for_pa(
+            [s for s in selected if s not in POOL_STOCKS])
+    if not todo:
+        log("[规则] 本轮没有要分析的标的。")
+        return []
+    out = BASE / "rules_out" / "latest.json"
+    # 股票和币的 PA 周期都是 15m（TIMEFRAME_STOCKS == TIMEFRAME_CRYPTO，tests 里有检查）
+    cmd = [str(VENV_PY), "pa_rules_run.py", "--timeframe", TIMEFRAME_CRYPTO, "--out", str(out)] \
+        + [f"{s['symbol']}:{s['tick_sz']}" for s in todo]
+    log(f"[规则] 本轮影子分析 {len(todo)} 个标的：{[s['symbol'] for s in todo]}（不调用模型、不下单）")
+    try:
+        r = run(cmd, timeout=RULES_TIMEOUT_SEC)
+    except Exception as e:
+        log(f"[规则] 运行异常：{e}")
+        return []
+    if r.returncode != 0:
+        log(f"[规则] 运行失败 rc={r.returncode}：{(r.stdout + r.stderr)[-300:]}")
+        return []
+    try:
+        results = json.loads(out.read_text(encoding="utf-8"))
+    except Exception as e:
+        log(f"[规则] 读结果失败：{e}")
+        return []
+    for res in results:
+        sym = POOL_BY_SYMBOL.get(res.get("symbol")) or {}
+        plan = res.get("plan") or {}
+        if res.get("outcome") == "trade":
+            log(f"[{sym.get('inst', res.get('symbol'))}] [规则] {res.get('setup')} {plan.get('order_direction')} "
+                f"突破单 {plan.get('entry_price')} 止损 {plan.get('stop_loss_price')} "
+                f"TP1 {plan.get('take_profit_price')} TP2 {plan.get('take_profit_price_2')}"
+                f"（胜率 {plan.get('estimated_win_rate')}%，扣成本期望 {plan.get('expectancy_r')}R）"
+                "——影子单，只记录不下单。")
+        else:
+            log(f"[{sym.get('inst', res.get('symbol'))}] [规则] {res.get('outcome')}：{res.get('reason')}")
+        _append_jsonl(RULES_SHADOW_LOG, {
+            "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "epoch": round(time.time(), 1),
+            "config_version": CONFIG_VERSION,
+            "engine": res.get("engine"),
+            "inst": sym.get("inst"),
+            "symbol": res.get("symbol"),
+            "outcome": res.get("outcome"),
+            "setup": res.get("setup"),
+            "reason": res.get("reason"),
+            "plan": plan or None,
+            "k1_ts": res.get("k1_ts"),
+            "checks": res.get("checks"),
+        })
+    return results
+
+
 def run_pa_parallel(syms, max_parallel=None, timeout=None):
     """并行跑 PA（2026-11-29 r2.2）：每批最多 max_parallel 个子进程，单批超时 timeout 秒。
     返回 {symbol: 带 returncode/stdout/stderr 的结果}，与 run() 的返回值用法相同。"""
@@ -1351,6 +1415,9 @@ def main():
         return 0
     # 0b'. 信号来源关闭（r2.5）：不调用 LLM、不开新仓。上面的防护和熔断检查已经照常跑完。
     if SIGNAL_SOURCE == "off":
+        # r2.6：防护做完后，PA 轮次（每个 15 分钟块的前 5 分钟）跑规则引擎影子分析，只记录不下单
+        if RULES_SHADOW and modes and datetime.now(timezone.utc).minute % 15 < 5:
+            run_rules_shadow(selected, modes)
         log("=== 周期结束（信号来源已关闭：LLM 停用、规则策略开发中，本轮只做防护，不开新仓）===")
         return 0
     # 0c. 不在任何交易模式里（只有 CRYPTO_ALL_DAY=False 且美股休市时才会出现）：只防护，不花 token。
