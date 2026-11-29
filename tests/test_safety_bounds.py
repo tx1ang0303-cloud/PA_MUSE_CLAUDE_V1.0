@@ -125,7 +125,9 @@ LOCKED_R30_CYCLE = {"RANGE_ENABLED": True, "RANGE_MARGIN_FACTOR": 0.25, "RANGE_M
                     "RANGE_NO_NEW_BEFORE_MIN": 60, "RANGE_FLAT_BEFORE_MIN": 15,
                     "RANGE_UNDERLYING_START": (4, 0), "RANGE_UNDERLYING_END": (20, 0),
                     "RANGE_UNDERLYING_END_EARLY": (17, 0), "RANGE_COOLDOWN_HOURS": 2,
-                    "RANGE_TIMEFRAME": "5m", "RANGE_TIER_LABEL": "股-区间"}
+                    "RANGE_TIMEFRAME": "5m", "RANGE_TIER_LABEL": "股-区间",
+                    # r3.1（用户 2026-11-30 定“直接做到r3.1”）：币也跑区间系统（24 小时）
+                    "RANGE_CRYPTO_ENABLED": True, "RANGE_CRYPTO_TIER_LABEL": "币-区间"}
 LOCKED_R30_ENGINE = {"RANGE_LOOKBACK": 100, "RANGE_MIN_TOUCHES": 2, "RANGE_EDGE_ZONE": 0.25,
                      "RANGE_TOUCH_GAP": 3, "RANGE_MIN_HEIGHT_ATR": 2.0, "RANGE_ENTRY_INSET": 0.15,
                      "RANGE_STOP_BUFFER": 0.20, "RANGE_TF": "5m"}

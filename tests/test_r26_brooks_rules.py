@@ -403,10 +403,13 @@ def test_main_rules_branch_order():
     src = (ROOT / "auto_trade_cycle.py").read_text(encoding="utf-8")
     body = src[src.index("def main():"):]
     i = body.index('if SIGNAL_SOURCE == "rules":')
-    branch = body[i:i + 700]
+    branch = body[i:body.index("return 0", i) + len("return 0")]   # 到规则分支结束（r3.0/r3.1 加了区间系统，分支变长）
     assert body.index("attach_missing_oco") < i and body.index("breaker_tripped") < i
+    assert body.index("manage_range_orders()") < body.index("breaker_tripped")   # 区间收尾在熔断检查之前
     assert branch.index("process_rule_triggers()") < branch.index("register_rule_setups(run_rules_shadow(")
-    assert branch.count("process_rule_triggers()") == 2 and "return 0" in branch
+    assert branch.count("process_rule_triggers()") == 2
+    shadow_at = branch.index("register_rule_setups(run_rules_shadow(")
+    assert shadow_at < branch.index('run_range_rules("stocks"') < branch.index('run_range_rules("crypto"')
 
 
 # ── r2.6.1 审查修正 ─────────────────────────────────────────────────────────

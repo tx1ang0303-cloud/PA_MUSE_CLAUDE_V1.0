@@ -9,7 +9,8 @@
     周期每 5 分钟检查是否触发，触发后经同一套护栏市价执行，半仓起步（RULES_MARGIN_FACTOR）。
     r2.7 起币和股票分开两套规则（MARKET_RULES）：币 1H 结构 + 15m 提前单；股票日线 520 定方向、
     15m 入场、收盘前平仓不过夜。两套都按“均衡”档，总额度 300 共用。
-    r3.0 起股票另有区间系统（RANGE_*）：正股不交易的时段，在走出来的区间两头挂只做挂单的限价单，往复做。
+    r3.0 起股票另有区间系统（RANGE_*）：正股不交易的时段，在走出来的区间两头挂只做挂单的限价单，往复做；
+    r3.1 起币也跑区间系统（24 小时），和币的顺势系统按标的互斥（同一个币同一时间只走一套）。
   规则引擎影子模式（RULES_SHADOW，2026-11-29 r2.6）：信号关闭时，PA 轮次照常选标、预筛，改跑
     brooks_rules（按《交易二元决策树》串起现有程序的判断，不调用模型），本来会下的单记进
     rules_shadow.jsonl，不下单。
@@ -79,7 +80,7 @@ MIN_RISK_PCT = 0.003
 # 2026-11-29 审查新增的开关与记录：
 ALLOW_HEDGE = False  # False：已有反向仓位时 Tier 2a/2b 不开对冲仓，直接跳过（Tier 1 仍是先平反向仓再开）
 TIER2B_MODE = "shadow"  # "shadow" 只记录本来会下的单、不下单；回放验证期望为正后再改 "live"
-CONFIG_VERSION = "2026-11-30-r3.0"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
+CONFIG_VERSION = "2026-11-30-r3.1"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 TIER2B_SHADOW_LOG = BASE / "tier2b_shadow.jsonl"  # Tier 2b 影子单记录
 
@@ -145,6 +146,11 @@ RANGE_REPRICE_FRAC = 0.1            # 新算的挂单价与已挂的差超过区
 RANGE_COOLDOWN_HOURS = 2            # 该标的 2 小时内有亏损平仓（多半是真突破打了止损）就先不做
 RANGE_TIMEFRAME = "5m"
 RANGE_TIER_LABEL = "股-区间"
+# r3.1（用户 2026-11-30 定“直接做到r3.1”）：币也跑区间系统——24 小时都跑（币没有休市，不用收尾平仓，仓位照常受
+# 8 小时时间止损管）；同一套引擎、四分之一仓、最多 RANGE_MAX_SYMBOLS 个币。和币的顺势系统按 K 线状态分工：
+# 同一个币同一时间只走一套——区间系统不碰有顺势单（含待触发的触发单）的币，顺势系统不登记区间系统在做的币。
+RANGE_CRYPTO_ENABLED = True
+RANGE_CRYPTO_TIER_LABEL = "币-区间"
 RANGE_STATE_FILE = BASE / "range_state.json"
 _SIDE_CN = {"long": "多", "short": "空"}
 # r2.7（用户 2026-11-29 定“币和股票分开系统”）：两套规则参数。总额度 300 两边共用（用户选），熔断合计。
@@ -1367,6 +1373,7 @@ def register_rule_setups(results, now=None):
     now = time.time() if now is None else now
     now_utc = datetime.fromtimestamp(now, timezone.utc)
     pend = _load_pending()
+    range_busy = {k for k, v in _load_range().items() if v.get("orders") or v.get("filled")}   # r3.1
     for res in results or []:
         plan = res.get("plan") or {}
         sym = POOL_BY_SYMBOL.get(res.get("symbol"))
@@ -1383,6 +1390,9 @@ def register_rule_setups(results, now=None):
                 log(f"[{inst}] [规则] 新一轮结论为 {res.get('outcome')}（{res.get('reason')}），撤销未触发的突破单")
                 _drop_pending(pend, inst, "新一轮结论不是 trade")
             continue
+        if inst in range_busy and inst not in pend:
+            log(f"[{inst}] [规则] 区间系统正在做这个标的（挂单或持仓），顺势单不登记")
+            continue   # r3.1：同一个币同一时间只走一套
         if system == "crypto15" and inst in pend and old_system == "crypto":
             continue   # 同一标的已有 1H 的单：优先 1H，15m 的不登记
         if market == "stocks" and stock_entries_closed(now_utc):
@@ -1674,6 +1684,15 @@ def range_flatten_due(now_utc=None):
     return mins is not None and mins <= RANGE_FLAT_BEFORE_MIN
 
 
+def _range_market(inst):
+    """区间系统里这个标的属于哪个市场：股票合约 stocks / 币 crypto。"""
+    return "stocks" if any(x["inst"] == inst for x in POOL_STOCKS) else "crypto"
+
+
+def _range_label(inst):
+    return RANGE_TIER_LABEL if _range_market(inst) == "stocks" else RANGE_CRYPTO_TIER_LABEL
+
+
 def _load_range():
     try:
         d = json.loads(RANGE_STATE_FILE.read_text(encoding="utf-8"))
@@ -1708,6 +1727,8 @@ def _trigger_reserved_margin():
 
 def _range_foreign(inst, st):
     """该标的上有不是区间系统开的仓 / 挂的单（比如手动单）就返回原因，查询失败也返回原因；没有返回 None。"""
+    if inst in _load_pending():   # r3.1：顺势系统有待触发的单（交易所条件单不在普通挂单里）
+        return "顺势系统有待触发的突破单"
     pos = positions(inst)
     orders = trade_guard.open_orders(inst)
     if pos is None or orders is None:
@@ -1726,14 +1747,16 @@ def _range_foreign(inst, st):
     return None
 
 
-def run_range_rules(record=True):
-    """跑区间引擎：股票池全部标的、5m K 线（pa_rules_run.py --range，不调用模型）；
-    结论逐个记日志和 rules_shadow.jsonl（system=stocks_range，两头的计划在 plans 里）。"""
-    todo = list(POOL_STOCKS)
-    out = BASE / "rules_out" / "stocks_range.json"
+def run_range_rules(market="stocks", record=True):
+    """跑区间引擎：股票池（r3.0）或币池（r3.1）全部标的、5m K 线（pa_rules_run.py --range，不调用模型）；
+    结论逐个记日志和 rules_shadow.jsonl（system=stocks_range / crypto_range，两头的计划在 plans 里）。"""
+    todo = list(POOL_STOCKS if market == "stocks" else POOL_CRYPTO)
+    system = f"{market}_range"
+    out = BASE / "rules_out" / f"{system}.json"
     cmd = [str(VENV_PY), "pa_rules_run.py", "--range", "--timeframe", RANGE_TIMEFRAME, "--out", str(out)]
     cmd += [f"{x['symbol']}:{x['tick_sz']}" for x in todo]
-    log(f"[区间] 股票区间系统（{RANGE_TIMEFRAME}，正股不交易时段）本轮分析 {len(todo)} 个标的："
+    name = "股票区间系统（正股不交易时段" if market == "stocks" else "币区间系统（24 小时"
+    log(f"[区间] {name}，{RANGE_TIMEFRAME}）本轮分析 {len(todo)} 个标的："
         f"{[x['symbol'] for x in todo]}（规则引擎，不调用模型）")
     try:
         r = run(cmd, timeout=RULES_TIMEOUT_SEC)
@@ -1749,7 +1772,7 @@ def run_range_rules(record=True):
         log(f"[区间] 读结果失败：{e}")
         return []
     for res in results:
-        res["system"], res["market"] = "stocks_range", "stocks"
+        res["system"], res["market"] = system, market
         sym = POOL_BY_SYMBOL.get(res.get("symbol")) or {}
         inst = sym.get("inst", res.get("symbol"))
         log(f"[{inst}] [区间] {res.get('outcome')}：{res.get('reason')}")
@@ -1757,8 +1780,8 @@ def run_range_rules(record=True):
             continue
         _append_jsonl(RULES_SHADOW_LOG, {
             "ts": time.strftime("%Y-%m-%d %H:%M:%S"), "epoch": round(time.time(), 1),
-            "config_version": CONFIG_VERSION, "engine": res.get("engine"), "market": "stocks",
-            "system": "stocks_range", "stance": "区间", "inst": sym.get("inst"), "symbol": res.get("symbol"),
+            "config_version": CONFIG_VERSION, "engine": res.get("engine"), "market": market,
+            "system": system, "stance": "区间", "inst": sym.get("inst"), "symbol": res.get("symbol"),
             "outcome": res.get("outcome"), "setup": res.get("setup"), "reason": res.get("reason"),
             "plan": None, "plans": res.get("plans") or None, "range": res.get("range"),
             "k1_ts": res.get("k1_ts"), "checks": res.get("checks"),
@@ -1776,11 +1799,11 @@ def _range_decision_file(sym, plan):
     try:
         dec_path.parent.mkdir(parents=True, exist_ok=True)
         dec_path.write_text(json.dumps({"symbol": sym["symbol"], "source": "brooks_rules_range", "setup": "区间",
-                                        "tier": RANGE_TIER_LABEL,
+                                        "tier": _range_label(sym["inst"]),
                                         "stage2_terminal": {"outcome": "trade", "node_id": "range"},
                                         "stage2_decision": dec}, ensure_ascii=False, indent=1), encoding="utf-8")
     except Exception as e:
-        log(f"[{sym['inst']}] {RANGE_TIER_LABEL}：写决策文件失败 {e}，不挂单。")
+        log(f"[{sym['inst']}] {_range_label(sym['inst'])}：写决策文件失败 {e}，不挂单。")
         return None
     return dec, dec_path
 
@@ -1793,7 +1816,8 @@ def place_range_order(sym, plan, reserved=0.0):
         return None, 0.0
     dec, dec_path = ctx
     lm, sm = sym["long_margin"] * RANGE_MARGIN_FACTOR, sym["short_margin"] * RANGE_MARGIN_FACTOR
-    r = guards_and_execute(sym, dec, dec_path, lm, sm, RANGE_TIER_LABEL, range_entry=True, reserved_margin=reserved)
+    r = guards_and_execute(sym, dec, dec_path, lm, sm, _range_label(sym["inst"]), range_entry=True,
+                           reserved_margin=reserved)
     if r is None:
         return None, 0.0
     m = re.search(r"RANGE_ORD_ID=(\S+)", r.stdout or "")
@@ -1879,8 +1903,10 @@ def register_range_setups(results, now=None):
             if st["orders"]:
                 drop_orders(f"不再是可做的区间：{str(res.get('reason'))[:60]}")
         elif not (st["orders"] or st["filled"]) and sum(
-                1 for k, v in state.items() if k != inst and (v.get("orders") or v.get("filled"))) >= RANGE_MAX_SYMBOLS:
-            log(f"[{inst}] [区间] 已有 {RANGE_MAX_SYMBOLS} 个标的在做区间（上限），本轮不加")
+                1 for k, v in state.items() if k != inst and _range_market(k) == _range_market(inst)
+                and (v.get("orders") or v.get("filled"))) >= RANGE_MAX_SYMBOLS:
+            log(f"[{inst}] [区间] 已有 {RANGE_MAX_SYMBOLS} 个{'股票' if _range_market(inst) == 'stocks' else '币'}"
+                f"在做区间（上限），本轮不加")
         else:
             foreign = _range_foreign(inst, st)
             losses = None if foreign else trade_guard.recent_losing_closes(inst, hours=RANGE_COOLDOWN_HOURS)
@@ -1912,10 +1938,14 @@ def manage_range_orders(now=None):
     state = _load_range()
     if not state:
         return
-    flatten = range_flatten_due(now_utc) or not RANGE_ENABLED
-    stop_new = flatten or not range_entries_allowed(now_utc)
+    stock_flatten = range_flatten_due(now_utc) or not RANGE_ENABLED
+    stock_stop_new = stock_flatten or not range_entries_allowed(now_utc)
     changed = False
     for inst, st in list(state.items()):
+        if _range_market(inst) == "stocks":
+            flatten, stop_new = stock_flatten, stock_stop_new
+        else:   # r3.1：币 24 小时都做，不收尾；关掉币区间系统时才撤单平仓
+            flatten = stop_new = not RANGE_CRYPTO_ENABLED
         st.setdefault("orders", {})
         st.setdefault("filled", {})
         orders = trade_guard.open_orders(inst)
@@ -2270,9 +2300,15 @@ def main():
         # 重算区间、调整挂单（用户 2026-11-30：挂单价要动态调整），记录只在 PA 轮次写，免得记录文件太大
         if RANGE_ENABLED and range_entries_allowed():
             try:
-                register_range_setups(run_range_rules(record=pa_round))
+                register_range_setups(run_range_rules("stocks", record=pa_round))
             except Exception as e:
                 log(f"[区间] 登记异常：{e}")
+        # r3.1：币区间系统，24 小时每轮都跑
+        if RANGE_CRYPTO_ENABLED:
+            try:
+                register_range_setups(run_range_rules("crypto", record=pa_round))
+            except Exception as e:
+                log(f"[区间] 币区间登记异常：{e}")
         log("=== 周期结束（规则策略：本轮已检查待触发突破单）===")
         return 0
     # 0b'. 信号来源关闭（r2.5）：不调用 LLM、不开新仓。上面的防护和熔断检查已经照常跑完。

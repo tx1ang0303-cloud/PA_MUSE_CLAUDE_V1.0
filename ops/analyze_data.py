@@ -713,7 +713,7 @@ def range_stats(rows: list) -> dict:
 def rules_stats(rows: list, candles: dict, consts: dict) -> dict:
     """规则引擎影子记录（r2.6）：结论分布、不做的原因、本来会下的单按突破单回放。
     r3.0 起区间系统的记录（system=stocks_range）不在这里算，见 range_stats。"""
-    rows = [r for r in rows if r.get("system") != "stocks_range"]
+    rows = [r for r in rows if r.get("system") not in ("stocks_range", "crypto_range")]
     extra = 0.0003   # 突破单入场是吃单：两侧成本各加 0.03%（与 brooks_rules 一致）
     cw = (consts.get("COST_WIN_PCT") or 0.001) + extra
     cl = (consts.get("COST_LOSS_PCT") or 0.001) + extra
@@ -873,9 +873,10 @@ def triggers(m: dict, consts: dict, cur: str) -> list:
     # T10（r2.6.1；r2.7 起币、股票分开算）规则单实盘止损线：按执行记录对上的平仓，Tier「币-*」「股-*」
     tiers = m["positions_all"].get("by_tier") or {}
     # r3.0：股票区间系统（Tier「股-区间」）单独算，不和股票顺势系统混在一起
-    groups = (("币系统", lambda k: k.startswith("币-") or k == "规则"),
+    groups = (("币系统", lambda k: (k.startswith("币-") and k != "币-区间") or k == "规则"),
               ("股票系统", lambda k: k.startswith("股-") and k != "股-区间"),
-              ("股票区间系统", lambda k: k == "股-区间"))
+              ("股票区间系统", lambda k: k == "股-区间"),
+              ("币区间系统", lambda k: k == "币-区间"))   # r3.1
     for name, match in groups:
         parts = [v for k, v in tiers.items() if match(k)]
         n = sum(v["n"] for v in parts)
@@ -994,6 +995,7 @@ def analyze(data_root, repo=None, now=None) -> dict:
         "shadow": shadow_stats(data["shadow"], data["candles"], consts),
         "rules": rules_stats(data["rules"], data["candles"], consts),
         "rules_range": range_stats([r for r in data["rules"] if r.get("system") == "stocks_range"]),
+        "rules_range_crypto": range_stats([r for r in data["rules"] if r.get("system") == "crypto_range"]),
         "atr_by_bucket_current": atr_outcomes(cur_log),
     }
     metrics["triggers"] = triggers(metrics, consts, cur)
@@ -1110,12 +1112,13 @@ def render(m: dict) -> str:
                  + (f"；平均净 {ru['net_r']['mean']:+.2f}R" if ru["net_r"].get("n") else ""))
         if ru.get("top_reasons"):
             L.append("- 规则不做的主要原因：" + "；".join(f"{k}（{v}）" for k, v in ru["top_reasons"].items()))
-    rr = m.get("rules_range") or {}
-    if rr.get("n"):
-        L.append(f"- 股票区间系统记录 {rr['n']} 条：" + "，".join(f"{k} {v}" for k, v in rr["outcomes"].items())
-                 + f"；给出过 {rr['ranges']} 个区间")
-        if rr.get("top_reasons"):
-            L.append("- 区间不做的主要原因：" + "；".join(f"{k}（{v}）" for k, v in rr["top_reasons"].items()))
+    for key, name in (("rules_range", "股票区间系统"), ("rules_range_crypto", "币区间系统")):   # r3.1
+        rr = m.get(key) or {}
+        if rr.get("n"):
+            L.append(f"- {name}记录 {rr['n']} 条：" + "，".join(f"{k} {v}" for k, v in rr["outcomes"].items())
+                     + f"；给出过 {rr['ranges']} 个区间")
+            if rr.get("top_reasons"):
+                L.append(f"- {name}不做的主要原因：" + "；".join(f"{k}（{v}）" for k, v in rr["top_reasons"].items()))
     if m.get("atr_by_bucket_current"):
         L.append("- 当前版本按 15m 波动分档：" + "；".join(
             f"{k}：PA {v.get('PA', 0)}（trade {v.get('trade', 0)}），预筛跳过 {v.get('预筛跳过', 0)}"
