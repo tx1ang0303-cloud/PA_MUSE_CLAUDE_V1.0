@@ -41,6 +41,7 @@
 本脚本不打印、不保存任何 API Key / Secret / Passphrase。
 """
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -77,7 +78,7 @@ MIN_RISK_PCT = 0.003
 # 2026-11-29 审查新增的开关与记录：
 ALLOW_HEDGE = False  # False：已有反向仓位时 Tier 2a/2b 不开对冲仓，直接跳过（Tier 1 仍是先平反向仓再开）
 TIER2B_MODE = "shadow"  # "shadow" 只记录本来会下的单、不下单；回放验证期望为正后再改 "live"
-CONFIG_VERSION = "2026-11-30-r2.8"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
+CONFIG_VERSION = "2026-11-30-r2.9"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 TIER2B_SHADOW_LOG = BASE / "tier2b_shadow.jsonl"  # Tier 2b 影子单记录
 
@@ -121,6 +122,10 @@ RULES_TRIGGER_MINUTES = 30    # 15m 信号棒（币的提前单、股票的确�
 RULES_MAX_CHASE_R = 0.3       # 触发后价格已超出入场价 0.3 倍风险就不追
 RULES_PENDING_FILE = BASE / "rules_pending.json"
 RULE_TIER = "规则"
+# r2.9（用户 2026-11-30 测试确认 CLI 支持）：规则突破单直接挂交易所条件触发单——价格到入场价才按市价成交，
+# 同时附带止损（成交那一刻止损就在），止盈在成交后由防护按计划挂限价单。挂不上（护栏没过或下单失败）
+# 时退回原来的“每轮检查、触发后市价执行”。改回 False 即全部走每轮检查。
+RULES_USE_TRIGGER_ORDERS = True
 # r2.7（用户 2026-11-29 定“币和股票分开系统”）：两套规则参数。总额度 300 两边共用（用户选），熔断合计。
 #   币：1H 结构定止损和目标（止损约 1%，手续费只占约 0.1R），15m 出现同向强信号棒可提前入场；
 #       均衡档的 520 确认用 1H 自己的 MA5/MA20。
@@ -904,7 +909,8 @@ def build_tier2b_plan(sym, stage1, s2dec, live_px):
 
 
 def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
-                       force_market=False, allow_same_dir_residual=False):
+                       force_market=False, allow_same_dir_residual=False,
+                       trigger_entry=False, reserved_margin=0.0):
     """仓位与额度护栏 + 桥接实盘执行。dec 用于判断方向。
     force_market 参数保留（桥接支持市价执行），但周期目前不用——
     用户 2026-11-28 11:46 定回限价单等回踩，Tier 1/2a 一律限价。
@@ -1011,8 +1017,11 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
         log(f"[{inst}] {tier}：查全部仓位失败（OKX 查询异常），为防超额，本轮跳过。")
         return
     used_total = sum(p["margin"] for p in all_pos)
-    if used_total + new_margin > MAX_TOTAL_MARGIN:
-        log(f"[{inst}] {tier}：将超总额度 {MAX_TOTAL_MARGIN} 上限（全部已有 {used_total} + 新增 {new_margin}），跳过。")
+    # r2.9：还没触发的条件触发单将来会占用保证金，一起算进总额度，几张同时成交也不会超额
+    if used_total + reserved_margin + new_margin > MAX_TOTAL_MARGIN:
+        log(f"[{inst}] {tier}：将超总额度 {MAX_TOTAL_MARGIN} 上限（全部已有 {used_total}"
+            + (f" + 未触发的触发单 {reserved_margin}" if reserved_margin else "")
+            + f" + 新增 {new_margin}），跳过。")
         return
     avail = usdt_avail()
     if avail < new_margin:
@@ -1030,7 +1039,9 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
            "--short-margin", str(short_margin),
            "--lev-mult", str(lev_mult),
            "--execute", "--confirm-live"]
-    if force_market or is_hedge:
+    if trigger_entry and not is_hedge:
+        cmd.append("--trigger-entry")         # r2.9：挂条件触发单，不在这里市价进场
+    elif force_market or is_hedge:
         cmd.append("--force-market")
     if is_hedge:
         cmd.append("--recompute-protection")
@@ -1056,7 +1067,10 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
         "lev_mult": round(lev_mult, 3),
         "bridge_rc": r.returncode,
         "bridge_tail": (r.stdout or "")[-300:],
+        "entry_mode": "trigger" if (trigger_entry and not is_hedge) else (
+            "market" if (force_market or is_hedge) else "limit"),
     })
+    return r
 
 
 def _record_tier2b_shadow(sym, plan, why, live_px):
@@ -1182,9 +1196,50 @@ def stock_entries_closed(now_utc=None):
     return now_et >= close_dt - timedelta(minutes=STOCK_NO_NEW_BEFORE_CLOSE_MIN)
 
 
+def _cancel_trigger(inst, st, why):
+    """撤掉待触发单对应的交易所条件触发单；没有触发单返回 True，撤成功返回 True，失败返回 False。"""
+    algo = (st or {}).get("algo_id")
+    if not algo:
+        return True
+    try:
+        r = run(["okx", "--profile", "live", "swap", "algo", "cancel", "--instId", inst,
+                 "--algoId", str(algo)], timeout=60)
+        ok = r.returncode == 0
+    except Exception as e:
+        log(f"[{inst}] [规则] 撤触发单 {algo} 异常：{e}")
+        ok = False
+    log(f"[{inst}] [规则] 撤触发单 {algo}（{why}）" + ("" if ok else "：失败，下一轮再撤"))
+    return ok
+
+
+def _drop_pending(pend, inst, why):
+    """移除一个待触发单，有交易所触发单的先撤；撤不掉就留着并记下原因，下一轮再撤（绝不让触发单失管）。"""
+    st = pend.get(inst)
+    if not st:
+        return True
+    if not _cancel_trigger(inst, st, why):
+        st["cancel_reason"] = why
+        return False
+    pend.pop(inst, None)
+    return True
+
+
+def _pending_trigger_ids(inst):
+    """交易所上该标的还在等触发的条件触发单 algoId；查询失败返回 None。默认的算法单查询看不到触发单，
+    必须带 --ordType trigger（2026-11-30 实测）。"""
+    d = okx_json("swap", "algo", "orders", "--instId", inst, "--ordType", "trigger")
+    if d is None or d == {}:
+        return None
+    if isinstance(d, dict) and d.get("code") not in (None, "0"):
+        return None
+    rows = d if isinstance(d, list) else (d.get("data") or [] if isinstance(d, dict) else [])
+    return {str(r.get("algoId")) for r in rows if isinstance(r, dict) and r.get("algoId")
+            and (r.get("state") or "live") in ("live", "effective", "partially_effective")}
+
+
 def flat_stocks_before_close(now_utc=None):
     """股票不过夜（r2.7，用户选“收盘前平仓”）：收盘前 15 分钟到收盘后 30 分钟，市价平掉当天（美东）
-    开盘后开的股票仓，并撤掉股票的待触发突破单。以前留下的仓位照常由防护管，不在这里平。"""
+    开盘后开的股票仓，并撤掉股票的待触发单（r2.9 起连交易所触发单一起撤）。以前留下的仓位照常由防护管。"""
     trading, now_et, close_dt = us_close_info(now_utc)
     if not trading:
         return
@@ -1194,10 +1249,10 @@ def flat_stocks_before_close(now_utc=None):
     open_ms = now_et.replace(hour=9, minute=30, second=0, microsecond=0).timestamp() * 1000
     stock_insts = {x["inst"] for x in POOL_STOCKS}
     pend = _load_pending()
-    dropped = [k for k in pend if k in stock_insts]
+    dropped = [k for k in list(pend) if k in stock_insts]
     if dropped:
         for k in dropped:
-            pend.pop(k, None)
+            _drop_pending(pend, k, "股票收盘前")
         _save_pending(pend)
         log(f"[规则] 收盘前撤销股票的待触发突破单：{dropped}")
     for x in POOL_STOCKS:
@@ -1211,62 +1266,9 @@ def flat_stocks_before_close(now_utc=None):
                 trade_guard.close_position_market(x["inst"], q["posSide"], log)
 
 
-def register_rule_setups(results, now=None):
-    """把本轮 trade 结论登记为待触发的突破单（同一标的新形态覆盖旧的；同一个计划沿用原来的有效期）。
-    有效期按市场和挡位（MARKET_RULES）：币确认单 120 分钟、提前单 30 分钟；股票 30 分钟。
-    新一轮结论不是 trade → 撤掉该标的未触发的突破单（r2.6.1）；股票收盘前 1 小时起不登记（r2.7）。"""
-    now = time.time() if now is None else now
-    now_utc = datetime.fromtimestamp(now, timezone.utc)
-    pend = _load_pending()
-    for res in results or []:
-        plan = res.get("plan") or {}
-        sym = POOL_BY_SYMBOL.get(res.get("symbol"))
-        if not sym:
-            continue
-        inst = sym["inst"]
-        market = _market_of(sym)
-        system = res.get("system") or market        # crypto（1H）/ crypto15 / stocks
-        old_system = (pend.get(inst) or {}).get("system") or market
-        if res.get("outcome") != "trade" or not plan:
-            # 只撤同一套系统登记的单：1H 的观望不撤 15m 的单，反过来也一样
-            if inst in pend and old_system == system:
-                log(f"[{inst}] [规则] 新一轮结论为 {res.get('outcome')}（{res.get('reason')}），撤销未触发的突破单")
-                pend.pop(inst, None)
-            continue
-        if system == "crypto15" and inst in pend and old_system == "crypto":
-            continue   # 同一标的已有 1H 的单：优先 1H，15m 的不登记
-        if market == "stocks" and stock_entries_closed(now_utc):
-            log(f"[{inst}] [规则] 收盘前 1 小时不开新仓，不登记。")
-            pend.pop(inst, None)
-            continue
-        prof = MARKET_RULES[system]
-        tier = plan.get("tier") or "确认"
-        minutes = prof["early_minutes"] if tier == "提前" else prof["confirm_minutes"]
-        old = pend.get(inst) or {}
-        same = (old.get("entry") == plan.get("entry_price") and old.get("stop") == plan.get("stop_loss_price")
-                and old.get("tier") == tier)
-        pend[inst] = {
-            "symbol": sym["symbol"], "inst": inst, "market": market, "system": system, "tier": tier,
-            "setup": res.get("setup"), "stance": plan.get("stance"),
-            "side": "long" if plan.get("order_direction") == "做多" else "short",
-            "entry": plan.get("entry_price"), "stop": plan.get("stop_loss_price"),
-            "tp1": plan.get("take_profit_price"), "tp2": plan.get("take_profit_price_2"),
-            "win": plan.get("estimated_win_rate"), "confidence": plan.get("trade_confidence"),
-            "cost_win_pct": plan.get("cost_win_pct") or 0.0008,
-            "cost_loss_pct": plan.get("cost_loss_pct") or 0.0012,
-            "created": old["created"] if same else round(now, 1),
-            "expires": old["expires"] if same else round(now + minutes * 60, 1),
-        }
-        if not same:
-            log(f"[{inst}] [规则] 登记待触发突破单：{prof['label']}-{tier} {res.get('setup')} "
-                f"{plan.get('order_direction')} {plan.get('entry_price')}（{minutes} 分钟内有效）")
-    _save_pending(pend)
-    return pend
-
-
-def execute_rule_setup(sym, st):
-    """触发后的执行：1H 趋势过滤（同 Tier 1）→ 写桥接认得的决策文件 → 同一套护栏 → 市价执行。
-    仓位：确认单 RULES_MARGIN_FACTOR（半仓），提前单 RULES_EARLY_MARGIN_FACTOR；记录里的 Tier 为“币-确认”等。"""
+def _rule_order_context(sym, st, order_type):
+    """规则单下单前的共同步骤：1H 趋势过滤（同 Tier 1）→ 写桥接认得的决策文件。
+    返回 (dec, dec_path, tier_label, factor)；被否决或写文件失败返回 None。"""
     inst = sym["inst"]
     is_long = st["side"] == "long"
     market = st.get("market") or _market_of(sym)
@@ -1276,8 +1278,8 @@ def execute_rule_setup(sym, st):
     ok_t, why_t = trend_allows(trend, dist, is_long)
     if not ok_t:
         log(f"[{inst}] {tier_label}：1H 趋势否决：{why_t}，不开仓。")
-        return False
-    dec = {"order_type": "市价单", "order_direction": "做多" if is_long else "做空",
+        return None
+    dec = {"order_type": order_type, "order_direction": "做多" if is_long else "做空",
            "entry_price": st["entry"], "stop_loss_price": st["stop"],
            "take_profit_price": st["tp1"], "take_profit_price_2": st["tp2"],
            "trade_confidence": st.get("confidence") or 60, "estimated_win_rate": st.get("win")}
@@ -1291,16 +1293,144 @@ def execute_rule_setup(sym, st):
                             encoding="utf-8")
     except Exception as e:
         log(f"[{inst}] {tier_label}：写决策文件失败 {e}，不开仓。")
-        return False
+        return None
     factor = {"提前": RULES_EARLY_MARGIN_FACTOR, "15m": RULES_FAST_MARGIN_FACTOR}.get(tier, RULES_MARGIN_FACTOR)
+    return dec, dec_path, tier_label, factor
+
+
+def place_rule_trigger(sym, st, reserved=0.0):
+    """新登记的突破单直接挂交易所条件触发单（r2.9）：1H 趋势过滤 → 同一套护栏（总额度算上其他未触发的
+    触发单）→ 桥接 --trigger-entry。返回 (algoId, 保证金)；没挂上返回 (None, 0)。"""
+    ctx = _rule_order_context(sym, st, "突破单")
+    if ctx is None:
+        return None, 0.0
+    dec, dec_path, tier_label, factor = ctx
+    r = guards_and_execute(sym, dec, dec_path, sym["long_margin"] * factor, sym["short_margin"] * factor,
+                           tier_label, trigger_entry=True, reserved_margin=reserved)
+    if r is None:
+        return None, 0.0
+    m = re.search(r"TRIGGER_ALGO_ID=(\S+)", r.stdout or "")
+    margin = (sym["long_margin"] if st["side"] == "long" else sym["short_margin"]) * factor
+    return (m.group(1) if m else None), (margin if m else 0.0)
+
+
+def register_rule_setups(results, now=None):
+    """把本轮 trade 结论登记为待触发的突破单（同一标的新形态覆盖旧的；同一个计划原样保留）。
+    有效期按系统和挡位（MARKET_RULES）：币确认单 120 分钟、提前单与 15m 30 分钟；股票 30 分钟。
+    新一轮结论不是 trade → 撤掉同一套系统登记的未触发单（r2.6.1）；股票收盘前 1 小时起不登记（r2.7）；
+    r2.9 起新登记的直接挂交易所条件触发单，挂不上的退回每轮检查。"""
+    now = time.time() if now is None else now
+    now_utc = datetime.fromtimestamp(now, timezone.utc)
+    pend = _load_pending()
+    for res in results or []:
+        plan = res.get("plan") or {}
+        sym = POOL_BY_SYMBOL.get(res.get("symbol"))
+        if not sym:
+            continue
+        inst = sym["inst"]
+        market = _market_of(sym)
+        system = res.get("system") or market        # crypto（1H）/ crypto15 / stocks
+        old = pend.get(inst) or {}
+        old_system = old.get("system") or market
+        if res.get("outcome") != "trade" or not plan:
+            # 只撤同一套系统登记的单：1H 的观望不撤 15m 的单，反过来也一样
+            if inst in pend and old_system == system:
+                log(f"[{inst}] [规则] 新一轮结论为 {res.get('outcome')}（{res.get('reason')}），撤销未触发的突破单")
+                _drop_pending(pend, inst, "新一轮结论不是 trade")
+            continue
+        if system == "crypto15" and inst in pend and old_system == "crypto":
+            continue   # 同一标的已有 1H 的单：优先 1H，15m 的不登记
+        if market == "stocks" and stock_entries_closed(now_utc):
+            log(f"[{inst}] [规则] 收盘前 1 小时不开新仓，不登记。")
+            _drop_pending(pend, inst, "股票收盘前 1 小时")
+            continue
+        prof = MARKET_RULES[system]
+        tier = plan.get("tier") or "确认"
+        minutes = prof["early_minutes"] if tier == "提前" else prof["confirm_minutes"]
+        same = (old.get("entry") == plan.get("entry_price") and old.get("stop") == plan.get("stop_loss_price")
+                and old.get("tier") == tier and not old.get("cancel_reason"))
+        if same:
+            continue   # 同一个计划：有效期、交易所触发单都原样保留
+        if inst in pend and not _drop_pending(pend, inst, "换成新形态"):
+            log(f"[{inst}] [规则] 旧触发单没撤掉，本轮不登记新形态（下一轮再撤）")
+            continue
+        st = {
+            "symbol": sym["symbol"], "inst": inst, "market": market, "system": system, "tier": tier,
+            "setup": res.get("setup"), "stance": plan.get("stance"),
+            "side": "long" if plan.get("order_direction") == "做多" else "short",
+            "entry": plan.get("entry_price"), "stop": plan.get("stop_loss_price"),
+            "tp1": plan.get("take_profit_price"), "tp2": plan.get("take_profit_price_2"),
+            "win": plan.get("estimated_win_rate"), "confidence": plan.get("trade_confidence"),
+            "cost_win_pct": plan.get("cost_win_pct") or 0.0008,
+            "cost_loss_pct": plan.get("cost_loss_pct") or 0.0012,
+            "created": round(now, 1), "expires": round(now + minutes * 60, 1), "mode": "poll",
+        }
+        log(f"[{inst}] [规则] 登记待触发突破单：{prof['label']}-{tier} {res.get('setup')} "
+            f"{plan.get('order_direction')} {plan.get('entry_price')}（{minutes} 分钟内有效）")
+        if RULES_USE_TRIGGER_ORDERS:
+            reserved = sum(float(v.get("margin") or 0) for v in pend.values() if v.get("algo_id"))
+            try:
+                algo, margin = place_rule_trigger(sym, st, reserved)
+            except Exception as e:
+                log(f"[{inst}] [规则] 挂触发单异常：{e}")
+                algo, margin = None, 0.0
+            if algo:
+                st.update(algo_id=algo, margin=margin, mode="trigger")
+                log(f"[{inst}] [规则] 已挂交易所条件触发单 {algo}（附带止损 {st['stop']}）")
+            else:
+                log(f"[{inst}] [规则] 没挂上触发单，改为每轮检查、触发后市价执行")
+        pend[inst] = st
+    _save_pending(pend)
+    return pend
+
+
+def execute_rule_setup(sym, st):
+    """每轮检查模式的执行（没挂上交易所触发单时）：1H 趋势过滤 → 同一套护栏 → 市价执行。
+    仓位：确认单 RULES_MARGIN_FACTOR（半仓），提前单 / 15m RULES_EARLY / FAST；记录里的 Tier 为“币-确认”等。"""
+    ctx = _rule_order_context(sym, st, "市价单")
+    if ctx is None:
+        return False
+    dec, dec_path, tier_label, factor = ctx
     guards_and_execute(sym, dec, dec_path, sym["long_margin"] * factor, sym["short_margin"] * factor,
                        tier_label, force_market=True)
     return True
 
 
+def _check_trigger_order(inst, st, sym, now, now_utc):
+    """挂了交易所触发单的待触发单：返回 \"keep\" / \"drop\"（已处理完）/ \"changed\"（仍保留但状态变了）。"""
+    ids = _pending_trigger_ids(inst)
+    if ids is None:
+        return "keep"   # 查询失败：下一轮再看
+    if str(st["algo_id"]) not in ids:
+        pos = positions(inst)
+        filled = pos is not None and any(q["posSide"] == st["side"] and q["pos"] > 0 for q in pos)
+        log(f"[{inst}] [规则] 触发单 {st['algo_id']} " + (
+            "已触发成交（止损已附带，止盈由防护按计划补挂）" if filled
+            else "已不在交易所（已撤、或触发后下单失败）") + "，移除。")
+        return "drop"
+    why = st.get("cancel_reason")
+    if not why and now > (st.get("expires") or 0):
+        why = f"{int(round(((st.get('expires') or 0) - (st.get('created') or 0)) / 60))} 分钟内没有触发，作废"
+    if not why and sym and _market_of(sym) == "stocks" and stock_entries_closed(now_utc):
+        why = "股票收盘前 1 小时不开新仓，作废"
+    if not why:
+        live = trade_guard.live_price(inst)
+        stop = float(st["stop"])
+        if live is not None and ((st["side"] == "long" and live <= stop) or (st["side"] == "short" and live >= stop)):
+            why = f"触发前先到止损位（现价 {live}），形态失效"
+    if not why:
+        return "keep"
+    if _cancel_trigger(inst, st, why):
+        return "drop"
+    st["cancel_reason"] = why
+    return "changed"
+
+
 def process_rule_triggers(now=None):
-    """每轮检查待触发的突破单：过期 / 先打到止损位 / 股票收盘前 → 作废；已触发且没跑远、按现价重算仍值得做
-    → 执行；跑远了或重算不划算 → 不追。"""
+    """每轮检查待触发的突破单。
+    挂了交易所触发单的（r2.9）：交易所上没了 → 成交了或被撤，移除；过期 / 股票收盘前 / 触发前先到止损位 → 撤单移除。
+    没挂上的（每轮检查模式）：过期 / 先到止损位 / 股票收盘前 → 作废；已触发且没跑远、按现价重算仍值得做
+    → 市价执行；跑远了或重算不划算 → 不追。"""
     now = time.time() if now is None else now
     now_utc = datetime.fromtimestamp(now, timezone.utc)
     pend = _load_pending()
@@ -1309,6 +1439,12 @@ def process_rule_triggers(now=None):
     changed = False
     for inst, st in list(pend.items()):
         sym = POOL_BY_SYMBOL.get(st.get("symbol"))
+        if st.get("algo_id"):
+            res = _check_trigger_order(inst, st, sym, now, now_utc)
+            if res == "drop":
+                pend.pop(inst, None)
+            changed = changed or res != "keep"
+            continue
         drop = None
         if not sym:
             drop = "不在标的池里"

@@ -328,6 +328,7 @@ def test_rules_stats_dedupes_repeated_plans():
 
 @pytest.fixture
 def live_sandbox(monkeypatch, tmp_path):
+    monkeypatch.setattr(cycle, "RULES_USE_TRIGGER_ORDERS", False)   # 这些用例测“每轮检查”模式（r2.9 前的做法）
     monkeypatch.setattr(cycle, "BASE", tmp_path)
     monkeypatch.setattr(cycle, "LOG", tmp_path / "auto_trade.log")
     monkeypatch.setattr(cycle, "RULES_PENDING_FILE", tmp_path / "rules_pending.json")

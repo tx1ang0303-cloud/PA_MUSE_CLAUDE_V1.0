@@ -523,6 +523,54 @@ def record_protection(detail: dict):
                           encoding="utf-8")
 
 
+# ── 条件触发单入场（2026-11-29 r2.9，用户测试确认 CLI 支持）──────────────────────────────
+# 规则引擎的突破单改挂交易所条件触发单：价格到入场价才按市价成交，同时附带止损（attachAlgoOrds），
+# 成交那一刻止损就在；止盈在成交后由每轮防护按记录的计划挂限价单（同 r2.4）。
+# 注意：值为负数的参数必须用等号连起来（--orderPx=-1），否则 CLI 把 -1 当成另一个选项（实测报错）。
+def build_trigger_entry_cmd(inst_id: str, detail: dict):
+    return ["okx", "--profile", "live", "--json", "swap", "algo", "place",
+            "--instId", inst_id, "--tdMode", "isolated",
+            "--side", detail["side"], "--posSide", detail["posSide"],
+            "--ordType", "trigger", "--sz", str(detail["sz"]),
+            f"--triggerPx={detail['entry_price']}", "--orderPx=-1",
+            f"--slTriggerPx={detail['stop_loss_price']}", "--slOrdPx=-1"]
+
+
+def parse_algo_id(stdout: str):
+    """从 --json 输出里取 algoId（成功的 sCode 为 0 或缺省）；取不到返回 None。"""
+    try:
+        data = json.loads(stdout)
+    except (TypeError, ValueError):
+        return None
+    if isinstance(data, list):
+        rows = data
+    elif isinstance(data, dict):
+        rows = data.get("data") or []
+    else:
+        rows = []
+    for row in rows:
+        if isinstance(row, dict) and row.get("algoId") and str(row.get("sCode") or "0") == "0":
+            return str(row["algoId"])
+    return None
+
+
+def place_trigger_entry(inst_id: str, detail: dict, run=None):
+    """挂条件触发单；返回 algoId 或 None。run 用于测试替换（输入命令，返回 stdout）。"""
+    cmd = build_trigger_entry_cmd(inst_id, detail)
+    print("触发单：", " ".join(cmd), flush=True)
+    if run is None:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        out = r.stdout or ""
+        if r.stderr:
+            print(r.stderr[-500:], file=sys.stderr)
+    else:
+        out = run(cmd)
+    algo_id = parse_algo_id(out)
+    if not algo_id:
+        print(f"触发单挂单失败：{out[-500:]}", flush=True)
+    return algo_id
+
+
 def record_plan(detail: dict):
     """下单时就把计划记入 state，供防护补挂时取用（2026-11-29 修复）。
     之前只在成交挂保护单后才记 state，限价单两轮之间成交时，防护只能用
@@ -571,6 +619,9 @@ def main():
                     help="市价执行（Tier 1/2a 用，用户 2026-11-28 11:42 定）："
                          "不论 PA 计划是限价单还是突破单，一律按现价市价进场；"
                          "杠杆按现价到止损的距离算；1% 偏离规则改成计划有效性校验")
+    ap.add_argument("--trigger-entry", action="store_true",
+                    help="条件触发单入场（r2.9）：价格到入场价才按市价成交，同时附带止损；止盈在成交后由每轮防护挂。"
+                         "成功时输出 TRIGGER_ALGO_ID=<algoId>")
     ap.add_argument("--recompute-protection", action="store_true",
                     help="对冲市价执行时按实际成交价重算保护单（2026-11-28 13:40 优化）："
                          "只和 --force-market 联用；风险取计划风险与成交价 0.3% 的较大值，"
@@ -644,6 +695,24 @@ def main():
             if dev > 0.02:
                 print("偏离超过 2%，跳过，不下单。", flush=True)
                 return 0
+    if args.trigger_entry:
+        # r2.9：设杠杆 → 挂条件触发单（附带止损）→ 记下单计划（成交后防护按计划挂止盈）。不在这里挂保护单。
+        print("OKX 命令：", " ".join(cmds[0]), flush=True)
+        print("触发单（预览）：", " ".join(build_trigger_entry_cmd(args.inst_id, detail)), flush=True)
+        if not execute:
+            print("dry-run：未下单。", flush=True)
+            return 0
+        if not run_cmd(cmds[0]):
+            print("杠杆设置失败，停止，不挂触发单。", flush=True)
+            return 0
+        algo_id = place_trigger_entry(args.inst_id, detail)
+        if not algo_id:
+            return 0
+        record_plan(detail)
+        print(f"触发单已挂：价格到 {detail['entry_price']} 按市价成交，附带止损 {detail['stop_loss_price']}；"
+              "成交后每轮防护按计划挂止盈。", flush=True)
+        print(f"TRIGGER_ALGO_ID={algo_id}", flush=True)
+        return 0
     for c in cmds:
         print("OKX 命令：", " ".join(c), flush=True)
     if execute:

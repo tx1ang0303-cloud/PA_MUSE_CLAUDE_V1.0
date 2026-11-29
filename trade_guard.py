@@ -105,8 +105,11 @@ def active_algos(inst_id: str):
     rows = _ok_rows(_okx_json("swap", "algo", "orders", "--instId", inst_id))
     if rows is None:
         return None
+    # r2.9：条件触发单是还没成交的入场单，不是保护单。默认查询本来看不到它（2026-11-30 实测），这里再排除一次：
+    # 万一 CLI 以后把它列进来，对账会把它当成“没有对应持仓的孤儿单”撤掉。
     return [r for r in rows
-            if (r.get("state") or "effective") in ("effective", "live")]
+            if (r.get("state") or "effective") in ("effective", "live")
+            and (r.get("ordType") or "") != "trigger"]
 
 
 def open_positions(inst_id: str):
@@ -382,6 +385,22 @@ def attach_missing_oco(inst_id: str, lot_sz: float, log,
     return fixed
 
 
+def _matches_recorded_sl(inst_id: str, side: str, sl_px) -> bool:
+    """止损价是否就是记录在案的这笔单的止损（下单计划 plans 或已保护记录 positions）。
+    r2.9：条件触发单附带的止损，创建时间可能早于开仓时间（随触发单一起创建），不能当成旧仓的单撤掉。"""
+    sl_px = _f(sl_px)
+    if not sl_px:
+        return False
+    state = load_state()
+    cands = list((state.get("plans") or {}).values()) + [(state.get("positions") or {}).get(f"{inst_id}|{side}")]
+    for pv in cands:
+        if isinstance(pv, dict) and pv.get("instId") == inst_id and pv.get("posSide") == side:
+            s = _f(pv.get("sl"))
+            if s and abs(s - sl_px) <= max(abs(sl_px) * 0.0005, 1e-9):
+                return True
+    return False
+
+
 def reconcile_algos(inst_id: str, log, lot_sz: float | None = None):
     """每轮对账：撤掉没有对应持仓的算法单；止损单和止盈单的张数跟随当前持仓张数。
     （TP1 成交一半后，止损单要从全仓改成剩余张数，否则触发时可能因超仓被拒；
@@ -441,6 +460,8 @@ def reconcile_algos(inst_id: str, log, lot_sz: float | None = None):
         a_time = _f(a.get("cTime"))
         p_time = _f(p.get("cTime"))
         if a_time and p_time and a_time < p_time:
+            if _f(a.get("slTriggerPx")) and _matches_recorded_sl(inst_id, side, a.get("slTriggerPx")):
+                continue  # r2.9：触发单附带的止损（价位与这笔单的计划一致），不是旧仓的单
             ok, out = _okx("swap", "algo", "cancel", "--instId", inst_id,
                            "--algoId", str(a.get("algoId")))
             if ok:
