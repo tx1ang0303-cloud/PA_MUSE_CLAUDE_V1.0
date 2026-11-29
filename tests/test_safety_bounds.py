@@ -49,7 +49,7 @@ LOCKED_CRYPTO_POOL = ["ETH", "LINK", "BTC", "SOL", "XRP", "AVAX", "DOGE", "BNB"]
 LOCKED_R24 = {"CRYPTO_ROTATE": True, "CRYPTO_SLOTS": 3,
               # r2.6（用户 2026-11-29 定“不做影子模式，直接上线”）：信号来源规则引擎，半仓起步。
               # 改信号来源、改仓位比例、改追单/有效期都需要用户批准
-              "SIGNAL_SOURCE": "rules", "RULES_MARGIN_FACTOR": 0.5, "RULES_EARLY_MARGIN_FACTOR": 0.25,
+              "SIGNAL_SOURCE": "rules", "RULES_MARGIN_FACTOR": 0.5, "RULES_EARLY_MARGIN_FACTOR": 0.25, "RULES_FAST_MARGIN_FACTOR": 0.25,
               "RULES_TRIGGER_MINUTES": 30, "RULES_MAX_CHASE_R": 0.3}
 LOCKED_BRIDGE_R24 = {"TP_LIMIT_ORDERS": True}
 LOCKED_MARGINS = {"cap": 150.0, "long_margin": 100.0, "short_margin": 50.0}
@@ -94,6 +94,9 @@ def test_locked_pool_and_margins(monkeypatch, tmp_path):
 LOCKED_MARKET_RULES = {
     "crypto": {"stance": "均衡", "timeframe": "1h", "early_timeframe": "15m", "trend_timeframe": None},
     "stocks": {"stance": "均衡", "timeframe": "15m", "early_timeframe": None, "trend_timeframe": "1d"},
+    # r2.8（用户 2026-11-30 定“符合条件的 15 分钟也可以下单”）
+    "crypto15": {"stance": "均衡", "timeframe": "15m", "early_timeframe": None, "trend_timeframe": None,
+                 "tier": "15m"},
 }
 
 

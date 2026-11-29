@@ -261,7 +261,8 @@ def test_cycle_rules_shadow_logs_and_records(monkeypatch, tmp_path):
         return SimpleNamespace(returncode=0, stdout="", stderr="")
     monkeypatch.setattr(cycle, "run", fake_run)
     cycle.run_rules_shadow([soxl, cycle.POOL_BY_SYMBOL["BTC"]], ["stocks", "crypto"])
-    stocks_cmd, crypto_cmd = seen
+    stocks_cmd, crypto_cmd, crypto15_cmd = seen
+    assert crypto15_cmd[crypto15_cmd.index("--timeframe") + 1] == "15m" and "--early-timeframe" not in crypto15_cmd
     # 两套系统各用自己的参数（r2.7）：股票 15m + 日线均线；币 1H + 15m 提前单；都是均衡档
     assert stocks_cmd[-1] == "SOXL:0.01" and crypto_cmd[-1] == "SOL:0.01"
     assert stocks_cmd[stocks_cmd.index("--timeframe") + 1] == "15m" and "--trend-timeframe" in stocks_cmd
@@ -269,8 +270,10 @@ def test_cycle_rules_shadow_logs_and_records(monkeypatch, tmp_path):
     assert crypto_cmd[crypto_cmd.index("--early-timeframe") + 1] == "15m"
     assert stocks_cmd[stocks_cmd.index("--stance") + 1] == crypto_cmd[crypto_cmd.index("--stance") + 1] == "均衡"
     rows = [json.loads(x) for x in (tmp_path / "rules_shadow.jsonl").read_text(encoding="utf-8").splitlines()]
-    assert [r["outcome"] for r in rows] == ["wait", "trade"] and rows[1]["inst"] == "SOL-USDT-SWAP"
-    assert [r["market"] for r in rows] == ["stocks", "crypto"]
+    assert [r["outcome"] for r in rows] == ["wait", "trade", "trade"] and rows[1]["inst"] == "SOL-USDT-SWAP"
+    assert [r["market"] for r in rows] == ["stocks", "crypto", "crypto"]
+    assert [r["system"] for r in rows] == ["stocks", "crypto", "crypto15"]
+    assert rows[2]["plan"]["tier"] == "15m"                      # 15m 独立规则的计划标成 15m
     assert rows[1]["epoch"] > 0 and rows[1]["config_version"] == cycle.CONFIG_VERSION
     text = (tmp_path / "auto_trade.log").read_text(encoding="utf-8")
     assert "影子单，只记录不下单" in text and "[规则] wait：不在回撤中" in text
@@ -592,3 +595,42 @@ def test_flat_stocks_before_close(monkeypatch, live_sandbox):
     assert closed == []
     cycle.flat_stocks_before_close(U(2026, 11, 28, 20, 50))      # 周六：不是交易日
     assert closed == []
+
+
+# ── r2.8：币另跑 15m 独立规则（用户：“符合条件的 15 分钟也可以下单”）────────────────
+
+def _res(system, outcome="trade", entry=70.5, tier=None):
+    r = {"symbol": "SOL", "outcome": outcome, "setup": "H2", "system": system, "reason": "x"}
+    if outcome == "trade":
+        r["plan"] = dict(TRADE_RES["plan"], entry_price=entry, tier=tier or ("15m" if system == "crypto15" else "确认"))
+    return r
+
+
+def test_crypto15_registration_prefers_1h(live_sandbox):
+    t = 1000.0
+    p = cycle.register_rule_setups([_res("crypto")], now=t)
+    assert p["SOL-USDT-SWAP"]["system"] == "crypto"
+    p = cycle.register_rule_setups([_res("crypto15", entry=70.6)], now=t + 60)      # 已有 1H 的单：15m 不登记
+    assert p["SOL-USDT-SWAP"]["system"] == "crypto" and p["SOL-USDT-SWAP"]["entry"] == 70.5
+    p = cycle.register_rule_setups([_res("crypto15", outcome="wait")], now=t + 120)  # 15m 的观望不撤 1H 的单
+    assert "SOL-USDT-SWAP" in p
+    p = cycle.register_rule_setups([_res("crypto", outcome="wait")], now=t + 180)    # 1H 自己观望：撤
+    assert p == {}
+    p = cycle.register_rule_setups([_res("crypto15", entry=70.6)], now=t + 240)      # 没有 1H 单：15m 登记
+    st = p["SOL-USDT-SWAP"]
+    assert (st["system"], st["tier"], st["expires"]) == ("crypto15", "15m", round(t + 240 + 30 * 60, 1))
+    p = cycle.register_rule_setups([_res("crypto")], now=t + 300)                    # 1H 出单：替换 15m 的单
+    assert p["SOL-USDT-SWAP"]["system"] == "crypto" and p["SOL-USDT-SWAP"]["entry"] == 70.5
+
+
+def test_execute_15m_tier_label_and_margin(monkeypatch, live_sandbox):
+    monkeypatch.setattr(cycle, "trend_state", lambda inst: ("down", -0.01))   # 做空：顺 1H 下跌趋势
+    seen = []
+
+    def fake_guards(sym, dec, path, lm, sm, tier, force_market=False, **k):
+        seen.append((tier, lm, sm))
+    monkeypatch.setattr(cycle, "guards_and_execute", fake_guards)
+    cycle.execute_rule_setup(cycle.POOL_BY_SYMBOL["SOL"], {"side": "short", "entry": 70.5, "stop": 70.9,
+                                                           "tp1": 70.1, "tp2": 69.7, "tier": "15m",
+                                                           "market": "crypto", "system": "crypto15"})
+    assert seen == [("币-15m", 25.0, 12.5)]
