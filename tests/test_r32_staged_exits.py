@@ -202,13 +202,13 @@ def test_tp1_fill_moves_stops_to_breakeven_and_tp2_locks_tp1(monkeypatch, tg):
     _rec(tg)
     logs = []
     tg.protect_profits(INST, logs.append)
-    assert ex.sls() == [(100.0, 2.0)]                                                # 只留一张，在入场价，管剩下的 2 张
+    assert ex.sls() == [(100.1, 2.0)]                                                # 只留一张，在保本价（r3.11 加手续费），管剩下的 2 张
     rec = tg.load_state()["positions"][f"{INST}|long"]
-    assert rec["breakeven"] and rec["tp_done"] == 1 and rec["sl"] == 100.0 and rec["stages"] == []
+    assert rec["breakeven"] and rec["tp_done"] == 1 and rec["sl"] == 100.1 and rec["stages"] == []
     # TP2 也成交了：止损移到 TP1
     ex.positions = [dict(POS3, pos="1")]
     ex.fills.append({"posSide": "long", "side": "sell", "tag": "CLI", "ts": "4000", "fillPx": "102"})
-    ex.price = 102.3
+    ex.price = 101.9   # r3.11：最高浮盈 0.95 倍，还没到“锁一半”那档（那档见 test_r311_profit_protect）
     tg._FILLS_CACHE.clear()
     tg.protect_profits(INST, logs.append)
     assert ex.sls() == [(101.0, 1.0)]

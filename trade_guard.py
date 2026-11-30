@@ -132,6 +132,7 @@ def open_positions(inst_id: str):
                         "margin": _f(e.get("margin")) or 0,
                         "cTime": _f(e.get("cTime")),
                         "liqPx": _f(e.get("liqPx")),                       # r3.3 手动仓兜底止损用
+                        "lever": _f(e.get("lever")),                       # r3.11 手动仓浮盈保护门槛按杠杆
                         "mgnMode": e.get("mgnMode") or "isolated"})
     return out
 
@@ -1031,8 +1032,8 @@ def protect_profits(inst_id: str, log, tick_sz: float | None = None):
         side = p["posSide"]
         key = f"{inst_id}|{side}"
         rec = _rec_for(saved.get(key), p)   # r3.2 审查修正：按开仓时间认，旧仓的记录不套到新仓上
-        if not rec or (rec.get("locked") and not rec.get("runner")) or rec.get("runner_stopped"):
-            continue
+        if not rec:
+            continue   # r3.11：锁利 / 突破保护以后也照样按最高浮盈往上跟（原来到这里就不管了）
         if position_owner(inst_id, p) != "system":
             continue   # r3.0：手动仓不管
         entry = p["avgPx"] or _f(rec.get("entry"))
@@ -1047,17 +1048,16 @@ def protect_profits(inst_id: str, log, tick_sz: float | None = None):
             changed = True
         tp1 = _f(rec.get("tp1"))
         long = side == "long"
-        be = entry
-        if tick_sz:   # r3.2 审查修正：保本价按 tick 取整（多往上、空往下，不亏），没对齐 tick 交易所会拒
-            from brooks_rules import round_to_tick
-            be = round_to_tick(entry, tick_sz, up=long)
+        from brooks_rules import round_to_tick
+        # r3.11：保本价加上往返手续费（原来正好是入场价，打回来实际还亏手续费）；按 tick 取整（多往上、空往下，不亏）
+        be = entry * (1 + PROFIT_BE_FEE) if long else entry * (1 - PROFIT_BE_FEE)
+        be = round_to_tick(be, tick_sz, up=long) if tick_sz else round(be, 10)
         cands = []
-        if done >= 2 and tp1 and len([x for x in (rec.get("tp1"), rec.get("tp2"), rec.get("tp3")) if _f(x)]) >= 3:
+        if done >= 2 and tp1 and not rec.get("locked") \
+                and len([x for x in (rec.get("tp1"), rec.get("tp2"), rec.get("tp3")) if _f(x)]) >= 3:
             cands.append((tp1, "锁利"))           # TP2 也成交了（还剩第三段）：止损移到 TP1
         if done >= 1 and not rec.get("breakeven"):
             cands.append((be, "保本"))            # r3.2 审查修正：锁利那一档现价不允许时退回保本
-        if not cands and not rec.get("runner"):
-            continue
         # 新止损必须在有效一侧：做多时在现价下方，做空时在现价上方。价格已回到那一侧时 OKX 会拒单（51278，
         # 如 LINK 2026-11-28 11:50 入场 9.225、现价 9.241 时移止损被拒），这次不动、也不记，下轮价格回来再移。
         live = live_price(inst_id)
@@ -1066,8 +1066,39 @@ def protect_profits(inst_id: str, log, tick_sz: float | None = None):
             log(f"[{inst_id}] 拿不到现价，跳过本轮止损移动。")
             continue
         edge, rstop = _f(rec.get("runner_edge")), _f(rec.get("runner_stop"))
-        if rec.get("runner") and edge and rstop and ((live > edge) if long else (live < edge)):
+        if rec.get("runner") and not rec.get("runner_stopped") and edge and rstop \
+                and ((live > edge) if long else (live < edge)):
             cands.insert(0, (rstop, "突破保护"))   # r3.6：真突破后止损挪到突破点往回 10% 区间高度（比锁利、保本都紧）
+        # r3.11 浮盈保护：按这笔仓到过的最高浮盈（现价 + 开仓以后的 1 分钟收盘价，不用插针的最高 / 最低价）挪止损
+        r0 = _f(rec.get("risk0"))
+        if not r0 and not rec.get("breakeven") and _f(rec.get("sl")):
+            r0 = abs(entry - _f(rec.get("sl")))   # 原始止损距离（还没挪过止损时的结构止损）
+            rec["risk0"] = round(r0, 12)
+            saved[key] = rec
+            changed = True
+        gain = 0.0
+        if r0:
+            since = max(_f(p.get("cTime")) or 0, _f(rec.get("peak_ts")) or 0)
+            seen = [live] + _recent_1m_closes(inst_id, since)
+            peak0 = _f(rec.get("peak")) or entry
+            peak = max([peak0] + seen) if long else min([peak0] + seen)
+            if peak != _f(rec.get("peak")):
+                rec["peak"] = peak
+                saved[key] = rec
+                changed = True
+            rec["peak_ts"] = round(time.time() * 1000)
+            gain = ((peak - entry) if long else (entry - peak)) / r0
+            trail = None
+            if gain >= PROFIT_LOCK_R:
+                lk = entry + PROFIT_LOCK_FRAC * (peak - entry)
+                lk = max(lk, be) if long else min(lk, be)
+                lk = round_to_tick(lk, tick_sz, up=not long) if tick_sz else round(lk, 10)
+                trail = (lk, "浮盈锁利")
+            elif gain >= PROFIT_BE_R and not rec.get("breakeven"):
+                trail = (be, "浮盈保本")
+            cur = _f(rec.get("sl")) if rec.get("breakeven") else None
+            if trail and (cur is None or ((trail[0] - cur) if long else (cur - trail[0])) >= PROFIT_STEP_R * r0 - 1e-12):
+                cands.append(trail)
         if not cands:
             continue
         ok_c = [(t, w) for t, w in cands if ((t < live * 0.9995) if long else (t > live * 1.0005))]
@@ -1075,7 +1106,10 @@ def protect_profits(inst_id: str, log, tick_sz: float | None = None):
             log(f"[{inst_id}] {cands[0][1]}移动跳过：现价 {live} 已在 {cands[0][0]} {'下' if long else '上'}方，"
                 "止损不动（下轮价格回来再移）。")
             continue
-        target, what = ok_c[0]
+        target, what = max(ok_c) if long else min(ok_c)   # r3.11：几个候选里取最紧的（只紧不松）
+        cur_sl = _f(rec.get("sl")) if rec.get("breakeven") else None
+        if cur_sl is not None and ((target <= cur_sl) if long else (target >= cur_sl)):
+            continue   # 不比现在的止损紧：不动
         algos_now = active_algos(inst_id)
         if algos_now is None:
             continue  # 查不到算法单，不知道止损单在哪，不动
@@ -1093,7 +1127,9 @@ def protect_profits(inst_id: str, log, tick_sz: float | None = None):
             if not ok:
                 log(f"[{inst_id}] {what}移动失败 {a.get('algoId')}：{out[-200:]}")
                 continue
-            log(f"[{inst_id}] {what}移动：{side} 仓 TP{done} 已成交，止损 {a.get('slTriggerPx')} -> {target}")
+            log(f"[{inst_id}] {what}移动：{side} 仓"
+                + (f"最高浮盈到过止损距离的 {gain:.2f} 倍" if what.startswith("浮盈") else f" TP{done} 已成交")
+                + f"，止损 {a.get('slTriggerPx')} -> {target}")
         if abs((_f(a.get("sz")) or 0) - p["pos"]) > 1e-9:
             ok, out = _okx("swap", "algo", "amend", "--instId", inst_id,
                            "--algoId", str(a.get("algoId")), "--newSz", str(p["pos"]))
@@ -1219,17 +1255,33 @@ MANUAL_BE_GAIN = 0.01
 MANUAL_LOCK_GAIN = 0.02
 MANUAL_LOCK_FRAC = 0.5
 MANUAL_BE_FEE = 0.001
+# r3.11（用户 2026-11-30“现在是否盈利最大化，之前MSTR利润回吐了”“不但要看亏损可控，收益也要可观才行”）：手动仓的浮盈保护门槛按
+# 杠杆算——价格涨到保证金的 MANUAL_BE_ROI / 杠杆 就保本，MANUAL_LOCK_ROI / 杠杆 就锁一半（不超过上面的 1% / 2%）；50 倍时约 0.4% / 0.8%
+MANUAL_BE_ROI = 0.2
+MANUAL_LOCK_ROI = 0.4
+# r3.11 系统单浮盈保护：按这笔仓到过的最高浮盈（现价 + 1 分钟收盘价）挪止损，只紧不松。到过止损距离的 PROFIT_BE_R 倍 → 保本价
+# 加手续费；到过 PROFIT_LOCK_R 倍以上 → 至少锁住最高浮盈的 PROFIT_LOCK_FRAC；新止损比现在的紧 PROFIT_STEP_R 倍以上才改单
+PROFIT_BE_R = 0.7
+PROFIT_LOCK_R = 1.0
+PROFIT_LOCK_FRAC = 0.5
+PROFIT_STEP_R = 0.1
+PROFIT_BE_FEE = 0.001   # 保本价加上往返手续费（r3.11 起 TP1 成交后的保本也加）
 
 
-def _manual_lock_px(side: str, avg, peak, tick_sz=None):
-    """浮盈保护价：最有利价格的浮盈 >= 2% 时锁一半，>= 1% 时保本（+0.1%），否则 None。"""
+def _manual_lock_px(side: str, avg, peak, tick_sz=None, lever=None):
+    """浮盈保护价：最有利价格的浮盈 >= 2% 时锁一半，>= 1% 时保本（+0.1%），否则 None。
+    r3.11：杠杆高时门槛按保证金算——涨到保证金的 20% / 40% 就保本 / 锁一半（50 倍约 0.4% / 0.8%），不超过 1% / 2%。"""
     if not avg or not peak:
         return None
     long = side == "long"
     gain = ((peak - avg) if long else (avg - peak)) / avg
-    if gain >= MANUAL_LOCK_GAIN:
+    be_gain, lock_gain = MANUAL_BE_GAIN, MANUAL_LOCK_GAIN
+    lv = _f(lever)
+    if lv and lv > 0:
+        be_gain, lock_gain = min(be_gain, MANUAL_BE_ROI / lv), min(lock_gain, MANUAL_LOCK_ROI / lv)
+    if gain >= lock_gain:
         px = avg + MANUAL_LOCK_FRAC * (peak - avg)
-    elif gain >= MANUAL_BE_GAIN:
+    elif gain >= be_gain:
         px = avg * (1 + MANUAL_BE_FEE) if long else avg * (1 - MANUAL_BE_FEE)
     else:
         return None
@@ -1323,7 +1375,7 @@ def protect_manual_positions(inst_id: str, log, tick_sz: float | None = None):
         tighter = (lambda x, y: x >= y) if long else (lambda x, y: x <= y)   # x 和 y 一样紧或更紧
         user_cov = sum(_f(a.get("sz")) or 0 for a in users)
         target, kind, covered = None, None, False
-        lock = _manual_lock_px(side, avg, peak, tick_sz) if avg else None
+        lock = _manual_lock_px(side, avg, peak, tick_sz, p.get("lever")) if avg else None
         if lock is not None and live and ((lock < live) if long else (lock > live)):
             target, kind = lock, "浮盈保护"
         if rec.get("kind") == "浮盈保护" and cur is not None and (target is None or tighter(cur, target)):

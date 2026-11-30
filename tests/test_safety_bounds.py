@@ -40,7 +40,10 @@ LOCKED_CYCLE = {
     "TIMEFRAME_STOCKS": "15m",
     "TIMEFRAME_CRYPTO": "15m",
 }
-LOCKED_GUARD = {"DAILY_LOSS_LIMIT": 90.0,   # r3.10 A 档（用户“那就按A来先……4%？”）：60 → 90
+LOCKED_GUARD = {"DAILY_LOSS_LIMIT": 90.0,
+                # r3.11 浮盈保护（用户“现在是否盈利最大化，之前MSTR利润回吐了”“不但要看亏损可控，收益也要可观才行”）
+                "PROFIT_BE_R": 0.7, "PROFIT_LOCK_R": 1.0, "PROFIT_LOCK_FRAC": 0.5, "PROFIT_STEP_R": 0.1,
+                "PROFIT_BE_FEE": 0.001, "MANUAL_BE_ROI": 0.2, "MANUAL_LOCK_ROI": 0.4,   # r3.10 A 档（用户“那就按A来先……4%？”）：60 → 90
                  "MANUAL_LIQ_GUARD_FRAC": 0.75,
                 "MANUAL_BE_GAIN": 0.01, "MANUAL_LOCK_GAIN": 0.02, "MANUAL_LOCK_FRAC": 0.5, "MANUAL_BE_FEE": 0.001, "STALE_MINUTES": 120, "MAX_DEV": 0.02, "TIME_STOP_HOURS": 8}
 LOCKED_BRIDGE = {"FULL_LEVERAGE_MIN_CONFIDENCE": 101,
