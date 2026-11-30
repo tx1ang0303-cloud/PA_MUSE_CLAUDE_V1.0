@@ -18,6 +18,12 @@ from pathlib import Path
 CATEGORY = {"stocks": "3", "crypto": "1"}   # 交易所 instCategory：3 = 股票代币，1 = 币
 
 
+def category_ok(m: dict, market: str) -> bool:
+    """品类对不对：股票必须是 3（防止同名的币当成股票）；币是 1，交易所没给品类时也算（候选名单里本来就是币）。"""
+    c = str((m or {}).get("category") or "")
+    return c == "3" if market == "stocks" else c in ("1", "")
+
+
 def _f(x):
     try:
         v = float(x)
@@ -68,7 +74,7 @@ def reject_reason(m: dict, tick, market: str, p: dict, now_ms: float):
     """候选不够格的原因；够格返回 None。p：这个市场的门槛 {min_turnover, min_days, min_price, min_lever}。"""
     if m.get("state") != "live":
         return f"交易所状态 {m.get('state') or '?'}"
-    if m.get("category") != CATEGORY[market]:
+    if not category_ok(m, market):
         return f"品类 {m.get('category') or '?'} 不是{'股票' if market == 'stocks' else '币'}"
     if m.get("list_ms") and now_ms - m["list_ms"] < p["min_days"] * 86400_000:
         return f"上线不到 {p['min_days']} 天"
@@ -110,13 +116,13 @@ def build(meta_rows, ticker_rows, core: dict, extras: dict, params: dict, now_ms
         ok = []
         for sym in extras[market]:
             inst = inst_of(sym)
-            if sym in core[market]:
+            if sym in core["stocks"] or sym in core["crypto"]:
                 continue
             m = meta.get(inst)
             if not m:
                 why[sym] = "交易所没有这个合约"
                 continue
-            if inst in keep and m.get("category") == CATEGORY[market]:
+            if inst in keep and category_ok(m, market):
                 keep[inst] = dict(m, turnover=(ticks.get(inst) or (0.0, None))[0], last=(ticks.get(inst) or (0.0, None))[1])
             r = reject_reason(m, ticks.get(inst), market, p, now_ms)
             if r:
@@ -141,6 +147,7 @@ def pools(cache: dict, core_stocks: list, core_crypto: list, extras: dict, margi
     meta = (cache or {}).get("meta") or {}
     act = (cache or {}).get("active") or {}
     out = []
+    taken = {s["symbol"] for s in list(core_stocks) + list(core_crypto)}   # 一个代码只进一个市场的池子
     for market, core in (("stocks", core_stocks), ("crypto", core_crypto)):
         has_active = isinstance(act.get(market), list)
         names = set(act.get(market) or [])
@@ -154,18 +161,21 @@ def pools(cache: dict, core_stocks: list, core_crypto: list, extras: dict, margi
                     e["max_lever"] = m["max_lever"]
             e["active"] = (e["symbol"] in names) if has_active else True
             lst.append(e)
-        have = {e["symbol"] for e in lst}
-        for sym in extras[market]:
+        # 审查修正：名单里删掉的、缓存里有的（挑上过、可能还有仓）也留在池子里，只防护（排在名单后面）
+        listed = list(extras[market])
+        others = sorted(k[:-len("-USDT-SWAP")] for k, m in meta.items()
+                        if k.endswith("-USDT-SWAP") and isinstance(m, dict) and category_ok(m, market))
+        for sym in listed + [x for x in others if x not in listed]:
             m = meta.get(inst_of(sym))
-            if sym in have or not m or m.get("category") != CATEGORY[market]:
+            if sym in taken or not isinstance(m, dict) or not category_ok(m, market):
                 continue
             e = {"symbol": sym, "inst": inst_of(sym), "long_margin": margins[0], "short_margin": margins[1],
                  "ct_val": m["ct_val"], "lot_sz": m["lot_sz"], "tick_sz": m["tick_sz"], "extra": True,
-                 "active": sym in names}
+                 "active": sym in names and sym in listed}   # 名单里删掉的不再开新仓
             if m.get("max_lever"):
                 e["max_lever"] = m["max_lever"]
             lst.append(e)
-            have.add(sym)
+            taken.add(sym)
         out.append(lst)
     return out[0], out[1]
 

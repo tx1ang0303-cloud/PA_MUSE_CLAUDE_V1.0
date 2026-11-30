@@ -140,3 +140,94 @@ def test_candidate_lists_are_clean():
     assert not set(cycle.EXTRA_CRYPTO) & {s["symbol"] for s in cycle._CORE_STOCKS}
     assert len(set(cycle.EXTRA_STOCKS)) == len(cycle.EXTRA_STOCKS) and len(set(cycle.EXTRA_CRYPTO)) == len(cycle.EXTRA_CRYPTO)
     assert cycle.POOL_MAX_PER_MARKET == 16
+
+
+# ── r3.8 审查修正 ───────────────────────────────────────────────────────────────────
+
+def test_okx_source_resolves_candidates():
+    from pa_agent.data import okx_source as osrc
+    assert osrc.resolve_inst("ADA") == "ADA-USDT-SWAP" and osrc.resolve_inst("AAPL-USDT") == "AAPL-USDT-SWAP"
+    assert osrc.resolve_inst("SOXL") == "SOXL-USDT-SWAP" and osrc.resolve_inst("SUI-USDT-SWAP") == "SUI-USDT-SWAP"
+    assert osrc.resolve_inst("bad sym!") is None
+
+
+def test_rules_engine_fetches_a_candidate_through_the_cli(monkeypatch):
+    # 审查发现：K 线数据源只认核心池 16 个，候选标的全部 Unsupported symbol。这里走真的取数路径（只把 okx CLI 打桩）
+    import json as _json
+    from types import SimpleNamespace as NS
+    from pa_agent.data import okx_source as osrc
+    import pa_rules_run
+    seen = []
+
+    def fake_run(cmd, capture_output=True, text=True, timeout=60):
+        seen.append(cmd)
+        n = int(cmd[cmd.index("--limit") + 1])
+        rows = [[str(1_800_000_000_000 - i * 900_000), "1.0", "1.01", "0.99", str(1.0 + 0.001 * ((i % 7) - 3)),
+                 "1000", "0", "0", "0" if i == 0 else "1"] for i in range(n)]
+        return NS(stdout=_json.dumps(rows), returncode=0, stderr="")
+
+    monkeypatch.setattr(osrc, "subprocess", NS(run=fake_run))
+    monkeypatch.setattr(osrc, "shutil", NS(which=lambda cli: "/usr/bin/okx"))
+    res = pa_rules_run.run(["ADA:0.0001"], timeframe="15m", bars=100)
+    assert seen and seen[0][4] == "ADA-USDT-SWAP"
+    assert "Unsupported" not in (res[0].get("reason") or "")
+
+
+def test_dropped_candidates_stay_in_the_pool_but_take_no_new_entries():
+    inst, ticks = _rows()
+    first, _ = universe.build(inst, ticks, CORE, EXTRAS, PARAMS, NOW)
+    st, cr = universe.pools(first, _core(["SOXL", "TSLA"]), _core(["BTC", "ETH"]), {"stocks": [], "crypto": []})
+    by = {s["symbol"]: s for s in st + cr}
+    assert {"MSFT", "AMZN", "SUI", "ADA"} <= set(by)                         # 名单删了：缓存里有的照样防护
+    assert not any(by[x]["active"] for x in ("MSFT", "AMZN", "SUI", "ADA"))    # 但不再开新仓
+    assert {s["symbol"] for s in st} >= {"MSFT"} and "MSFT" not in {s["symbol"] for s in cr}   # 股票还在股票池
+
+
+def test_cache_path_is_isolated_in_tests():
+    import os
+    assert str(cycle.INSTRUMENTS_FILE) == os.environ["PA_UNIVERSE_FILE"]
+    assert "/home/hatch" not in str(cycle.INSTRUMENTS_FILE)
+
+
+def test_all_positions_is_one_account_query(monkeypatch):
+    calls = []
+    rows = [{"instId": "SOL-USDT-SWAP", "posSide": "long", "pos": "2", "margin": "10", "cTime": "1", "avgPx": "100"},
+            {"instId": "ZZZ-USDT-SWAP", "posSide": "long", "pos": "1", "margin": "5"},     # 不在池子里
+            {"instId": "BTC-USDT-SWAP", "posSide": "short", "pos": "0", "margin": "0"}]    # 已平
+    monkeypatch.setattr(cycle, "okx_json", lambda *a: calls.append(a) or rows)
+    out = cycle.all_positions()
+    assert len(calls) == 1 and [p["inst"] for p in out] == ["SOL-USDT-SWAP"] and out[0]["margin"] == 10.0
+    monkeypatch.setattr(cycle, "okx_json", lambda *a: {})
+    assert cycle.all_positions() is None
+
+
+def test_fallback_guard_set_is_bounded(monkeypatch, tmp_path):
+    import json as _json
+    extra = [{"symbol": x, "inst": f"{x}-USDT-SWAP", "long_margin": 100.0, "short_margin": 50.0, "ct_val": 1.0,
+              "lot_sz": 0.1, "tick_sz": 0.001, "extra": True, "active": False} for x in ("ADA", "SUI")]
+    crypto = [dict(s) for s in cycle.POOL_CRYPTO] + extra
+    monkeypatch.setattr(cycle, "POOL_CRYPTO", crypto)
+    monkeypatch.setattr(cycle, "POOL", list(cycle.POOL_STOCKS) + crypto)
+    state = tmp_path / "trade_state.json"
+    state.write_text(_json.dumps({"positions": {"SUI-USDT-SWAP|long": {"sz": 1}}}), encoding="utf-8")
+    monkeypatch.setattr(cycle.trade_guard, "STATE_FILE", state, raising=False)
+    monkeypatch.setattr(cycle, "_load_pending", lambda: {})
+    monkeypatch.setattr(cycle, "_load_range", lambda: {})
+    g = cycle._fallback_guard_insts()
+    assert "SUI-USDT-SWAP" in g and "ADA-USDT-SWAP" not in g and "BTC-USDT-SWAP" in g   # 被挑掉但有系统仓的照样管
+
+
+def test_too_close_has_a_float_tolerance():
+    assert not bridge.too_close_to_stop(100.0, 99.7, 0.003)                  # 正好 0.3%：不算太近
+    assert bridge.too_close_to_stop(100.0, 99.75, 0.003)
+
+
+def test_category_is_strict_for_stocks_and_lenient_for_crypto():
+    inst, ticks = _rows()
+    inst = [dict(r, instCategory="") if r["instId"] in ("SUI-USDT-SWAP", "SOXL-USDT-SWAP", "MSFT-USDT-SWAP") else r
+            for r in inst]
+    cache, _ = universe.build(inst, ticks, CORE, EXTRAS, PARAMS, NOW)
+    assert "SUI" in cache["active"]["crypto"]                                 # 交易所没给品类的币照样认
+    assert "MSFT" not in cache["active"]["stocks"]                            # 股票必须是品类 3
+    st, cr = universe.pools(cache, _core(["SOXL", "TSLA"]), _core(["BTC", "ETH"]), EXTRAS)
+    assert [s["symbol"] for s in st].count("SOXL") == 1 and "SOXL" not in {s["symbol"] for s in cr}   # 不会重复进池

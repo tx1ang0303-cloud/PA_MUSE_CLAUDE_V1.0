@@ -290,7 +290,9 @@ UNIVERSE_PARAMS = {   # 候选的门槛：24 小时成交额（USDT）、上线�
 }
 UNIVERSE_REFRESH_HOURS = 6
 UNIVERSE_RETRY_MIN = 30   # 拉取失败后 30 分钟内不再重拉
-INSTRUMENTS_FILE = BASE / "instruments_meta.json"
+# 审查修正：路径可由环境变量 PA_UNIVERSE_FILE 指定——测试指到临时目录（在 VM 上跑测试时绝不能读到真实的缓存，否则
+# 池子里多出候选、按核心池写的测试会挂，之后每次部署都过不了测试被回滚）
+INSTRUMENTS_FILE = Path(os.environ.get("PA_UNIVERSE_FILE") or (BASE / "instruments_meta.json"))
 _CORE_STOCKS = [dict(s) for s in POOL_STOCKS]
 _CORE_CRYPTO = [dict(s) for s in POOL_CRYPTO]
 
@@ -415,14 +417,27 @@ def positions(inst_id):
 
 
 def all_positions():
+    """池内全部标的的持仓（每条带 inst）。r3.8 审查修正：一次查全账户再按池内标的过滤——原来每个标的查一次，
+    候选池加大后每下一单要查几十次。查询失败返回 None（整体按未知处理）。"""
+    data = okx_json("account", "positions")
+    if data is None or data == {}:
+        return None
+    if isinstance(data, dict) and data.get("code") not in (None, "0"):
+        return None
+    rows = data if isinstance(data, list) else (data.get("data") or [] if isinstance(data, dict) else [])
+    pool = {s["inst"] for s in POOL}
     out = []
-    for s in POOL:
-        ps = positions(s["inst"])
-        if ps is None:
-            return None  # 任一标的查仓位失败，整体按未知处理
-        for p in ps:
-            p["inst"] = s["inst"]   # r3.3：算总额度时要认是不是用户的手动仓
-        out.extend(ps)
+    for e in rows:
+        try:
+            inst, _pos = e.get("instId"), float(e.get("pos") or 0)
+            if inst not in pool or _pos <= 0:
+                continue
+            out.append({"inst": inst, "posSide": e.get("posSide"), "pos": _pos,   # r3.3：算总额度时要认是不是手动仓
+                        "margin": float(e.get("margin") or 0),
+                        "cTime": float(e.get("cTime") or 0) or None,
+                        "avgPx": float(e.get("avgPx") or 0) or None})
+        except (TypeError, ValueError, AttributeError):
+            continue
     return out
 
 
@@ -706,6 +721,25 @@ def get_selection(mode="stocks"):
     return [POOL_BY_SYMBOL[n] for n in picked]
 
 
+def _fallback_guard_insts():
+    """查询失败时要防护的池内标的。r3.8 审查修正：候选池大了，不再整池——核心池、能开新仓的、系统记着仓 / 单的
+    （被挑掉的候选只要系统在上面有记录也算）。"""
+    insts = {s["inst"] for s in POOL if not s.get("extra") or s.get("active", True)}
+    try:
+        st = json.loads(Path(getattr(trade_guard, "STATE_FILE", BASE / "trade_state.json")).read_text(encoding="utf-8"))
+        for sec in ("positions", "owned", "mixed", "plans", "manual_guard"):
+            v = st.get(sec) if isinstance(st, dict) else None
+            for k in (v if isinstance(v, (dict, list)) else []):
+                insts.add(str(k.get("instId") if isinstance(k, dict) else k).split("|")[0])
+    except Exception:
+        pass
+    try:
+        insts |= set(_load_pending()) | {k for k, v in _load_range().items() if v.get("orders") or v.get("filled")}
+    except Exception:
+        pass
+    return {i for i in insts if any(s["inst"] == i for s in POOL)}
+
+
 def live_pool_insts():
     """有持仓、进行中挂单或生效中算法单的池内 instId（落选标的的防护也要靠它找出来）。
     任一查询失败时返回全部池内标的（宁可多防护，不可漏防护）——2026-11-28 复查 M1：
@@ -725,8 +759,8 @@ def live_pool_insts():
             if float(e.get("pos") or 0) > 0 and e.get("instId"):
                 insts.add(e["instId"])
     except Exception as e:
-        log(f"[选标] 查持仓异常：{e}（本轮防护全部池内标的）")
-        return {s["inst"] for s in POOL}
+        log(f"[选标] 查持仓异常：{e}（本轮防护核心池、能开新仓的和系统记着的标的）")
+        return _fallback_guard_insts()
     try:
         rows = _rows(okx_json("swap", "orders", "--state", "live"))
         if rows is None:
@@ -735,8 +769,8 @@ def live_pool_insts():
             if e.get("instId"):
                 insts.add(e["instId"])
     except Exception as e:
-        log(f"[选标] 查挂单异常：{e}（本轮防护全部池内标的）")
-        return {s["inst"] for s in POOL}
+        log(f"[选标] 查挂单异常：{e}（本轮防护核心池、能开新仓的和系统记着的标的）")
+        return _fallback_guard_insts()
     try:
         # 只有孤儿算法单、没有持仓也没有挂单的标的也要管（2026-11-28 复查：
         # XRP 空单平掉后 TP2 算法单还活着，防护集合里没有它，永远没人撤）。
@@ -747,8 +781,8 @@ def live_pool_insts():
             if (e.get("state") or "effective") in ("effective", "live") and e.get("instId"):
                 insts.add(e["instId"])
     except Exception as e:
-        log(f"[选标] 查算法单异常：{e}（本轮防护全部池内标的）")
-        return {s["inst"] for s in POOL}
+        log(f"[选标] 查算法单异常：{e}（本轮防护核心池、能开新仓的和系统记着的标的）")
+        return _fallback_guard_insts()
     return {i for i in insts if any(s["inst"] == i for s in POOL)}
 
 

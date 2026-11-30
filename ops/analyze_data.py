@@ -942,7 +942,7 @@ def analyze(data_root, repo=None, now=None) -> dict:
             meta = (_read_json(d / "state" / "instruments_meta.json") or {}).get("meta") or {}
             for inst, m in meta.items():
                 if isinstance(m, dict) and _f(m.get("ct_val")):
-                    ct_val.setdefault(str(inst).split("-")[0], float(m["ct_val"]))
+                    ct_val[str(inst).split("-")[0]] = float(m["ct_val"])   # 以交易所为准（系统下单也用它）
     except Exception:
         pass
     ver = attribute_versions(data)

@@ -19,6 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 import os  # noqa: E402
 import tempfile  # noqa: E402
 os.environ["PA_GUARD_BASE"] = tempfile.mkdtemp(prefix="pa_guard_test_")
+# r3.8：候选池缓存也指到临时目录（VM 上的 instruments_meta.json 会让标的池多出候选，按核心池写的测试就挂了）
+os.environ["PA_UNIVERSE_FILE"] = os.path.join(os.environ["PA_GUARD_BASE"], "instruments_meta.json")
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 

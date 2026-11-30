@@ -312,7 +312,7 @@ def too_close_to_stop(entry, sl, min_risk_pct) -> bool:
     """r3.7 审查修正：市价执行时现价离止损不到 min_risk_pct 就不追（几乎必然打止损，只剩手续费）。算不出按太近处理。"""
     try:
         e, s, m = float(entry), float(sl), float(min_risk_pct)
-        return abs(e - s) / e < m
+        return abs(e - s) / e < m - 1e-9   # 审查修正：100.00 / 99.70 正好 0.3% 不算太近
     except (TypeError, ValueError, ZeroDivisionError):
         return True
 
