@@ -9,9 +9,9 @@ def _flag(cmd, name):
 
 
 def test_stock_list_matches_pool():
-    assert bridge.STOCK_PERP_SYMBOLS == {x["symbol"] for x in cycle.POOL_STOCKS}
+    assert bridge.STOCK_PERP_SYMBOLS == {x["symbol"] for x in cycle._CORE_STOCKS} | set(cycle.EXTRA_STOCKS)   # r3.8
     assert all(x["inst"].split("-")[0] == x["symbol"] for x in cycle.POOL_STOCKS)
-    assert not bridge.STOCK_PERP_SYMBOLS & {x["symbol"] for x in cycle.POOL_CRYPTO}
+    assert not bridge.STOCK_PERP_SYMBOLS & ({x["symbol"] for x in cycle._CORE_CRYPTO} | set(cycle.EXTRA_CRYPTO))
 
 
 def test_trigger_px_type():

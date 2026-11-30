@@ -137,6 +137,7 @@ def test_user_adding_to_a_system_position_makes_it_manual(monkeypatch, tg):  # n
 # ── 周期 ──────────────────────────────────────────────────────────────────────────────
 
 def test_cap_and_correlation_hold_within_one_round(monkeypatch, rsb):  # noqa: F811
+    monkeypatch.setattr(cycle, "MAX_SYMBOLS_PER_MARKET", 3)   # r3.8 起 5 个；这里验证同一轮内上限和相关组（按原来 3 个的数据）
     placed = []
     monkeypatch.setattr(cycle, "place_rule_trigger",
                         lambda sym, st, reserved=0.0: placed.append(sym["symbol"]) or ("A%d" % len(placed), 12.5))

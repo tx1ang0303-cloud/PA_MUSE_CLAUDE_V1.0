@@ -79,7 +79,7 @@ LIQ_MMR_ALLOWANCE = 0.01
 # 防插针（r3.2，用户 2026-11-30 定“需要防止假空或者假多”）：币的止损、条件触发单按标记价格触发（标记价格
 # 取多家交易所的指数，只在 OKX 上的插针不会触发）；股票合约正股休市时标记价格怎么走还没核实（冻住的话止损
 # 永远不触发），先按最新成交价。止盈不改（插针碰到止盈是好事）。名单要和 auto_trade_cycle.POOL_STOCKS 一致（测试锁着）。
-STOCK_PERP_SYMBOLS = frozenset({"SOXL", "TQQQ", "NVDA", "TSLA", "PLTR", "MSTR", "COIN", "QQQ"})
+STOCK_PERP_SYMBOLS = frozenset({"SOXL", "TQQQ", "NVDA", "TSLA", "PLTR", "MSTR", "COIN", "QQQ", "AAPL", "MSFT", "AMZN", "GOOGL", "META", "AMD", "AVGO", "NFLX", "ORCL", "MU", "INTC", "TSM", "ARM", "SMCI", "SPY", "IWM", "HOOD", "CRCL", "MARA", "RIOT", "IREN", "GLXY", "BMNR", "SBET", "BABA", "UBER", "SHOP", "APP", "RDDT", "IONQ", "RKLB", "OKLO", "GME"})   # r3.8 含候选（核心池 + EXTRA_STOCKS）
 
 
 def trigger_px_type(inst_id: str) -> str:
@@ -93,7 +93,7 @@ def trigger_px_type(inst_id: str) -> str:
 FULL_LEVERAGE_MIN_CONFIDENCE = 101
 
 
-def dynamic_leverage(is_long: bool, entry: float, sl: float, confidence, mult=1.0):
+def dynamic_leverage(is_long: bool, entry: float, sl: float, confidence, mult=1.0, max_lever=None):
     """按实际情况定杠杆（用户 2026-11-28 04:59：不写死 10x/3x）。
     逻辑：止损距离越紧，可用杠杆越高——因为同样保证金下，触及止损的亏损
     约 = 保证金 × 杠杆 × 止损距离，档位把单笔止损亏损控制在约 4.5–9 USDT
@@ -120,6 +120,11 @@ def dynamic_leverage(is_long: bool, entry: float, sl: float, confidence, mult=1.
         pass
     if (confidence or 0) < FULL_LEVERAGE_MIN_CONFIDENCE:
         lev = max(floor, int(lev * 0.7))
+    try:   # r3.8：交易所这个合约的最大杠杆（候选池里有的合约上限低于 50x）
+        if max_lever and int(max_lever) >= 1:
+            cap, floor = min(cap, int(max_lever)), min(floor, int(max_lever))
+    except (TypeError, ValueError):
+        pass
     lev = min(max(int(lev), floor), cap)
     # 防爆仓（r3.2）：强平价至少在止损距离 LIQ_STOP_MULTIPLE 倍以外；这一条优先于下限（宁可杠杆低）
     liq_cap = int(1.0 / (LIQ_STOP_MULTIPLE * dist + LIQ_MMR_ALLOWANCE)) if dist > 0 else cap
@@ -597,7 +602,7 @@ def build_commands(dec: dict, inst_id: str, long_margin: float,
                    live_px: float | None = None,
                    recompute_protection: bool = False,
                    lev_mult: float = 1.0, risk_usdt: float | None = None,
-                   max_margin: float | None = None):
+                   max_margin: float | None = None, max_lever: int | None = None):
     entry = round_tick(parse_float(dec.get("entry_price")), tick_sz)
     is_long = dec.get("order_direction") in ("做多", "long")
     sl = round_tick(parse_float(dec.get("stop_loss_price")), tick_sz)
@@ -632,7 +637,7 @@ def build_commands(dec: dict, inst_id: str, long_margin: float,
     if tp3 and tp2 and not ((tp3 > tp2) if is_long else (tp3 < tp2)):
         tp3 = None
     lever = dynamic_leverage(is_long, eff_entry, sl, dec.get("trade_confidence"),
-                             mult=lev_mult)
+                             mult=lev_mult, max_lever=max_lever)
     margin = long_margin if is_long else short_margin
     cost = cost_loss_of(dec)
     if risk_usdt:   # r3.7 按风险定仓：按这里实际用的价格和杠杆算
@@ -826,6 +831,7 @@ def main():
     ap.add_argument("--lev-mult", type=float, default=1.0,
                     help="杠杆倍数（周期按趋势强弱×波动率算好传进来，默认 1.0；"
                          "只调倍数，不改档位和上限 50x）")
+    ap.add_argument("--max-lever", type=int, default=None, help="r3.8：交易所这个合约的最大杠杆（杠杆不超过它）")
     ap.add_argument("--risk-usdt", type=float, default=None,
                     help="r3.7 按风险定仓：打到止损最多亏多少 USDT（含成本）；给了就不用 --long/short-margin")
     ap.add_argument("--max-margin", type=float, default=None, help="r3.7：这一单最多用多少保证金（单笔上限、总额度剩余、可用余额）")
@@ -891,7 +897,7 @@ def main():
                                   live_px=live_px,
                                   recompute_protection=args.recompute_protection,
                                   lev_mult=args.lev_mult, risk_usdt=args.risk_usdt,
-                                  max_margin=args.max_margin)
+                                  max_margin=args.max_margin, max_lever=args.max_lever)
     print("决策详情：", json.dumps(detail, ensure_ascii=False), flush=True)
     if (args.risk_usdt and args.min_risk_pct and args.force_market and not args.recompute_protection
             and too_close_to_stop(detail["entry_price"], detail["stop_loss_price"], args.min_risk_pct)):

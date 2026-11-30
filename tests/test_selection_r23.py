@@ -59,6 +59,7 @@ def test_us_session_date_spans_beijing_midnight():
 
 
 def test_selection_cached_per_us_session(monkeypatch, sandbox):
+    monkeypatch.setattr(cycle, "MAX_SLOTS", 3)   # r3.8 起 5 个；这里验证按交易时段缓存（按原来 3 个的数据）
     amps = {"SOXL": 0.09, "NVDA": 0.08, "TQQQ": 0.07, "MSTR": 0.06,
             "COIN": 0.05, "TSLA": 0.04, "PLTR": 0.03, "QQQ": 0.02}
     monkeypatch.setattr(cycle, "in_us_session", lambda now_utc=None: True)

@@ -203,7 +203,10 @@ def test_pick_uncorrelated_takes_one_per_group():
 def test_default_picks_are_uncorrelated():
     picks = cycle.DEFAULT_STOCK_PICKS[:cycle.MAX_SLOTS]
     assert len(picks) == cycle.MAX_SLOTS
-    assert len({cycle.CORRELATION_GROUPS.get(n, n) for n in picks}) == len(picks)
+    core_groups = {cycle.CORRELATION_GROUPS.get(s["symbol"], s["symbol"]) for s in cycle._CORE_STOCKS}
+    # r3.8：名额 5 个，核心池只有 4 组——前 4 个分属不同组，第 5 个补同组的
+    assert len({cycle.CORRELATION_GROUPS.get(n, n) for n in picks}) == min(len(picks), len(core_groups))
+    assert all(n in {s["symbol"] for s in cycle._CORE_STOCKS} for n in picks)
 
 
 def test_get_selection_applies_groups(monkeypatch, sandbox):
@@ -211,9 +214,10 @@ def test_get_selection_applies_groups(monkeypatch, sandbox):
             "COIN": 0.05, "TSLA": 0.04, "PLTR": 0.03, "QQQ": 0.02}
     monkeypatch.setattr(cycle, "in_us_session", lambda now_utc=None: True)
     monkeypatch.setattr(cycle, "fetch_amplitude", lambda inst: amps[inst.split("-")[0]])
-    assert [s["symbol"] for s in cycle.get_selection("stocks")] == ["SOXL", "MSTR", "TSLA"]
+    # r3.8：名额 5 个——4 个相关组各取 1 个，第 5 个按振幅补同组的（NVDA）
+    assert [s["symbol"] for s in cycle.get_selection("stocks")] == ["SOXL", "MSTR", "TSLA", "PLTR", "NVDA"]
     saved = json.loads((sandbox / "selection.json").read_text(encoding="utf-8"))
-    assert saved["selected"] == ["SOXL", "MSTR", "TSLA"]
+    assert saved["selected"] == ["SOXL", "MSTR", "TSLA", "PLTR", "NVDA"]
 
 
 def test_min_risk_pct_filters_tight_stops(sandbox):

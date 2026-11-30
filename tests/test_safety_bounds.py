@@ -32,7 +32,7 @@ def _consts(name: str) -> dict:
 LOCKED_CYCLE = {
     "MAX_TOTAL_MARGIN": 500.0,   # r3.3（用户 2026-11-30“我总共给你500的额度”，选“交易总额度 500 USDT”）
     "TIER2_MARGIN_FACTOR": 0.5,
-    "MAX_SLOTS": 3,
+    "MAX_SLOTS": 5,   # r3.8（用户 2026-11-30“币和票都可以放到5个吧”）
     "ALLOW_HEDGE": False,
     "TIER2B_MODE": "shadow",
     "TIER2B_MAX_DIST": 0.005,
@@ -51,7 +51,7 @@ LOCKED_STOCKS = ["SOXL", "TQQQ", "NVDA", "TSLA", "PLTR", "MSTR", "COIN", "QQQ"]
 LOCKED_CRYPTO_FIXED = ("BTC", "ETH", "SOL")   # 防护的基础集合（r2.4 起分析按波动从币池轮换）
 LOCKED_CRYPTO_POOL = ["ETH", "LINK", "BTC", "SOL", "XRP", "AVAX", "DOGE", "BNB"]
 # r2.4（用户 2026-11-29 批准「1和2都修改」）：止盈限价挂单、币按波动轮换
-LOCKED_R24 = {"CRYPTO_ROTATE": True, "CRYPTO_SLOTS": 3,
+LOCKED_R24 = {"CRYPTO_ROTATE": True, "CRYPTO_SLOTS": 5,   # r3.8：3 → 5
               # r2.6（用户 2026-11-29 定“不做影子模式，直接上线”）：信号来源规则引擎，半仓起步。
               # 改信号来源、改仓位比例、改追单/有效期都需要用户批准
               "SIGNAL_SOURCE": "rules", "RULES_MARGIN_FACTOR": 0.5, "RULES_EARLY_MARGIN_FACTOR": 0.25, "RULES_FAST_MARGIN_FACTOR": 0.25, "RULES_USE_TRIGGER_ORDERS": True,
@@ -141,7 +141,14 @@ LOCKED_R30_CYCLE = {"RANGE_MARGIN_FACTOR": 0.25, "RANGE_MAX_SYMBOLS": 3,
                     # r3.1（用户 2026-11-30 定“用户选了一个标的自行操作，系统就不再做这个标的”）
                     "MANUAL_COOLDOWN_MIN": 30,
                     # r3.2（用户 2026-11-30 定“币也是上限3个”，股票同样）：顺势 + 区间合计
-                    "MAX_SYMBOLS_PER_MARKET": 3,
+                    "MAX_SYMBOLS_PER_MARKET": 5,   # r3.8：3 → 5（用户“币和票都可以放到5个吧”）
+                    # r3.8 候选池（用户“标的的候选池也应该大一些”“你自行审查优化，按最优版本调整”）
+                    "POOL_MAX_PER_MARKET": 16, "UNIVERSE_REFRESH_HOURS": 6, "UNIVERSE_RETRY_MIN": 30,
+                    "UNIVERSE_PARAMS": {
+                        "stocks": {"max_pool": 16, "min_turnover": 1_000_000.0, "min_days": 7, "min_price": 1.0,
+                                   "min_lever": 10},
+                        "crypto": {"max_pool": 16, "min_turnover": 20_000_000.0, "min_days": 30, "min_price": 0.01,
+                                   "min_lever": 10}},
                     "RANGE_NO_NEW_BEFORE_MIN": 60, "RANGE_FLAT_BEFORE_MIN": 15,
                     "RANGE_UNDERLYING_START": (4, 0), "RANGE_UNDERLYING_END": (20, 0),
                     "RANGE_UNDERLYING_END_EARLY": (17, 0), "RANGE_COOLDOWN_HOURS": 2,

@@ -278,6 +278,7 @@ def test_rotate_crypto_picks_most_volatile(monkeypatch, sandbox):
     atr = {"BTC": 0.0014, "ETH": 0.0019, "SOL": 0.0031, "XRP": 0.0042, "DOGE": 0.0050,
            "AVAX": 0.0028, "LINK": None, "BNB": 0.0012}
     losses = {"DOGE": 2}                           # DOGE 波动最大但连亏暂停 → 跳过，下一个顶上
+    monkeypatch.setattr(cycle, "CRYPTO_SLOTS", 3)   # r3.8 起 5 个；这里验证排序和收够就停（按原来 3 个的数据）
     monkeypatch.setattr(cycle, "atr_pct", lambda inst: atr[inst.split("-")[0]])
     monkeypatch.setattr(cycle.trade_guard, "recent_losing_closes", lambda inst: losses.get(inst.split("-")[0], 0))
     picks = [s["symbol"] for s in cycle.rotate_crypto()]
