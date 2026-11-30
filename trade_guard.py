@@ -422,9 +422,9 @@ def attach_missing_oco(inst_id: str, lot_sz: float, log,
                                   stages_placed=bool(stages_ok) or not stages,   # r3.2 分段
                                   tp_done=tp_done, breakeven=bool(rec0.get("breakeven")),
                                   locked=bool(rec0.get("locked")),
-                                  **{k: rec0[k] for k in ("runner", "runner_edge", "runner_stop", "runner_stopped",
-                                                          "risk0", "peak", "peak_ts")
-                                     if k in rec0})   # r3.6 / r3.11 审查修正：区间转趋势、浮盈保护的记录不丢
+                                  **{k: rec0[k] for k in ("runner", "runner_atr", "runner_edge", "runner_stop",
+                                                          "runner_stopped", "risk0", "peak", "peak_ts")
+                                     if k in rec0})   # r3.6 / r3.11 / r3.18 审查修正：区间转趋势、浮盈保护、强趋势末段跟踪的记录不丢
         else:
             log(f"[{inst_id}] {side} 仓保护单补挂失败，下轮重试。")
     if fixed or recorded:
@@ -1112,6 +1112,11 @@ def protect_profits(inst_id: str, log, tick_sz: float | None = None):
                 trails.append((lk, "浮盈锁利"))
             if gain >= PROFIT_BE_R and not rec.get("breakeven"):
                 trails.append((be, "浮盈保本"))   # 审查修正：锁一半那个价已经被跌穿时，退一步到保本
+            ra = _f(rec.get("runner_atr"))
+            if rec.get("runner") and done >= 2 and ra:   # r3.18：强趋势末段（TP2 已成交、末段 1/3 无固定 TP3）按峰值回撤 RUNNER_TRAIL_ATR 个 ATR 跟踪
+                rt = (peak - RUNNER_TRAIL_ATR * ra) if long else (peak + RUNNER_TRAIL_ATR * ra)
+                rt = round_to_tick(rt, tick_sz, up=not long) if tick_sz else round(rt, 10)
+                trails.append((rt, "末段跟踪"))
             cur = _f(rec.get("sl")) if rec.get("breakeven") else None
             for trail in trails:
                 if cur is None or ((trail[0] - cur) if long else (cur - trail[0])) >= PROFIT_STEP_R * r0 - 1e-12:
@@ -1290,6 +1295,7 @@ PROFIT_LOCK_R = 1.5   # r3.16：1.0→1.5，和 TP1=2R 协调，让利润多走�
 PROFIT_LOCK_FRAC = 0.5
 PROFIT_STEP_R = 0.1
 PROFIT_BE_FEE = 0.001   # 保本价加上往返手续费（r3.11 起 TP1 成交后的保本也加）
+RUNNER_TRAIL_ATR = 1.5  # r3.18（用户 2026-12-01“放开跑”）：强趋势单末段 1/3（TP2 已成交、brooks_rules 标 runner）按峰值回撤这么多个 ATR 跟踪止盈
 
 
 def _manual_lock_px(side: str, avg, peak, tick_sz=None, lever=None):

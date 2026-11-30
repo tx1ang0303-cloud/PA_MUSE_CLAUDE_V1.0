@@ -704,6 +704,7 @@ def record_protection(detail: dict):
         "tp3": detail.get("take_profit_price_3"),          # r3.2 分段
         "stages": list(detail.get("stop_stages") or []),
         "stages_placed": True,                             # 保护单是按分段挂的（防护不再补段）
+        "runner": bool(detail.get("runner")), "runner_atr": detail.get("runner_atr"),   # r3.18：强趋势末段 ATR 跟踪
         "ctime": detail.get("ctime"),                      # r3.2 审查修正：按开仓时间认这条记录属于哪笔仓
         "tp_done": 0, "breakeven": False, "locked": False,
         "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -820,6 +821,7 @@ def record_plan(detail: dict):
         "tp2": detail.get("take_profit_price_2"),
         "tp3": detail.get("take_profit_price_3"),          # r3.2 分段（成交后防护按计划补段）
         "stages": list(detail.get("stop_stages") or []),
+        "runner": bool(detail.get("runner")), "runner_atr": detail.get("runner_atr"),   # r3.18：强趋势末段 ATR 跟踪
         "placed_at": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
     state["plans"] = plans

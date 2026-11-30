@@ -45,7 +45,7 @@ LOCKED_CYCLE = {
 }
 LOCKED_GUARD = {"DAILY_LOSS_LIMIT": 90.0,
                 # r3.11 浮盈保护（用户“现在是否盈利最大化，之前MSTR利润回吐了”“不但要看亏损可控，收益也要可观才行”）
-                "PROFIT_BE_R": 1.0, "PROFIT_LOCK_R": 1.5, "PROFIT_LOCK_FRAC": 0.5, "PROFIT_STEP_R": 0.1,   # r3.16（用户“放开跑”）：保本 0.7→1.0、锁利 1.0→1.5
+                "PROFIT_BE_R": 1.0, "PROFIT_LOCK_R": 1.5, "PROFIT_LOCK_FRAC": 0.5, "PROFIT_STEP_R": 0.1, "RUNNER_TRAIL_ATR": 1.5,   # r3.16（用户“放开跑”）：保本 0.7→1.0、锁利 1.0→1.5
                 "PROFIT_BE_FEE": 0.001, "MANUAL_BE_ROI": 0.2, "MANUAL_LOCK_ROI": 0.4,   # r3.10 A 档（用户“那就按A来先……4%？”）：60 → 90
                  "MANUAL_LIQ_GUARD_FRAC": 0.75,
                 "MANUAL_BE_GAIN": 0.01, "MANUAL_LOCK_GAIN": 0.02, "MANUAL_LOCK_FRAC": 0.5, "MANUAL_BE_FEE": 0.001, "STALE_MINUTES": 120, "MAX_DEV": 0.02, "TIME_STOP_HOURS": 8}
@@ -182,7 +182,7 @@ LOCKED_R32_ENGINE = {"STAGE_NOISE_ATR": 1.0, "STAGE_GAP_ATR": 0.25, "STAGE_SNAP_
                      "TRIAL_MIN_VOLUME_RATIO": 1.0,   # r3.5 试仓看成交量
                      # r3.6 区间转趋势（用户 2026-11-30“3.6做好后审查发布”）
                      "RANGE_RUNNER_BODY_FRAC": 0.6, "RANGE_RUNNER_MM": 1.0, "RANGE_RUNNER_STOP_FRAC": 0.1,
-                     "RANGE_RUNNER_EDGE_FRAC": 0.25}
+                     "RANGE_RUNNER_EDGE_FRAC": 0.25, "RUNNER_MIN_VOLUME_RATIO": 1.2}
 LOCKED_R32_HISTORY = {"HISTORY_YEARS": 3, "HTF_AGAINST_WEEKLY": 0.5, "HTF_EXTREME_PCT": 0.10,
                       "HTF_EXTREME_FACTOR": 0.5, "HTF_MIN_FACTOR": 0.25}
 
