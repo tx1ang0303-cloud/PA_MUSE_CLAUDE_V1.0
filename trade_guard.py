@@ -24,7 +24,7 @@ from pathlib import Path
 # r3.2.3：测试时用 PA_GUARD_BASE 指到临时目录，绝不读 VM 上的真实状态文件（熔断取消开关、区间状态）；线上不设这个变量
 BASE = Path(os.environ.get("PA_GUARD_BASE") or "/home/hatch/workspace/okx-demo-setup")
 STATE_FILE = BASE / "trade_state.json"
-DAILY_LOSS_LIMIT = 60.0  # USDT，用户 2026-11-29 01:01 定单笔加大到 100/50，熔断 -40→-60（原 2026-11-28 05:03 从 10 按比例放到 40，额度 50→200）
+DAILY_LOSS_LIMIT = 90.0  # r3.10 A 档（用户 2026-11-30“那就按A来先，师傅可以稍微再放大一些？4%？”）：60 → 90；此前 USDT，用户 2026-11-29 01:01 定单笔加大到 100/50，熔断 -40→-60（原 2026-11-28 05:03 从 10 按比例放到 40，额度 50→200）
 STALE_MINUTES = 120  # 用户 2026-11-28 11:49 全放宽：从 60 放到 120，远单多一倍时间等回踩
 MAX_DEV = 0.02  # 用户 2026-11-28 11:49 全放宽：偏离上限 1% -> 2%（桥接规则 6 同步改）
 TIME_STOP_HOURS = 8  # 平仓设计（用户 2026-11-28 11:23 三项全做）：持仓超 8 小时未碰 TP1，市价平掉

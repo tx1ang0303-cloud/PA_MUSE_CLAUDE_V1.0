@@ -23,7 +23,7 @@ R = cycle.MAX_TOTAL_MARGIN * cycle.RISK_PER_TRADE_PCT   # 确认单能亏的钱�
 
 
 def test_risk_margin_estimate_equalises_the_loss_at_the_stop():
-    assert R == pytest.approx(7.5)                                                        # r3.9：总额度 500 的 1.5%
+    assert R == pytest.approx(20.0)                                                       # r3.10：总额度 500 的 4%
     m, lev, risk, dist = cycle.risk_margin(DEC, True, cycle.RULES_MARGIN_FACTOR)          # 确认单
     assert risk == pytest.approx(R) and dist == pytest.approx(0.008)
     assert _loss(m, lev, dist) == pytest.approx(R, rel=1e-3)                              # 打到止损（含成本）亏 R

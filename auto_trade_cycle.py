@@ -57,10 +57,12 @@ from pathlib import Path
 BASE = Path("/home/hatch/workspace/okx-demo-setup")
 VENV_PY = BASE / ".venv-pa" / "bin" / "python"
 LOG = BASE / "auto_trade.log"
-RISK_PER_TRADE_PCT = 0.015  # r3.9（用户 2026-11-30“单笔金额是否可以放大一些？”“适当放大”）：1% → 1.5%
-#   （r3.7 用户“总仓位不变的情况下，你可以动态调整每个标的的购买量，不再限制”，选 1%）
-#   确认单每单打到结构止损（含成本）最多亏总额度的 1.5%（7.5 USDT）；提前 / 15m / 区间 / 休市股票按档位系数折半（3.75），
-#   试仓四分之一（约 1.9），周线参考再减
+RISK_PER_TRADE_PCT = 0.04   # r3.10 A 档（用户 2026-11-30“靠到我的量级大概要怎么调整，收益快，风险可控”“那就按A来先，师傅可以稍微再放大一些？4%？”）：1% → 4%
+#   （r3.7 用户“总仓位不变的情况下，你可以动态调整每个标的的购买量，不再限制”，选 1%；r3.9“适当放大”1.5% 没单独上线）
+#   确认单每单打到结构止损（含成本）最多亏总额度的 4%（20 USDT）；提前 / 15m / 区间 / 休市股票按档位系数折半（10），
+#   试仓四分之一（5），周线参考再减
+MAX_DAY_RISK_USDT = 90.0    # r3.10：当天已亏的 + 所有在做的单打到止损会亏的，合计不超过它（= 每日熔断线
+                            #   trade_guard.DAILY_LOSS_LIMIT）；超了新单缩小，剩得太少就不做
 MAX_TRADE_MARGIN = 200.0    # r3.7：单笔保证金上限（防极窄止损算出过大的仓位）；每标的 150、每单固定 100/50 不再限制
 RISK_REF_FACTOR = 0.5       # r3.7：档位系数 0.5（确认单）对应 RISK_PER_TRADE_PCT，其他档位按系数比例折算（审查修正：不跟着
                             #   RULES_MARGIN_FACTOR 变）
@@ -90,7 +92,7 @@ MIN_RISK_PCT = 0.003
 # 2026-11-29 审查新增的开关与记录：
 ALLOW_HEDGE = False  # False：已有反向仓位时 Tier 2a/2b 不开对冲仓，直接跳过（Tier 1 仍是先平反向仓再开）
 TIER2B_MODE = "shadow"  # "shadow" 只记录本来会下的单、不下单；回放验证期望为正后再改 "live"
-CONFIG_VERSION = "2026-11-30-r3.9"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
+CONFIG_VERSION = "2026-11-30-r3.10"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 TIER2B_SHADOW_LOG = BASE / "tier2b_shadow.jsonl"  # Tier 2b 影子单记录
 
@@ -1145,6 +1147,58 @@ def risk_margin(dec, is_long, factor, lev_mult=1.0, max_lever=None):
     return round(m, 4), lev, risk, abs(entry - stop) / entry
 
 
+def _num(x):
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    return v if math.isfinite(v) else None
+
+
+def _today_loss():
+    """今天系统单已经亏了多少（USDT，正数；赚了算 0）。查不到按 0（查不到时熔断检查本轮已经不开新仓）。"""
+    try:
+        pnl = trade_guard.daily_realized_pnl([s["inst"] for s in POOL])
+    except Exception:
+        return 0.0
+    return max(0.0, -float(pnl)) if pnl is not None else 0.0
+
+
+def _open_risk_usdt(all_pos):
+    """r3.10：系统所有在做的单打到止损（含成本）一共还会亏多少（USDT）。
+    系统仓按记录里的当前止损（挪到保本 / 锁利以后只剩成本）；还没成交的触发单、区间挂单按下单时记的风险；
+    对不上记录的系统仓、没记风险的挂单按一单确认单 / 区间单的风险算（宁多不少）。手动仓不算。"""
+    from pa_agent_bridge_live_soxl import DEFAULT_COST_LOSS_PCT
+    try:
+        st = json.loads(Path(getattr(trade_guard, "STATE_FILE", BASE / "trade_state.json")).read_text(encoding="utf-8"))
+        recs = st.get("positions") if isinstance(st, dict) else None
+        recs = recs if isinstance(recs, dict) else {}
+    except Exception:
+        recs = {}
+    full = risk_usdt_for(RISK_REF_FACTOR)
+    total = 0.0
+    for p in all_pos or []:
+        inst = p.get("inst")
+        if not inst or _owner(inst, p) == "manual":
+            continue
+        sym = next((s for s in POOL if s["inst"] == inst), None)
+        rec = recs.get(f"{inst}|{p.get('posSide')}") or {}
+        ct, sl = _num((sym or {}).get("ct_val")), _num(rec.get("sl"))
+        entry = _num(p.get("avgPx")) or _num(rec.get("entry"))
+        if not (ct and sl and entry and p.get("pos")):
+            total += full
+            continue
+        adverse = (entry - sl) if p.get("posSide") == "long" else (sl - entry)
+        total += float(p["pos"]) * ct * (max(adverse, 0.0) + DEFAULT_COST_LOSS_PCT * entry)
+    for v in _load_pending().values():
+        if v.get("algo_id"):
+            total += _num(v.get("risk")) or full
+    for v in _load_range().values():
+        for o in (v.get("orders") or {}).values():
+            total += _num(o.get("risk")) or risk_usdt_for(RANGE_MARGIN_FACTOR)
+    return round(total, 4)
+
+
 def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
                        force_market=False, allow_same_dir_residual=False,
                        trigger_entry=False, reserved_margin=0.0, range_entry=False, risk_factor=None):
@@ -1264,6 +1318,19 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
     used_total = _system_used_margin(all_pos)   # r3.3：手动仓不算
     # r2.9：还没触发的条件触发单将来会占用保证金，一起算进总额度，几张同时成交也不会超额
     max_margin = None
+    risk_send = rm[2] if rm else None
+    if rm:   # r3.10：当天已亏 + 所有在做的单打止损会亏的 + 这单，不超过 MAX_DAY_RISK_USDT（超了这单缩小）
+        lost, open_r = _today_loss(), _open_risk_usdt(all_pos)
+        day_room = MAX_DAY_RISK_USDT - lost - open_r
+        if day_room < min(rm[2], 1.0):
+            log(f"[{inst}] {tier}：今天已亏 {lost:.2f} + 在做的单打止损会亏 {open_r:.2f}，已到每天上限 "
+                f"{MAX_DAY_RISK_USDT:g}，跳过。")
+            return
+        if day_room < rm[2]:
+            log(f"[{inst}] {tier}：今天已亏 {lost:.2f} + 在做的单打止损会亏 {open_r:.2f}，离每天上限 {MAX_DAY_RISK_USDT:g} "
+                f"只剩 {day_room:.2f}：这单打到止损最多亏 {rm[2]:.2f} → {day_room:.2f}。")
+            risk_send = round(day_room, 4)
+            new_margin = long_margin = short_margin = round(new_margin * day_room / rm[2], 4)
     if rm:   # r3.7：按风险定仓的单，桥接算出的保证金不超过单笔上限、总额度剩余、可用余额（剩得少就缩小，不整单放弃）
         avail = usdt_avail()
         max_margin = round(min(MAX_TRADE_MARGIN, MAX_TOTAL_MARGIN - used_total - reserved_margin, avail * 0.95), 4)
@@ -1300,7 +1367,7 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
     if sym.get("max_lever"):   # r3.8：交易所这个合约的最大杠杆（候选池的合约信息）
         cmd += ["--max-lever", str(int(sym["max_lever"]))]
     if rm:   # r3.7 审查修正：张数由桥接按它自己的价格和杠杆算
-        cmd += ["--risk-usdt", str(round(rm[2], 6)), "--max-margin", str(max_margin),
+        cmd += ["--risk-usdt", str(round(risk_send, 6)), "--max-margin", str(max_margin),
                 "--min-risk-pct", str(MIN_RISK_PCT)]
     if range_entry:
         cmd.append("--range-entry")           # r3.0：区间单（只做挂单 + 附带止损），不等成交
@@ -1338,7 +1405,7 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
         "confidence": dec.get("trade_confidence"),
         "margin": new_margin,
         "risk_usdt": risk_real,                          # r3.7：桥接按实际张数算的打到止损约亏多少（含成本）
-        "risk_target": round(rm[2], 4) if rm else None,   # r3.7：这一档能亏的钱
+        "risk_target": round(risk_send, 4) if rm else None,   # r3.7：这一档能亏的钱（r3.10：按每天上限缩过的）
         "max_margin": max_margin,
         "lev_mult": round(lev_mult, 3),
         "bridge_rc": r.returncode,
@@ -1348,6 +1415,7 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
     })
     try:
         r.new_margin = new_margin   # r3.7：这一单实际用的保证金（未触发的触发单 / 区间挂单占额度要用）
+        r.risk_usdt = risk_real or risk_send   # r3.10：这一单打到止损会亏多少（挂单记下来，算在做的单的风险）
     except Exception:
         pass
     return r
@@ -1762,6 +1830,8 @@ def place_rule_trigger(sym, st, reserved=0.0):
     mz = re.search(r'"sz": ([0-9.eE+-]+)', r.stdout or "")
     if m and mz:
         st["sz"] = float(mz.group(1))   # r3.2 审查修正：记下计划张数，成交时核对
+    if m and getattr(r, "risk_usdt", None):
+        st["risk"] = round(float(r.risk_usdt), 4)   # r3.10：没触发前也算在“在做的单”的风险里
     margin = getattr(r, "new_margin", None) or (sym["long_margin"] if st["side"] == "long" else sym["short_margin"]) * factor
     return (m.group(1) if m else None), (margin if m else 0.0)
 
@@ -2404,6 +2474,8 @@ def place_range_order(sym, plan, reserved=0.0):
     if r is None:
         return None, 0.0
     m = re.search(r"RANGE_ORD_ID=(\S+)", r.stdout or "")
+    if m and getattr(r, "risk_usdt", None):
+        plan["risk_usdt"] = round(float(r.risk_usdt), 4)   # r3.10：调用方记进区间挂单，算在做的单的风险
     margin = getattr(r, "new_margin", None) or (lm if plan["order_direction"] == "做多" else sm)
     return (m.group(1) if m else None), (margin if m else 0.0)
 
@@ -2594,7 +2666,7 @@ def _place_range_sides(sym, st, plans, rng, state, now):
         if oid:
             st["orders"][side] = {"ord_id": oid, "px": plan["entry_price"], "sl": plan["stop_loss_price"],
                                   "tp1": plan["take_profit_price"], "tp2": plan.get("take_profit_price_2"),
-                                  "margin": margin, "placed": round(now, 1)}
+                                  "margin": margin, "risk": plan.get("risk_usdt"), "placed": round(now, 1)}
             _save_range(state)
             log(f"[{inst}] [区间] 已挂{_SIDE_CN[side]}单 {oid} @ {plan['entry_price']}（只做挂单，附带止损 "
                 f"{plan['stop_loss_price']}；TP1 {plan['take_profit_price']}，TP2 {plan.get('take_profit_price_2')}）")

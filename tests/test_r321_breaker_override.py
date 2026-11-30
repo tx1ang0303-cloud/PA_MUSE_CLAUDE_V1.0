@@ -26,7 +26,7 @@ def _day(n=0):
 def test_override_only_for_today(monkeypatch, tg, tmp_path):
     logs = []
     f = tmp_path / "breaker_override.json"
-    monkeypatch.setattr(tg, "daily_realized_pnl", lambda insts: -75.0)
+    monkeypatch.setattr(tg, "daily_realized_pnl", lambda insts: -95.0)   # r3.10：熔断 90
     assert tg.breaker_status(["X"], logs.append) == "tripped"
     f.write_text(json.dumps({"date": _day(), "approved_message": "取消今日熔断"}), encoding="utf-8")
     assert tg.breaker_status(["X"], logs.append) == "ok" and "取消了今天的熔断限制" in logs[-1]
@@ -35,7 +35,7 @@ def test_override_only_for_today(monkeypatch, tg, tmp_path):
     monkeypatch.setattr(tg, "daily_realized_pnl", lambda insts: None)
     f.write_text(json.dumps({"date": _day()}), encoding="utf-8")
     assert tg.breaker_status(["X"], logs.append) == "unknown"
-    assert tg.DAILY_LOSS_LIMIT == 60.0
+    assert tg.DAILY_LOSS_LIMIT == 90.0   # r3.10 A 档
 
 
 def test_repo_override_file_format():
