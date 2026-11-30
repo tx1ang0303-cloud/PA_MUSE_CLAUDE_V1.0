@@ -57,6 +57,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import math
 import subprocess
 import sys
@@ -65,6 +66,14 @@ from pathlib import Path
 
 BASE = Path("/home/hatch/workspace/okx-demo-setup")
 STATE_FILE = BASE / "trade_state.json"
+
+
+def _write_state_atomic(state: dict):
+    # 原子写（r3.15）：先写临时文件再 os.replace，进程在写一半时被杀（PA 超时 kill / 部署 / OOM）不会留下半个 JSON，
+    # 否则下一轮 load_state 读成 {}，已成交仓的 plans / positions 全丢、保护单与止损失管。pid 后缀避免并发写撞车。
+    tmp = STATE_FILE.with_name(STATE_FILE.name + f".tmp{os.getpid()}")
+    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, STATE_FILE)
 # 杠杆上限/下限；每单实际杠杆按止损距离和信心动态定（见 dynamic_leverage）
 LONG_MAX_LEVER, LONG_MIN_LEVER = 50, 3  # 用户 2026-11-28 20:42：最大放宽到 50x（SOXL/MSTR 的 OKX 上限正好 50x，BTC/ETH 100x）
 SHORT_MAX_LEVER, SHORT_MIN_LEVER = 50, 2
@@ -700,8 +709,7 @@ def record_protection(detail: dict):
         "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
     state["positions"] = positions
-    STATE_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2),
-                          encoding="utf-8")
+    _write_state_atomic(state)
 
 
 # ── 条件触发单入场（2026-11-29 r2.9，用户测试确认 CLI 支持）──────────────────────────────
@@ -815,8 +823,7 @@ def record_plan(detail: dict):
         "placed_at": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
     state["plans"] = plans
-    STATE_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2),
-                          encoding="utf-8")
+    _write_state_atomic(state)
 
 
 def main():

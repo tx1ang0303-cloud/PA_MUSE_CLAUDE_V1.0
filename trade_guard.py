@@ -146,8 +146,11 @@ def load_state() -> dict:
 
 
 def save_state(state: dict):
-    STATE_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2),
-                          encoding="utf-8")
+    # 原子写（r3.15）：先写临时文件再 os.replace，进程在写一半时被杀不会留下半个 JSON 让 load_state 读成 {}、
+    # 把 positions / manual_guard 记录清空导致保护单与兜底止损失管。pid 后缀避免和 manual_guard 并发写撞车。
+    tmp = STATE_FILE.with_name(STATE_FILE.name + f".tmp{os.getpid()}")
+    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, STATE_FILE)
 
 
 def cancel_stale_orders(inst_id: str, log, keep_ids=None) -> list[str]:
@@ -1489,6 +1492,19 @@ def protect_manual_positions(inst_id: str, log, tick_sz: float | None = None):
         state["manual_guard"] = guard
         save_state(state)
 
+_HIST_LIMIT = 100   # OKX positions-history 单次返回上限（全账户、按 uTime 新→旧）
+
+
+def _window_truncated(rows, cutoff_ms: float) -> bool:
+    """这一屏平仓记录是否不足以覆盖 [cutoff_ms, 现在]：取满 _HIST_LIMIT 条、且最旧一条仍在 cutoff 之后，
+    就说明 cutoff 到现在的平仓笔数超过一屏、更早的被截断了。r3.15：候选池扩到 24 + TP 三段分批 + 区间两腿
+    + 用户手动单后，繁忙日很容易超 100 条；截断时宁可按“查不到”保守处理（熔断停新仓 / 暂停该标的），
+    绝不拿残缺的一屏算熔断线和连亏冷却——否则已亏很多却只看见一部分，熔断失明。"""
+    if not rows or len(rows) < _HIST_LIMIT:
+        return False
+    return min((_f(r.get("uTime")) or 0) for r in rows) >= cutoff_ms
+
+
 def daily_realized_pnl(inst_ids: list[str]) -> float | None:
     """今天（北京时间 00:00 起）系统自己开的已平仓位的已实现盈亏之和（USDT）。OKX positions-history 的 realizedPnl
     = pnl + fee + fundingFee + liqPenalty + settledPnl，即净额（手续费 / 资金费 / 强平罚金都已扣）——别再另外减一次 fee。
@@ -1500,8 +1516,10 @@ def daily_realized_pnl(inst_ids: list[str]) -> float | None:
     start_ms = start.timestamp() * 1000
     total = manual = 0.0
     rows = _ok_rows(_okx_json("account", "positions-history",
-                              "--instType", "SWAP", "--limit", "100"))
+                              "--instType", "SWAP", "--limit", str(_HIST_LIMIT)))
     if rows is None:
+        return None
+    if _window_truncated(rows, start_ms):   # r3.15：当日平仓笔数超过一屏，这一屏算不全，按“查不到”保守处理
         return None
     state = load_state()
     for row in rows:
@@ -1526,7 +1544,7 @@ def _recent_history_rows(max_age_s: float = 30.0):
     now = time.time()
     if _HIST_CACHE["rows"] is not None and now - _HIST_CACHE["ts"] < max_age_s:
         return _HIST_CACHE["rows"]
-    rows = _ok_rows(_okx_json("account", "positions-history", "--instType", "SWAP", "--limit", "100"))
+    rows = _ok_rows(_okx_json("account", "positions-history", "--instType", "SWAP", "--limit", str(_HIST_LIMIT)))
     if rows is not None:
         _HIST_CACHE.update(ts=now, rows=rows)
     return rows
@@ -1542,6 +1560,8 @@ def recent_losing_closes(inst_id: str, hours: int = 2) -> int | None:
     n = 0
     rows = _recent_history_rows()
     if rows is None:
+        return None
+    if _window_truncated(rows, start_ms):   # r3.15：最近 2h 平仓笔数超过一屏，看不全，按“查不到”保守暂停该标的
         return None
     for row in rows:
         if row.get("instId") != inst_id:
@@ -1573,7 +1593,7 @@ def breaker_status(inst_ids: list[str], log) -> str:
     \"unknown\" 查不到平仓记录，保守处理本轮不开新仓（绝不能当成没亏过）；\"ok\" 正常。"""
     pnl = daily_realized_pnl(inst_ids)
     if pnl is None:
-        log("熔断检查失败（查不到平仓记录），保守处理：本轮不开新仓。")
+        log("熔断检查失败（查不到平仓记录，或当日平仓笔数超过一屏 100 条），保守处理：本轮不开新仓。")
         return "unknown"
     log(f"今日已实现盈亏（只算系统的单）{pnl:+.2f} USDT（熔断线 -{DAILY_LOSS_LIMIT:.0f}；"
         f"手动单 {_LAST_MANUAL_PNL[0]:+.2f} 不算）")
