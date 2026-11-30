@@ -287,9 +287,9 @@ def test_guards_let_range_orders_reverse_but_keep_the_cap(monkeypatch, rsb):
     assert "--force-market" not in calls[0] and "--recompute-protection" not in calls[0]
     row = json.loads((rsb / "trade_journal.jsonl").read_text(encoding="utf-8").splitlines()[-1])
     assert row["entry_mode"] == "range" and row["tier"] == "股-区间"
-    # 总额度照样算：已用 25 + 还没成交的挂单 270 + 新增 12.5 > 300
+    # 总额度照样算：已用 25 + 还没成交的挂单 470 + 新增 12.5 > 500（r3.3 总额度 500）
     assert cycle.guards_and_execute(soxl, dec, rsb / "d.json", 25.0, 12.5, "股-区间", range_entry=True,
-                                    reserved_margin=270.0) is None
+                                    reserved_margin=470.0) is None
     assert len(calls) == 1
 
 
