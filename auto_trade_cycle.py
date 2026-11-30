@@ -35,7 +35,7 @@
   执行：限价单等回踩（市价单曾因成交价偏离计划价毁掉盈亏比而撤回）；
     桥接下单前核对实时价偏离 <= 2%，主单未成交不挂 OCO；杠杆由桥接 dynamic_leverage 按止损距离、
     信心与本脚本的趋势×波动倍数决定
-  风控：每单保证金见 POOL（多/空），单标的上限 cap，总额度 MAX_TOTAL_MARGIN；
+  风控：r3.7 起规则单 / 区间单按风险定仓（RISK_PER_TRADE_PCT，单笔 MAX_TRADE_MARGIN），总额度 MAX_TOTAL_MARGIN；
     入场到止损 < MIN_RISK_PCT 不做；2 小时内 2 次亏损平仓暂停该标的；每日熔断阈值见 trade_guard
   防护（每轮先跑，见 trade_guard）：撤过期/偏离挂单、保护单对账、保本、时间止损、裸仓补保护单
   记录：每次调用桥接下单写 trade_journal.jsonl（带 CONFIG_VERSION 与 Tier；r2.3 起带 epoch，
@@ -43,6 +43,7 @@
 本脚本不打印、不保存任何 API Key / Secret / Passphrase。
 """
 import json
+import math
 import os
 import re
 import shutil
@@ -59,6 +60,9 @@ LOG = BASE / "auto_trade.log"
 RISK_PER_TRADE_PCT = 0.01   # r3.7（用户 2026-11-30“总仓位不变的情况下，你可以动态调整每个标的的购买量，不再限制”，选 1%）：
 #   确认单每单打到结构止损最多亏总额度的 1%（5 USDT）；提前 / 15m / 区间 / 休市股票按档位系数折半，试仓四分之一，周线参考再减
 MAX_TRADE_MARGIN = 200.0    # r3.7：单笔保证金上限（防极窄止损算出过大的仓位）；每标的 150、每单固定 100/50 不再限制
+RISK_REF_FACTOR = 0.5       # r3.7：档位系数 0.5（确认单）对应 RISK_PER_TRADE_PCT，其他档位按系数比例折算（审查修正：不跟着
+                            #   RULES_MARGIN_FACTOR 变）
+RISK_MIN_MARGIN = 5.0       # r3.7：额度只剩一点时，剩余可用的保证金低于它（也低于这单本来要的）就不做
 MAX_TOTAL_MARGIN = 500.0  # r3.3（用户 2026-11-30“我总共给你500的额度”，选“交易总额度 500 USDT”，单笔大小不变）：300→500；用户的手动仓不占这个额度（原 2026-11-29 定 200→300）
 # 2026-11-29 审查：PA 信心改为统一标尺（最高 80，四项核心条件全满足的强信号 60–80）。
 # 旧标尺被提示词锚在 25–59，所以 11-28 10:11 从 60 降到 50；新标尺下 50–59 是「合格但有瑕疵」，
@@ -121,8 +125,8 @@ RULES_TIMEOUT_SEC = 240
 # 规则单上线（r2.6）：突破单 = 价格突破 K1 高点 + 1 跳（做空：跌破 K1 低点 − 1 跳）才进场。
 # 交易所的条件触发单还没接入，由周期每 5 分钟检查：已触发、且离入场价不超过 RULES_MAX_CHASE_R 倍风险，
 # 就按市价进场（桥接 --force-market，止损/止盈按规则价位挂）；超过有效期没触发、或先打到止损位 → 作废。
-RULES_MARGIN_FACTOR = 0.5     # 确认单半仓起步（多 50 / 空 25）；实盘攒够样本、扣费后为正再加（需用户批准，测试锁着）
-RULES_EARLY_MARGIN_FACTOR = 0.25   # 提前单（r2.7）：确认单的一半（多 25 / 空 12.5）
+RULES_MARGIN_FACTOR = 0.5     # 确认单（r3.7 起按风险定仓：系数 RISK_REF_FACTOR 对应 RISK_PER_TRADE_PCT，其他档按系数比例）
+RULES_EARLY_MARGIN_FACTOR = 0.25   # 提前单（r2.7）：确认单的一半
 RULES_FAST_MARGIN_FACTOR = 0.25    # 币 15m 独立单（r2.8）：止损窄、手续费占比高，仓位同提前单
 RULES_TRIAL_MARGIN_FACTOR = 0.125  # r3.5 试仓（用户 2026-11-30“有允许小幅度试仓吗”“做成3.5”）：确认单的四分之一
 RULES_TRIGGER_MINUTES = 30    # 15m 信号棒（币的提前单、股票的确认单）的有效期：两根 15m K 线
@@ -140,7 +144,7 @@ RULES_USE_TRIGGER_ORDERS = True
 # 多单止盈和空单开仓一起成交，就是用户的“空单成交就平掉多单”，往复。离正股盘前开始 60 分钟起不挂新单、
 # 撤掉没成交的；最后 15 分钟平掉区间仓。美股正式时段照旧只跑股票顺势系统。
 RANGE_ENABLED = True
-RANGE_MARGIN_FACTOR = 0.25          # 四分之一仓起步（多 25 / 空 12.5），同提前单
+RANGE_MARGIN_FACTOR = 0.25          # 确认单的一半，同提前单
 RANGE_MAX_SYMBOLS = 3               # 同时最多 3 个标的在做区间
 RANGE_NO_NEW_BEFORE_MIN = 60        # 离正股开始交易（盘前 04:00）不到 60 分钟：不挂新单，撤掉没成交的
 RANGE_FLAT_BEFORE_MIN = 15          # 不到 15 分钟：平掉区间仓（正股一开始交易，价格会向正股靠拢）
@@ -977,30 +981,30 @@ def build_tier2b_plan(sym, stage1, s2dec, live_px):
                  f"止损 {sl_r} TP1 {tp1} TP2 {tp2}（风险 {round(risk, 4)}）")
 
 
-def risk_margin(dec, is_long, factor, lev_mult=1.0, entry_px=None):
-    """r3.7 按风险定仓位：(保证金, 杠杆, 能亏的钱, 止损距离)。能亏的钱 = 总额度 × RISK_PER_TRADE_PCT × 档位系数 / 确认单系数；
-    保证金 = 能亏的钱 ÷ (杠杆 × 止损距离)，不超过 MAX_TRADE_MARGIN。杠杆和桥接下单时一样算（同一套档位、强平距离保护）。
-    entry_px：市价执行时的现价（桥接按现价到止损算杠杆和张数，这里也按现价算）；在止损错的一侧时不用。
-    算不出返回 None。"""
-    from pa_agent_bridge_live_soxl import dynamic_leverage
+def risk_usdt_for(factor):
+    """r3.7：这一档打到止损（含成本）最多亏多少 USDT = 总额度 × RISK_PER_TRADE_PCT × 档位系数 / RISK_REF_FACTOR。"""
+    return MAX_TOTAL_MARGIN * RISK_PER_TRADE_PCT * float(factor) / RISK_REF_FACTOR
+
+
+def risk_margin(dec, is_long, factor, lev_mult=1.0):
+    """r3.7 按风险定仓位的估算（按计划价）：(保证金, 杠杆, 能亏的钱, 止损距离)。保证金 = 能亏的钱 ÷ (杠杆 × (止损距离 +
+    亏损侧成本))，不超过 MAX_TRADE_MARGIN；公式和杠杆都用桥接的（risk_sized_margin、dynamic_leverage）。
+    实际下单时桥接按它自己的价格和杠杆重算（审查修正），这里的数只用来记日志、估占用。算不出返回 None。"""
+    from pa_agent_bridge_live_soxl import cost_loss_of, dynamic_leverage, risk_sized_margin
     try:
-        entry, stop = float(dec.get("entry_price")), float(dec.get("stop_loss_price"))
+        entry, stop, f = float(dec.get("entry_price")), float(dec.get("stop_loss_price")), float(factor)
     except (TypeError, ValueError):
         return None
-    try:
-        px = float(entry_px) if entry_px else None
-    except (TypeError, ValueError):
-        px = None
-    if px and ((px > stop) if is_long else (px < stop)):
-        entry = px
-    dist = abs(entry - stop) / entry if entry else 0.0
-    if dist <= 0:
+    if not all(math.isfinite(x) for x in (entry, stop, f)) or entry <= 0 or f <= 0:
+        return None
+    if (stop >= entry) if is_long else (stop <= entry):
         return None
     lev = int(dynamic_leverage(is_long, entry, stop, dec.get("trade_confidence"), mult=lev_mult))
-    risk = MAX_TOTAL_MARGIN * RISK_PER_TRADE_PCT * (float(factor) / RULES_MARGIN_FACTOR)
-    if lev <= 0 or risk <= 0:
+    risk = risk_usdt_for(f)
+    m = risk_sized_margin(is_long, entry, entry, stop, lev, risk, MAX_TRADE_MARGIN, cost_loss_of(dec))
+    if not m or m <= 0:
         return None
-    return round(min(risk / (lev * dist), MAX_TRADE_MARGIN), 4), lev, risk, dist
+    return round(m, 4), lev, risk, abs(entry - stop) / entry
 
 
 def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
@@ -1034,19 +1038,13 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
         log(f"[{inst}] {tier}：杠杆倍数计算失败 {e}，用 1.0。")
     rm = None
     if risk_factor is not None:   # r3.7 按风险定仓位（规则单、区间单）
-        px = None
-        if force_market and not trigger_entry and not range_entry:
-            try:
-                px = trade_guard.live_price(inst)   # 市价执行：桥接按现价到止损算，这里也按现价
-            except Exception:
-                px = None
-        rm = risk_margin(dec, is_long, risk_factor, lev_mult, entry_px=px)
+        rm = risk_margin(dec, is_long, risk_factor, lev_mult)
         if not rm or rm[0] <= 0:
             log(f"[{inst}] {tier}：按风险算不出仓位（止损距离或杠杆取不到），跳过。")
             return
-        long_margin = short_margin = new_margin = rm[0]
-        log(f"[{inst}] {tier}：按风险定仓——止损 {rm[3]:.2%}、杠杆约 {rm[1]} 倍，打到止损最多亏 {rm[2]:.2f} USDT"
-            f" → 保证金 {rm[0]:.2f}" + ("（单笔上限）" if rm[0] >= MAX_TRADE_MARGIN else ""))
+        long_margin = short_margin = new_margin = rm[0]   # 按计划价估的；实际由桥接按它自己的价格和杠杆算
+        log(f"[{inst}] {tier}：按风险定仓——打到止损最多亏 {rm[2]:.2f} USDT（含成本）；按计划价：止损 {rm[3]:.2%}、"
+            f"杠杆约 {rm[1]} 倍、保证金约 {rm[0]:.2f}" + ("（单笔上限）" if rm[0] >= MAX_TRADE_MARGIN else ""))
     pos = positions(inst)
     if pos is None:
         log(f"[{inst}] {tier}：查仓位失败（OKX 查询异常），为防重复加仓，本轮跳过。")
@@ -1127,15 +1125,28 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
         return
     used_total = _system_used_margin(all_pos)   # r3.3：手动仓不算
     # r2.9：还没触发的条件触发单将来会占用保证金，一起算进总额度，几张同时成交也不会超额
-    if used_total + reserved_margin + new_margin > MAX_TOTAL_MARGIN:
+    max_margin = None
+    if rm:   # r3.7：按风险定仓的单，桥接算出的保证金不超过单笔上限、总额度剩余、可用余额（剩得少就缩小，不整单放弃）
+        avail = usdt_avail()
+        max_margin = round(min(MAX_TRADE_MARGIN, MAX_TOTAL_MARGIN - used_total - reserved_margin, avail * 0.95), 4)
+        if max_margin < min(new_margin, RISK_MIN_MARGIN):
+            log(f"[{inst}] {tier}：额度不够（总额度 {MAX_TOTAL_MARGIN}，已有 {used_total}"
+                + (f" + 未触发的单 {reserved_margin}" if reserved_margin else "")
+                + f"；可用 USDT {avail}），这单约要 {new_margin:.2f}，跳过。")
+            return
+        if max_margin < new_margin:
+            log(f"[{inst}] {tier}：额度只剩 {max_margin:.2f}，这单按它缩小（打到止损少亏）。")
+            new_margin = max_margin
+    elif used_total + reserved_margin + new_margin > MAX_TOTAL_MARGIN:
         log(f"[{inst}] {tier}：将超总额度 {MAX_TOTAL_MARGIN} 上限（全部已有 {used_total}"
             + (f" + 未触发的触发单 {reserved_margin}" if reserved_margin else "")
             + f" + 新增 {new_margin}），跳过。")
         return
-    avail = usdt_avail()
-    if avail < new_margin:
-        log(f"[{inst}] {tier}：交易账户可用 USDT {avail} 不足 {new_margin}，跳过。")
-        return
+    if not rm:
+        avail = usdt_avail()
+        if avail < new_margin:
+            log(f"[{inst}] {tier}：交易账户可用 USDT {avail} 不足 {new_margin}，跳过。")
+            return
     log(f"[{inst}] {tier}：护栏通过：本标的已用 {used_sym}，全部已用 {used_total}，"
         f"可用 {avail}，本次新增 {new_margin}。执行桥接。")
     min_conf = TIER2_MIN_CONFIDENCE if tier != "Tier 1" else MIN_CONFIDENCE
@@ -1148,6 +1159,9 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
            "--short-margin", str(short_margin),
            "--lev-mult", str(lev_mult),
            "--execute", "--confirm-live"]
+    if rm:   # r3.7 审查修正：张数由桥接按它自己的价格和杠杆算
+        cmd += ["--risk-usdt", str(round(rm[2], 6)), "--max-margin", str(max_margin),
+                "--min-risk-pct", str(MIN_RISK_PCT)]
     if range_entry:
         cmd.append("--range-entry")           # r3.0：区间单（只做挂单 + 附带止损），不等成交
     elif trigger_entry and not is_hedge:
@@ -1159,6 +1173,12 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
     r = run(cmd, timeout=300)
     log(f"[{inst}] {tier} 桥接执行输出：\n" + r.stdout[-2000:]
         + (("\nSTDERR: " + r.stderr[-1000:]) if r.stderr else ""))
+    risk_real = None
+    if rm:   # r3.7：桥接实际用的保证金、打到止损约亏多少；取不到按上限记（占额度宁多不少）
+        mm = re.search(r'"margin_usdt": ([0-9.eE+-]+)', r.stdout or "")
+        mr = re.search(r'"risk_usdt": ([0-9.eE+-]+)', r.stdout or "")
+        new_margin = float(mm.group(1)) if mm else max_margin
+        risk_real = float(mr.group(1)) if mr else None
     # 执行意图记录（2026-11-29 审查）：每次真正调用桥接下单记一行，带配置版本和 Tier；
     # 事后与 OKX 成交记录按时间/标的/方向对上，就能按版本、按 Tier 统计盈亏。
     _append_jsonl(TRADE_JOURNAL, {
@@ -1177,7 +1197,9 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
         "stages": dec.get("stop_stages") or [],
         "confidence": dec.get("trade_confidence"),
         "margin": new_margin,
-        "risk_usdt": round(rm[2], 4) if rm else None,   # r3.7：打到止损最多亏多少（按风险定仓的单）
+        "risk_usdt": risk_real,                          # r3.7：桥接按实际张数算的打到止损约亏多少（含成本）
+        "risk_target": round(rm[2], 4) if rm else None,   # r3.7：这一档能亏的钱
+        "max_margin": max_margin,
         "lev_mult": round(lev_mult, 3),
         "bridge_rc": r.returncode,
         "bridge_tail": (r.stdout or "")[-300:],
@@ -1536,7 +1558,8 @@ def _rule_order_context(sym, st, order_type):
            "entry_price": st["entry"], "stop_loss_price": st["stop"],
            "take_profit_price": st["tp1"], "take_profit_price_2": st["tp2"],
            "take_profit_price_3": st.get("tp3"), "stop_stages": st.get("stages") or [],   # r3.2 分段
-           "trade_confidence": st.get("confidence") or 60, "estimated_win_rate": st.get("win")}
+           "trade_confidence": st.get("confidence") or 60, "estimated_win_rate": st.get("win"),
+           "cost_loss_pct": st.get("cost_loss_pct")}   # r3.7：按风险定仓把亏损侧成本算进去
     dec_path = BASE / f"headless_out_{sym['symbol'].lower()}_rules" / "decision_summary.json"
     try:
         dec_path.parent.mkdir(parents=True, exist_ok=True)
@@ -2211,7 +2234,8 @@ def _range_decision_file(sym, plan):
            "entry_price": plan["entry_price"], "stop_loss_price": plan["stop_loss_price"],
            "take_profit_price": plan["take_profit_price"], "take_profit_price_2": plan.get("take_profit_price_2"),
            "take_profit_price_3": plan.get("take_profit_price_3"), "stop_stages": plan.get("stop_stages") or [],
-           "trade_confidence": plan.get("trade_confidence") or 60, "estimated_win_rate": plan.get("estimated_win_rate")}
+           "trade_confidence": plan.get("trade_confidence") or 60, "estimated_win_rate": plan.get("estimated_win_rate"),
+           "cost_loss_pct": plan.get("cost_loss_pct")}   # r3.7
     dec_path = BASE / f"headless_out_{sym['symbol'].lower()}_range" / "decision_summary.json"
     try:
         dec_path.parent.mkdir(parents=True, exist_ok=True)

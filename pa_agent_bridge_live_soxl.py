@@ -269,6 +269,57 @@ def floor_lot(x: float, lot: float) -> float:
     return round(int(x / lot + 1e-9) * lot, 8)
 
 
+DEFAULT_COST_LOSS_PCT = 0.0012   # r3.7：计划里没带亏损侧成本时按 0.12%（突破单市价进出的手续费 + 滑点）
+
+
+def cost_loss_of(dec: dict) -> float:
+    """计划的亏损侧成本（占名义价值的比例）；没有或不合理时用 DEFAULT_COST_LOSS_PCT。"""
+    c = parse_float((dec or {}).get("cost_loss_pct"))
+    return c if (c is not None and 0 <= c <= 0.01) else DEFAULT_COST_LOSS_PCT
+
+
+def risk_sized_margin(is_long: bool, plan_entry, eff_entry, sl, lever, risk_usdt, max_margin=None,
+                      cost_pct=None) -> float:
+    """r3.7 按风险定仓（用户 2026-11-30“1%，批准r3.7”）：保证金 = 能亏的钱 ÷ (杠杆 × (止损距离 + 亏损侧成本))，
+    不超过 max_margin。审查修正：在桥接里按实际下单用的价格和杠杆算（周期和桥接各取一次现价、正好落在杠杆分档两边时
+    仓位会差好几倍）；止损距离按计划入场价和实际入场价里离止损远的那个算——追高时按实际价算，打到止损照样只亏
+    risk_usdt；市价回落到计划价和止损之间时不放大仓位。算不出返回 0。"""
+    try:
+        pe, ee, s, r, lev = float(plan_entry), float(eff_entry), float(sl), float(risk_usdt), int(lever)
+    except (TypeError, ValueError):
+        return 0.0
+    if not all(math.isfinite(x) for x in (pe, ee, s, r)) or lev <= 0 or r <= 0 or pe <= 0 or ee <= 0:
+        return 0.0
+    ref = max(pe, ee) if is_long else min(pe, ee)
+    if (ref <= s) if is_long else (ref >= s):
+        return 0.0
+    cost = cost_pct if (cost_pct is not None and 0 <= cost_pct <= 0.01) else DEFAULT_COST_LOSS_PCT
+    margin = r / (lev * (abs(ref - s) / ref + cost))
+    if max_margin is not None:
+        try:
+            margin = min(margin, max(float(max_margin), 0.0))
+        except (TypeError, ValueError):
+            pass
+    return round(max(margin, 0.0), 6)
+
+
+def too_close_to_stop(entry, sl, min_risk_pct) -> bool:
+    """r3.7 审查修正：市价执行时现价离止损不到 min_risk_pct 就不追（几乎必然打止损，只剩手续费）。算不出按太近处理。"""
+    try:
+        e, s, m = float(entry), float(sl), float(min_risk_pct)
+        return abs(e - s) / e < m
+    except (TypeError, ValueError, ZeroDivisionError):
+        return True
+
+
+def loss_at_stop(sz: float, ct_val: float, entry: float, sl: float, cost_pct: float) -> float:
+    """这笔仓打到止损（含亏损侧成本）大约亏多少 USDT。"""
+    try:
+        return round(float(sz) * float(ct_val) * (abs(float(entry) - float(sl)) + float(cost_pct) * float(entry)), 4)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def size_from_margin(margin_usdt: float, lever: int, price: float,
                      ct_val: float, lot_sz: float) -> float:
     """保证金 -> 张数：张数 = 保证金×杠杆 / 价格 / 每张合约面值，向下取到 lot 倍数。"""
@@ -545,7 +596,8 @@ def build_commands(dec: dict, inst_id: str, long_margin: float,
                    tick_sz: float = 0.01, force_market: bool = False,
                    live_px: float | None = None,
                    recompute_protection: bool = False,
-                   lev_mult: float = 1.0):
+                   lev_mult: float = 1.0, risk_usdt: float | None = None,
+                   max_margin: float | None = None):
     entry = round_tick(parse_float(dec.get("entry_price")), tick_sz)
     is_long = dec.get("order_direction") in ("做多", "long")
     sl = round_tick(parse_float(dec.get("stop_loss_price")), tick_sz)
@@ -582,6 +634,9 @@ def build_commands(dec: dict, inst_id: str, long_margin: float,
     lever = dynamic_leverage(is_long, eff_entry, sl, dec.get("trade_confidence"),
                              mult=lev_mult)
     margin = long_margin if is_long else short_margin
+    cost = cost_loss_of(dec)
+    if risk_usdt:   # r3.7 按风险定仓：按这里实际用的价格和杠杆算
+        margin = risk_sized_margin(is_long, entry, eff_entry, sl, int(lever), risk_usdt, max_margin, cost)
     sz = size_from_margin(margin, int(lever), eff_entry, ct_val, lot_sz)
     side = "buy" if is_long else "sell"
     pos_side = "long" if is_long else "short"
@@ -599,6 +654,7 @@ def build_commands(dec: dict, inst_id: str, long_margin: float,
     cmds.append(cmd)
     return cmds, {"instId": inst_id, "side": side, "posSide": pos_side,
                   "lever": lever, "margin_usdt": margin, "sz": sz,
+                  "risk_usdt": loss_at_stop(sz, ct_val, eff_entry, sl, cost),   # r3.7：打到止损约亏多少（含成本）
                   "entry_price": eff_entry, "stop_loss_price": sl,
                   "take_profit_price": tp, "take_profit_price_2": tp2,
                   "take_profit_price_3": tp3 if tp2 else None, "stop_stages": stages,
@@ -770,6 +826,11 @@ def main():
     ap.add_argument("--lev-mult", type=float, default=1.0,
                     help="杠杆倍数（周期按趋势强弱×波动率算好传进来，默认 1.0；"
                          "只调倍数，不改档位和上限 50x）")
+    ap.add_argument("--risk-usdt", type=float, default=None,
+                    help="r3.7 按风险定仓：打到止损最多亏多少 USDT（含成本）；给了就不用 --long/short-margin")
+    ap.add_argument("--max-margin", type=float, default=None, help="r3.7：这一单最多用多少保证金（单笔上限、总额度剩余、可用余额）")
+    ap.add_argument("--min-risk-pct", type=float, default=None,
+                    help="r3.7：市价执行时现价离止损不到这个比例就不追")
     ap.add_argument("--execute", action="store_true")
     ap.add_argument("--confirm-live", action="store_true",
                     help="二次确认：真的要下实盘单")
@@ -829,8 +890,14 @@ def main():
                                   args.tick_sz, force_market=args.force_market,
                                   live_px=live_px,
                                   recompute_protection=args.recompute_protection,
-                                  lev_mult=args.lev_mult)
+                                  lev_mult=args.lev_mult, risk_usdt=args.risk_usdt,
+                                  max_margin=args.max_margin)
     print("决策详情：", json.dumps(detail, ensure_ascii=False), flush=True)
+    if (args.risk_usdt and args.min_risk_pct and args.force_market and not args.recompute_protection
+            and too_close_to_stop(detail["entry_price"], detail["stop_loss_price"], args.min_risk_pct)):
+        print(f"现价 {detail['entry_price']} 离止损 {detail['stop_loss_price']} 不到 {args.min_risk_pct:.2%}，"
+              "不追（r3.7 审查修正：几乎必然打止损，只剩手续费）。", flush=True)
+        return 0
     if detail["sz"] <= 0:
         print("算出的张数 <= 0（保证金相对价格太小），跳过，不下单。", flush=True)
         return 0
