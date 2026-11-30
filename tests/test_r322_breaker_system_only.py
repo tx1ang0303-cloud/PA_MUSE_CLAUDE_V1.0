@@ -48,8 +48,8 @@ def test_breaker_counts_only_system_positions(monkeypatch, tg):
     logs = []
     assert tg.breaker_status([INST, "TSLA-USDT-SWAP"], logs.append) == "ok"        # 手动亏 80 不触发熔断
     assert "手动单 -85.00 不算" in logs[0]
-    rows[0]["realizedPnl"] = "-50"
-    assert tg.breaker_status([INST, "TSLA-USDT-SWAP"], logs.append) == "tripped"   # 系统自己亏到 70：熔断
+    rows[0]["realizedPnl"] = "-80"
+    assert tg.breaker_status([INST, "TSLA-USDT-SWAP"], logs.append) == "tripped"   # 系统自己亏到 95：熔断（r3.10 线 90）
     assert len(tg.load_state()["owned_log"]) == 2
 
 

@@ -909,7 +909,7 @@ def test_breaker_status_and_only_a_real_trip_cancels_entries(monkeypatch, tmp_pa
     tg = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tg)
     monkeypatch.setattr(tg, "BREAKER_OVERRIDE_FILE", tmp_path / "no_override.json")   # r3.2.3：不读当天的熔断取消开关
-    for pnl, want in ((None, "unknown"), (-61.0, "tripped"), (-10.0, "ok")):
+    for pnl, want in ((None, "unknown"), (-91.0, "tripped"), (-10.0, "ok")):
         monkeypatch.setattr(tg, "daily_realized_pnl", lambda ids, v=pnl: v)
         assert tg.breaker_status([INST], lambda m: None) == want
         assert tg.breaker_tripped([INST], lambda m: None) is (want != "ok")

@@ -40,6 +40,7 @@ for _name in (
     "attach_missing_oco", "breaker_tripped", "recent_losing_closes", "position_owner", "mark_owned", "breaker_status", "mark_mixed", "is_system_order", "_ours_algo",
 ):
     setattr(_trade_guard_stub, _name, _not_stubbed(_name))
+_trade_guard_stub.daily_realized_pnl = lambda inst_ids: 0.0   # r3.10：周期测试默认今天系统单没亏（“每天上限”要用）
 sys.modules["trade_guard"] = _trade_guard_stub
 
 # 下面 4 个是独立检查脚本（模块顶层直接执行检查并 sys.exit），不是 pytest 测试，不收集：

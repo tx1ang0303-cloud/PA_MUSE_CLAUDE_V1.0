@@ -40,12 +40,13 @@ LOCKED_CYCLE = {
     "TIMEFRAME_STOCKS": "15m",
     "TIMEFRAME_CRYPTO": "15m",
 }
-LOCKED_GUARD = {"DAILY_LOSS_LIMIT": 60.0, "MANUAL_LIQ_GUARD_FRAC": 0.75,
+LOCKED_GUARD = {"DAILY_LOSS_LIMIT": 90.0,   # r3.10 A 档（用户“那就按A来先……4%？”）：60 → 90
+                 "MANUAL_LIQ_GUARD_FRAC": 0.75,
                 "MANUAL_BE_GAIN": 0.01, "MANUAL_LOCK_GAIN": 0.02, "MANUAL_LOCK_FRAC": 0.5, "MANUAL_BE_FEE": 0.001, "STALE_MINUTES": 120, "MAX_DEV": 0.02, "TIME_STOP_HOURS": 8}
 LOCKED_BRIDGE = {"FULL_LEVERAGE_MIN_CONFIDENCE": 101,
                  # r3.2（用户 2026-11-30 定“杠杆还是最高50倍，其他的倍数也适当加大”）：档位与强平距离保护
                  "LONG_LEV_TIERS": ((0.003, 50), (0.01, 25), (0.02, 15), (0.035, 10), (1.0, 5)),
-                 "SHORT_LEV_TIERS": ((0.003, 50), (0.01, 12), (0.02, 8), (0.035, 5), (1.0, 3)),
+                 "SHORT_LEV_TIERS": ((0.003, 50), (0.01, 25), (0.02, 15), (0.035, 10), (1.0, 5)),   # r3.10：同多单
                  "LIQ_STOP_MULTIPLE": 3, "LIQ_MMR_ALLOWANCE": 0.01}
 LOCKED_STOCKS = ["SOXL", "TQQQ", "NVDA", "TSLA", "PLTR", "MSTR", "COIN", "QQQ"]
 LOCKED_CRYPTO_FIXED = ("BTC", "ETH", "SOL")   # 防护的基础集合（r2.4 起分析按波动从币池轮换）
@@ -166,7 +167,8 @@ LOCKED_R30_ENGINE = {"RANGE_LOOKBACK": 100, "RANGE_MIN_TOUCHES": 2, "RANGE_EDGE_
 # 都只做一个方向”“以日线为主要，周线来参考”“k线都可以包含历史数据，所以都去拉到三年前”）
 LOCKED_R32_CYCLE = {"STOCK_CLOSED_MARGIN_FACTOR": 0.25,
                     # r3.7（用户 2026-11-30“总仓位不变的情况下，你可以动态调整每个标的的购买量，不再限制”“1%，批准r3.7”）
-                    "RISK_PER_TRADE_PCT": 0.01, "MAX_TRADE_MARGIN": 200.0, "RISK_REF_FACTOR": 0.5, "RISK_MIN_MARGIN": 5.0,
+                    "RISK_PER_TRADE_PCT": 0.04, "MAX_DAY_RISK_USDT": 90.0,   # r3.10 A 档（用户“那就按A来先……4%？”）
+                    "MAX_TRADE_MARGIN": 200.0, "RISK_REF_FACTOR": 0.5, "RISK_MIN_MARGIN": 5.0,
                     "RULES_TRIAL_MARGIN_FACTOR": 0.125}   # r3.5（用户 2026-11-30“有允许小幅度试仓吗”“做成3.5”）
 LOCKED_R32_ENGINE = {"STAGE_NOISE_ATR": 1.0, "STAGE_GAP_ATR": 0.25, "STAGE_SNAP_ATR": 0.25, "STAGE_FIRST_FRAC": 0.5,
                      "RANGE_TP2_FRAC": 0.75, "RANGE_SIDE_VOLUME_RATIO": 1.2,
