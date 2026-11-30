@@ -19,14 +19,18 @@ def _loss(m, lev, dist, cost=0.0012):
     return m * lev * (dist + cost)
 
 
+R = cycle.MAX_TOTAL_MARGIN * cycle.RISK_PER_TRADE_PCT   # 确认单能亏的钱（r3.9 起 7.5）
+
+
 def test_risk_margin_estimate_equalises_the_loss_at_the_stop():
+    assert R == pytest.approx(7.5)                                                        # r3.9：总额度 500 的 1.5%
     m, lev, risk, dist = cycle.risk_margin(DEC, True, cycle.RULES_MARGIN_FACTOR)          # 确认单
-    assert risk == pytest.approx(5.0) and dist == pytest.approx(0.008)
-    assert _loss(m, lev, dist) == pytest.approx(5.0, rel=1e-3)                            # 打到止损（含成本）亏 5 USDT
-    assert cycle.risk_margin(DEC, True, cycle.RULES_TRIAL_MARGIN_FACTOR)[2] == pytest.approx(1.25)   # 试仓
-    assert cycle.risk_margin(DEC, True, cycle.RANGE_MARGIN_FACTOR)[2] == pytest.approx(2.5)           # 区间
+    assert risk == pytest.approx(R) and dist == pytest.approx(0.008)
+    assert _loss(m, lev, dist) == pytest.approx(R, rel=1e-3)                              # 打到止损（含成本）亏 R
+    assert cycle.risk_margin(DEC, True, cycle.RULES_TRIAL_MARGIN_FACTOR)[2] == pytest.approx(R / 4)   # 试仓
+    assert cycle.risk_margin(DEC, True, cycle.RANGE_MARGIN_FACTOR)[2] == pytest.approx(R / 2)         # 区间
     wide = cycle.risk_margin(dict(DEC, stop_loss_price=97.0), True, cycle.RULES_MARGIN_FACTOR)
-    assert _loss(wide[0], wide[1], wide[3]) == pytest.approx(5.0, rel=1e-3)               # 止损宽：仓位小，亏损一样
+    assert _loss(wide[0], wide[1], wide[3]) == pytest.approx(R, rel=1e-3)                 # 止损宽：仓位小，亏损一样
     assert wide[0] * wide[1] < m * lev
     for bad in (dict(DEC, stop_loss_price=100.0), dict(DEC, stop_loss_price=100.5),      # 止损在错的一侧
                 dict(DEC, entry_price=float("nan")), dict(DEC, stop_loss_price=None)):
@@ -101,12 +105,12 @@ def test_guards_hand_the_risk_to_the_bridge_and_record_what_it_used(monkeypatch,
     sol = cycle.POOL_BY_SYMBOL["SOL"]
     r = cycle.guards_and_execute(sol, DEC, tmp_path / "d.json", 50.0, 25.0, "币-确认", trigger_entry=True, risk_factor=0.5)
     cmd = calls[0]
-    assert _arg(cmd, "--risk-usdt") == pytest.approx(5.0) and _arg(cmd, "--max-margin") == pytest.approx(200.0)
+    assert _arg(cmd, "--risk-usdt") == pytest.approx(R) and _arg(cmd, "--max-margin") == pytest.approx(200.0)
     assert _arg(cmd, "--min-risk-pct") == cycle.MIN_RISK_PCT
     assert r.new_margin == pytest.approx(23.5)                                            # 按桥接实际用的记
     row = json.loads((tmp_path / "trade_journal.jsonl").read_text(encoding="utf-8").splitlines()[-1])
     assert row["margin"] == pytest.approx(23.5) and row["risk_usdt"] == pytest.approx(4.97)
-    assert row["risk_target"] == pytest.approx(5.0)
+    assert row["risk_target"] == pytest.approx(R)
     assert "按风险定仓" in (tmp_path / "auto_trade.log").read_text(encoding="utf-8")
     assert "cap" not in sol
 

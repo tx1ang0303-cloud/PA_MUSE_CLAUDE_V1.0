@@ -57,8 +57,10 @@ from pathlib import Path
 BASE = Path("/home/hatch/workspace/okx-demo-setup")
 VENV_PY = BASE / ".venv-pa" / "bin" / "python"
 LOG = BASE / "auto_trade.log"
-RISK_PER_TRADE_PCT = 0.01   # r3.7（用户 2026-11-30“总仓位不变的情况下，你可以动态调整每个标的的购买量，不再限制”，选 1%）：
-#   确认单每单打到结构止损最多亏总额度的 1%（5 USDT）；提前 / 15m / 区间 / 休市股票按档位系数折半，试仓四分之一，周线参考再减
+RISK_PER_TRADE_PCT = 0.015  # r3.9（用户 2026-11-30“单笔金额是否可以放大一些？”“适当放大”）：1% → 1.5%
+#   （r3.7 用户“总仓位不变的情况下，你可以动态调整每个标的的购买量，不再限制”，选 1%）
+#   确认单每单打到结构止损（含成本）最多亏总额度的 1.5%（7.5 USDT）；提前 / 15m / 区间 / 休市股票按档位系数折半（3.75），
+#   试仓四分之一（约 1.9），周线参考再减
 MAX_TRADE_MARGIN = 200.0    # r3.7：单笔保证金上限（防极窄止损算出过大的仓位）；每标的 150、每单固定 100/50 不再限制
 RISK_REF_FACTOR = 0.5       # r3.7：档位系数 0.5（确认单）对应 RISK_PER_TRADE_PCT，其他档位按系数比例折算（审查修正：不跟着
                             #   RULES_MARGIN_FACTOR 变）
@@ -88,7 +90,7 @@ MIN_RISK_PCT = 0.003
 # 2026-11-29 审查新增的开关与记录：
 ALLOW_HEDGE = False  # False：已有反向仓位时 Tier 2a/2b 不开对冲仓，直接跳过（Tier 1 仍是先平反向仓再开）
 TIER2B_MODE = "shadow"  # "shadow" 只记录本来会下的单、不下单；回放验证期望为正后再改 "live"
-CONFIG_VERSION = "2026-11-30-r3.8"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
+CONFIG_VERSION = "2026-11-30-r3.9"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 TIER2B_SHADOW_LOG = BASE / "tier2b_shadow.jsonl"  # Tier 2b 影子单记录
 

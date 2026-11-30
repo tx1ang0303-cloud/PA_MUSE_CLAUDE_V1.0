@@ -166,7 +166,8 @@ LOCKED_R30_ENGINE = {"RANGE_LOOKBACK": 100, "RANGE_MIN_TOUCHES": 2, "RANGE_EDGE_
 # 都只做一个方向”“以日线为主要，周线来参考”“k线都可以包含历史数据，所以都去拉到三年前”）
 LOCKED_R32_CYCLE = {"STOCK_CLOSED_MARGIN_FACTOR": 0.25,
                     # r3.7（用户 2026-11-30“总仓位不变的情况下，你可以动态调整每个标的的购买量，不再限制”“1%，批准r3.7”）
-                    "RISK_PER_TRADE_PCT": 0.01, "MAX_TRADE_MARGIN": 200.0, "RISK_REF_FACTOR": 0.5, "RISK_MIN_MARGIN": 5.0,
+                    "RISK_PER_TRADE_PCT": 0.015,   # r3.9（用户“单笔金额是否可以放大一些？”“适当放大”）：1% → 1.5%
+                    "MAX_TRADE_MARGIN": 200.0, "RISK_REF_FACTOR": 0.5, "RISK_MIN_MARGIN": 5.0,
                     "RULES_TRIAL_MARGIN_FACTOR": 0.125}   # r3.5（用户 2026-11-30“有允许小幅度试仓吗”“做成3.5”）
 LOCKED_R32_ENGINE = {"STAGE_NOISE_ATR": 1.0, "STAGE_GAP_ATR": 0.25, "STAGE_SNAP_ATR": 0.25, "STAGE_FIRST_FRAC": 0.5,
                      "RANGE_TP2_FRAC": 0.75, "RANGE_SIDE_VOLUME_RATIO": 1.2,
