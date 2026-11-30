@@ -1139,6 +1139,21 @@ def recent_losing_closes(inst_id: str, hours: int = 2) -> int | None:
     return n
 
 
+# r3.2.1（用户 2026-11-30“批准 r3.2.1，取消今日熔断”）：ops/breaker_override.json 的 date 是今天（北京时间）时，熔断线到了也
+# 照常开仓；只管当天，过了北京时间 0 点自动失效。查不到平仓记录时照旧本轮不开新仓（不受这个开关影响）。
+BREAKER_OVERRIDE_FILE = BASE / "ops" / "breaker_override.json"
+
+
+def _breaker_cancelled_today():
+    """用户取消了今天的熔断限制就返回用户原话，否则 None。"""
+    try:
+        d = json.loads(BREAKER_OVERRIDE_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    today = datetime.now(timezone(timedelta(hours=8))).date().isoformat()
+    return (d.get("approved_message") or "用户取消") if isinstance(d, dict) and d.get("date") == today else None
+
+
 def breaker_status(inst_ids: list[str], log) -> str:
     """每日熔断（r3.1 起分三种）：\"tripped\" 今天已实现盈亏 <= -DAILY_LOSS_LIMIT，当天不再开新仓；
     \"unknown\" 查不到平仓记录，保守处理本轮不开新仓（绝不能当成没亏过）；\"ok\" 正常。"""
@@ -1148,6 +1163,10 @@ def breaker_status(inst_ids: list[str], log) -> str:
         return "unknown"
     log(f"今日已实现盈亏 {pnl:+.2f} USDT（熔断线 -{DAILY_LOSS_LIMIT:.0f}）")
     if pnl <= -DAILY_LOSS_LIMIT:
+        why = _breaker_cancelled_today()
+        if why:
+            log(f"熔断线已到（今日已亏 {abs(pnl):.2f} USDT），但用户取消了今天的熔断限制（{why}），照常开仓。")
+            return "ok"
         log(f"熔断触发：今日已亏 {abs(pnl):.2f} USDT，今天不再开新仓。")
         return "tripped"
     return "ok"
