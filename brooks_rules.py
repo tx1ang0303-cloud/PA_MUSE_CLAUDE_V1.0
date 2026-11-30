@@ -118,6 +118,9 @@ RANGE_RUNNER_BODY_FRAC = 0.6
 RANGE_RUNNER_MM = 1.0
 RANGE_RUNNER_STOP_FRAC = 0.1
 RANGE_RUNNER_EDGE_FRAC = 0.25  # r3.6 审查修正：强推要收在对面边缘往里四分之一区间高度以内（或已在区间外）才放开
+# r3.18（用户 2026-12-01“放开跑”）：强趋势顺势单（§2.4 强 AIL + 放量、非试仓）末段 1/3 不设固定 TP3，改由防护按峰值回撤
+# RUNNER_TRAIL_ATR（trade_guard）个 ATR 跟踪——放开 2R 封顶、让大趋势多吃。放量门槛 = 信号棒量 >= 前 N 根中位数的该倍数。
+RUNNER_MIN_VOLUME_RATIO = 1.2
 
 
 def stop_stages(long: bool, entry: float, stop: float, atr, structure=(), tick: float = 0.0,
@@ -371,6 +374,13 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
         # 信号棒另一端）定，放不下就少段
         ladder = tp_ladder(long, entry, (tp1, tp2, round_to_tick(tp2 + (tp1 - entry), tick, up=long)), tick)
         tp3 = ladder[2] if len(ladder) == 3 else None
+        # r3.18（用户 2026-12-01“放开跑”）：强趋势单（§2.4 强 AIL + 放量、非试仓）末段 1/3 不设固定 TP3，交给 protect_profits
+        # 按峰值回撤 RUNNER_TRAIL_ATR 个 ATR 跟踪（放开 2R 封顶、让大趋势多吃）；弱 / 试仓单仍按三段固定止盈。
+        vr_runner = volume_state(vbars or bars).get("ratio")
+        is_runner = bool(strength == "强" and not trial and vr_runner is not None and vr_runner >= RUNNER_MIN_VOLUME_RATIO)
+        runner_atr = _atr_of(frame) if is_runner else None
+        if is_runner:
+            tp3 = None
         piv_hi, piv_lo = _pivots(bars[:40])
         struct = ([x for _, x in piv_lo] + list(feats.supports or ()) + [signal_bar.low]) if long else \
             ([x for _, x in piv_hi] + list(feats.resistances or ()) + [signal_bar.high])
@@ -381,6 +391,7 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
         plan = {"order_type": "突破单", "order_direction": "做多" if long else "做空",
                 "entry_price": entry, "stop_loss_price": stop, "take_profit_price": tp1,
                 "take_profit_price_2": tp2, "take_profit_price_3": tp3, "stop_stages": stages,
+                "runner": is_runner, "runner_atr": round(runner_atr, 8) if runner_atr else None,
                 "estimated_win_rate": round(p * 100),
                 "trade_confidence": RULE_CONFIDENCE, "rr": round(rr, 3), "stop_pct": round(stop_pct, 5),
                 "expectancy_r": round(e, 3), "expectancy_model": "一张结构止损 + TP1（分段出场未计入）",

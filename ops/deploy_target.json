@@ -1,8 +1,8 @@
 {
- "tag": "v2026.12.01-r3.17",
+ "tag": "v2026.12.01-r3.18",
  "set_at": "2026-12-01",
  "set_by": "claude",
  "approved_by": "user",
- "approved_message": "继续优化（用户「标准收紧」里的 P2a 币相关组）",
- "reason": "r3.17（用户「标准收紧」P2a）：币主流相关组——BTC/ETH/SOL 归 crypto_majors 组、同向最多 2 个（GROUP_MAX_CONCURRENT 默认 1、crypto_majors 2；_correlated_busy 改为统计同组在做数、达上限才挡）。原来币无相关组、BTC 崩盘时可同时满仓多个高相关币同向齐跌叠加；现在主流同向封顶 2 个。其余山寨暂不入组，选币端 rotate_crypto 不动（执行层已兜住）。CONFIG_VERSION→2026-12-01-r3.17。受影响的两市场上限用例改用非主流币隔离、新增 test_crypto_majors_allow_two_but_block_the_third，Pyodide 421 passed。"
+ "approved_message": "先做完 P1b（用户「放开跑」，按推荐：末段峰值回撤 1.5 ATR、只给强趋势单）",
+ "reason": "r3.18（用户「放开跑」P1b）：强趋势顺势单（§2.4 强 AIL + 放量、非试仓）末段 1/3 放开 2R 封顶——brooks_rules 给它 tp3=None + runner/runner_atr；protect_profits 在 TP2 成交后（done>=2）按峰值回撤 RUNNER_TRAIL_ATR(1.5) 个 ATR 跟踪止损，纳入现有「只紧不松」候选，让最后 1/3 跟趋势跑、反转才出。TP1/TP2 仍分段落袋（TP2 本就 measured-move 外延）。保留峰值用收盘价避插针等所有安全兜底。CONFIG_VERSION→2026-12-01-r3.18、参数锁同步（新增 RUNNER_MIN_VOLUME_RATIO / RUNNER_TRAIL_ATR）。新增 tests/test_r318_runner.py，Pyodide 423 passed、无回归。"
 }
