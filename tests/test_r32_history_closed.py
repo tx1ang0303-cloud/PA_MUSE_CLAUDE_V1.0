@@ -189,3 +189,18 @@ def test_closed_hours_positions_are_flattened_before_the_open(monkeypatch, rsb):
     cycle.flatten_closed_stock_trend(datetime(2026, 11, 30, 8, 50, tzinfo=timezone.utc))   # 周一 03:50 美东
     assert closed == ["SOXL-USDT-SWAP"]                                               # 交易时段开的、手动的都不平
     assert "手动单" in (rsb / "auto_trade.log").read_text(encoding="utf-8")
+
+
+# ── r3.5：试仓单的仓位 ─────────────────────────────────────────────────────────────
+
+def test_trial_tier_gets_an_eighth(monkeypatch, rsb):
+    monkeypatch.setattr(cycle, "trend_state", lambda inst: ("up", 0.01))
+    monkeypatch.setattr(cycle, "trend_allows", lambda t, d, l: (True, ""))
+    monkeypatch.setattr(mh, "htf_context", lambda s, i, price=None, now=None, get=None: {"weekly": None, "pos52": None})
+    base = {"side": "long", "entry": 38.8, "stop": 38.2, "tp1": 39.4, "tp2": 40.0, "tier": "试仓"}
+    _, _, label, f = cycle._rule_order_context(cycle.POOL_BY_SYMBOL["SOL"], dict(base, market="crypto", system="crypto"), "突破单")
+    assert label == "币-试仓" and f == pytest.approx(0.125)
+    _, _, label, f = cycle._rule_order_context(cycle.POOL_BY_SYMBOL["SOXL"], dict(base, market="stocks", system="stocks1h"), "突破单")
+    assert label == "股休-试仓" and f == pytest.approx(0.125)                          # 休市时段：试仓照样八分之一
+    _, _, _, f = cycle._rule_order_context(cycle.POOL_BY_SYMBOL["SOXL"], dict(base, market="stocks", system="stocks1h", tier="确认"), "突破单")
+    assert f == pytest.approx(0.25)
