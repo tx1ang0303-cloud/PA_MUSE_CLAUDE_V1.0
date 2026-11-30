@@ -1,0 +1,61 @@
+"""r3.2.2（用户 2026-11-30“熔断只算系统的”）：熔断只算系统自己开的已平仓位，用户手动开的仓不算；认不出的按系统算。"""
+import importlib.util
+import time
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+INST = "SOXL-USDT-SWAP"
+
+
+@pytest.fixture
+def tg(monkeypatch, tmp_path):
+    spec = importlib.util.spec_from_file_location("trade_guard_r322", ROOT / "trade_guard.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    monkeypatch.setattr(mod, "STATE_FILE", tmp_path / "trade_state.json")
+    monkeypatch.setattr(mod, "BASE", tmp_path)
+    monkeypatch.setattr(mod, "BREAKER_OVERRIDE_FILE", tmp_path / "none.json")
+    return mod
+
+
+def _wire(monkeypatch, tg, rows, fills):
+    def okx_json(*args, timeout=60):
+        if args[:2] == ("account", "positions-history"):
+            return rows
+        if args[:2] == ("swap", "fills"):
+            return fills
+        return None
+    monkeypatch.setattr(tg, "_okx_json", okx_json)
+
+
+def test_breaker_counts_only_system_positions(monkeypatch, tg):
+    now = time.time() * 1000
+    t_sys, t_man, t_cli, t_unk = now - 3600e3, now - 3000e3, now - 2400e3, now - 1800e3
+    rows = [{"instId": INST, "posSide": "long", "cTime": str(t_sys), "uTime": str(now - 60e3), "realizedPnl": "-20"},
+            {"instId": INST, "posSide": "short", "cTime": str(t_man), "uTime": str(now - 50e3), "realizedPnl": "-80"},
+            {"instId": INST, "posSide": "long", "cTime": str(t_cli), "uTime": str(now - 40e3), "realizedPnl": "-15"},
+            {"instId": "TSLA-USDT-SWAP", "posSide": "long", "cTime": str(t_unk), "uTime": str(now - 30e3),
+             "realizedPnl": "-5"}]
+    fills = [{"posSide": "short", "side": "sell", "tag": "", "ts": str(t_man)},      # 用户在 App 里开的空单
+             {"posSide": "long", "side": "buy", "tag": "CLI", "ts": str(t_cli)}]    # 系统下的单（带 CLI）
+    _wire(monkeypatch, tg, rows, fills)
+    tg.mark_owned(INST, "long", t_sys, "trigger")                                   # 系统认领过的仓
+    tg.mark_owned(INST, "long", now - 10e3, "range")                                # 同方向又一笔：日志不覆盖
+    pnl = tg.daily_realized_pnl([INST, "TSLA-USDT-SWAP"])
+    assert pnl == -40.0 and tg._LAST_MANUAL_PNL[0] == -80.0                         # 认不出的 TSLA 按系统算
+    logs = []
+    assert tg.breaker_status([INST, "TSLA-USDT-SWAP"], logs.append) == "ok"        # 手动亏 80 不触发熔断
+    assert "手动单 -80.00 不算" in logs[0]
+    rows[0]["realizedPnl"] = "-50"
+    assert tg.breaker_status([INST, "TSLA-USDT-SWAP"], logs.append) == "tripped"   # 系统自己亏到 70：熔断
+    assert len(tg.load_state()["owned_log"]) == 2
+
+
+def test_mixed_positions_do_not_count(monkeypatch, tg):
+    now = time.time() * 1000
+    rows = [{"instId": INST, "posSide": "long", "cTime": str(now - 100e3), "uTime": str(now - 10e3), "realizedPnl": "-70"}]
+    _wire(monkeypatch, tg, rows, [])
+    tg.mark_mixed(INST, "long", now - 100e3)
+    assert tg.daily_realized_pnl([INST]) == 0.0 and tg._LAST_MANUAL_PNL[0] == -70.0

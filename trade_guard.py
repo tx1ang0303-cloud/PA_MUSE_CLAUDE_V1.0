@@ -516,6 +516,11 @@ def mark_owned(inst_id: str, side: str, c_time, source: str, sz=None):
     if _f(sz):
         owned[f"{inst_id}|{side}"]["sz"] = _f(sz)
     state["owned"] = owned
+    # r3.2.2（用户 2026-11-30“熔断只算系统的”）：另记一份不覆盖的系统仓日志（owned 每个方向只留最新一笔），留 7 天
+    olog = [x for x in (state.get("owned_log") or []) if isinstance(x, dict)]
+    olog.append({"inst": inst_id, "side": side, "cTime": _f(c_time), "source": source})
+    cutoff = (time.time() - 7 * 86400) * 1000
+    state["owned_log"] = [x for x in olog if (_f(x.get("cTime")) or 0) >= cutoff][-500:]
     save_state(state)
 
 
@@ -1096,24 +1101,60 @@ def close_stale_positions(inst_id: str, log):
             save_state(state)
 
 
+_LAST_MANUAL_PNL = [0.0]
+
+
+def _closed_owner(row: dict, state: dict) -> str:
+    """一笔已平仓位是谁开的（r3.2.2 熔断只算系统的单）：系统仓日志 / owned 按开仓时间对上 → system；
+    开仓成交带 tag=CLI → system；开仓成交都是别的 tag（用户在 App 里下的）或记成混合仓 → manual；
+    认不出（成交记录查不到、太久远）→ 按下单计划认，再认不出按 system（熔断宁可严一点，不漏算系统的亏损）。"""
+    inst, side, c = row.get("instId"), row.get("posSide"), _f(row.get("cTime"))
+    key = f"{inst}|{side}"
+    mix = (state.get("mixed") or {}).get(key) or {}
+    if c and _f(mix.get("cTime")) and abs(_f(mix.get("cTime")) - c) <= 5000:
+        return "manual"
+    cands = [x for x in (state.get("owned_log") or []) if isinstance(x, dict)] + [(state.get("owned") or {}).get(key) or {}]
+    for x in cands:
+        if c and _f(x.get("cTime")) and abs(_f(x.get("cTime")) - c) <= 5000 and                 (x.get("inst", inst) == inst and x.get("side", side) == side):
+            return "system"
+    fills = _recent_fills(inst)
+    if fills:
+        open_side = "buy" if side == "long" else "sell"
+        u = _f(row.get("uTime")) or float("inf")
+        opening = [f for f in fills if isinstance(f, dict) and f.get("posSide") == side and f.get("side") == open_side
+                   and c and c - 2000 <= (_f(f.get("ts")) or 0) <= u]
+        if any(f.get("tag") == SYSTEM_TAG for f in opening):
+            return "system"
+        if opening and all(isinstance(f.get("tag"), str) for f in opening):
+            return "manual"
+    return "system"   # 认不出：按系统的算（熔断宁可严一点，不漏算系统的亏损）
+
+
 def daily_realized_pnl(inst_ids: list[str]) -> float | None:
-    """今天（北京时间 00:00 起）所有已平仓位的已实现盈亏之和（USDT，不含手续费）。
+    """今天（北京时间 00:00 起）系统自己开的已平仓位的已实现盈亏之和（USDT，不含手续费）。
+    r3.2.2（用户 2026-11-30“熔断只算系统的”）：用户手动开的仓不算（另记在 _LAST_MANUAL_PNL，日志里写出来）。
     查询失败返回 None（绝不可当成 0，否则熔断会在查不到记录时失明——
     2026-11-28 复查发现的同类缺陷）。"""
     cst = timezone(timedelta(hours=8))
     start = datetime.now(cst).replace(hour=0, minute=0, second=0, microsecond=0)
     start_ms = start.timestamp() * 1000
-    total = 0.0
+    total = manual = 0.0
     rows = _ok_rows(_okx_json("account", "positions-history",
                               "--instType", "SWAP", "--limit", "100"))
     if rows is None:
         return None
+    state = load_state()
     for row in rows:
         if row.get("instId") not in inst_ids:
             continue
         u_time = _f(row.get("uTime"))
         if u_time and u_time >= start_ms:
-            total += _f(row.get("realizedPnl")) or 0
+            pnl = _f(row.get("realizedPnl")) or 0
+            if _closed_owner(row, state) == "manual":
+                manual += pnl
+            else:
+                total += pnl
+    _LAST_MANUAL_PNL[0] = manual
     return total
 
 
@@ -1161,7 +1202,8 @@ def breaker_status(inst_ids: list[str], log) -> str:
     if pnl is None:
         log("熔断检查失败（查不到平仓记录），保守处理：本轮不开新仓。")
         return "unknown"
-    log(f"今日已实现盈亏 {pnl:+.2f} USDT（熔断线 -{DAILY_LOSS_LIMIT:.0f}）")
+    log(f"今日已实现盈亏（只算系统的单）{pnl:+.2f} USDT（熔断线 -{DAILY_LOSS_LIMIT:.0f}；"
+        f"手动单 {_LAST_MANUAL_PNL[0]:+.2f} 不算）")
     if pnl <= -DAILY_LOSS_LIMIT:
         why = _breaker_cancelled_today()
         if why:
