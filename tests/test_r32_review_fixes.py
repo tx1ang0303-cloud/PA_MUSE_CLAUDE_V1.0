@@ -200,21 +200,22 @@ def test_trigger_fill_bigger_than_planned_is_mixed(monkeypatch, rsb):  # noqa: F
     assert owned == [("SOL-USDT-SWAP", "long", 2000.0, "trigger", 2.0)]
 
 
-def test_range_keeps_the_resting_side_when_there_is_no_bias(monkeypatch, rsb):  # noqa: F811
+def test_range_fills_in_the_missing_side_keeping_the_resting_one(monkeypatch, rsb):  # noqa: F811
     from test_r30_range import OS, PLAN_L, PLAN_S, RANGE
     calls = {"placed": [], "cancelled": []}
     monkeypatch.setattr(cycle, "place_range_order", lambda sym, plan, reserved=0.0: (
-        calls["placed"].append(plan["order_direction"]) or ("O9", 12.5)))
+        calls["placed"].append(plan["order_direction"]) or ("O9", 25.0)))
     monkeypatch.setattr(cycle, "_cancel_range_order", lambda inst, o, why: calls["cancelled"].append(why) or True)
     monkeypatch.setattr(cycle, "_range_foreign", lambda inst, st, held, orders: (None, False))
     monkeypatch.setattr(cycle, "_sync_range", lambda inst, st, now: ({}, []))
     monkeypatch.setattr(cycle.trade_guard, "recent_losing_closes", lambda inst, hours=2: 0)
-    cycle._save_range({INST.replace("SOL", "SOXL"): {"symbol": "SOXL", "inst": "SOXL-USDT-SWAP",
-                                                     "orders": {"short": dict(OS)}, "filled": {}}})
-    res = {"symbol": "SOXL", "outcome": "trade", "reason": "x", "plans": {"long": dict(PLAN_L)},
-           "range": dict(RANGE, side_pick={"score": 0, "pick": "long", "alt": dict(PLAN_S)})}
+    cycle._save_range({"SOXL-USDT-SWAP": {"symbol": "SOXL", "inst": "SOXL-USDT-SWAP",
+                                          "orders": {"short": dict(OS)}, "filled": {}}})
+    res = {"symbol": "SOXL", "outcome": "trade", "reason": "x",
+           "plans": {"long": dict(PLAN_L), "short": dict(PLAN_S)}, "range": dict(RANGE)}
     st = cycle.register_range_setups([res], now=1000.0)["SOXL-USDT-SWAP"]
-    assert list(st["orders"]) == ["short"] and not calls["placed"] and not calls["cancelled"]
+    # r3.14（用户 2026-11-30“两边同时挂单”）：空单（反手）已挂着就原样保留，只补上缺的多单，不撤已挂的
+    assert sorted(st["orders"]) == ["long", "short"] and calls["placed"] == ["做多"] and not calls["cancelled"]
 
 
 # ── 引擎 ──────────────────────────────────────────────────────────────────────────────

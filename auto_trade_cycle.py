@@ -101,7 +101,7 @@ MIN_RISK_PCT = 0.003
 # 2026-11-29 审查新增的开关与记录：
 ALLOW_HEDGE = False  # False：已有反向仓位时 Tier 2a/2b 不开对冲仓，直接跳过（Tier 1 仍是先平反向仓再开）
 TIER2B_MODE = "shadow"  # "shadow" 只记录本来会下的单、不下单；回放验证期望为正后再改 "live"
-CONFIG_VERSION = "2026-11-30-r3.13.1"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计（r3.13.1：修部署测试隔离）
+CONFIG_VERSION = "2026-11-30-r3.14"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计（r3.14：区间两侧同时挂单）
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 TIER2B_SHADOW_LOG = BASE / "tier2b_shadow.jsonl"  # Tier 2b 影子单记录
 
@@ -1366,7 +1366,11 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
             return
     # r3.0：区间单在拿着反向仓时挂是计划中的反手（到边缘时旧仓止盈、新仓开出），不按对冲处理
     # r3.2 审查修正：区间单也按对冲拦（每个标的同一时间只做一个方向；r3.0 的“反手”豁免取消）
+    # r3.14（用户 2026-11-30“两边同时挂单”）：恢复 r3.0 反手豁免——区间单（range_entry）照常挂限价单，不按对冲处理
+    # （不改市价、不按对面仓位封顶、不 recompute）。否则持着一边的区间仓时，反手那一边会被 ALLOW_HEDGE=False 拦掉。
     is_hedge = any(p["posSide"] != side and p["pos"] > 0 for p in pos)
+    if range_entry:
+        is_hedge = False
     if is_hedge and not ALLOW_HEDGE:
         # 2026-11-29 审查：对冲等于更贵、更复杂的平仓（锁住盈亏、付两份手续费、两条腿各有止损，
         # 震荡里可能两边都被打掉），而 PA 每轮都不记得上一轮的仓位，反向信号很常见。
@@ -2735,16 +2739,14 @@ def _place_range_sides(sym, st, plans, rng, state, now):
     RANGE_REPRICE_FRAC 撤了重挂；这一边本轮没有计划就撤掉。每挂一张就存一次状态。"""
     inst = sym["inst"]
     height = float((rng or {}).get("height") or 0)
-    # r3.2 审查修正：先撤后挂——本轮不挂的那一边先撤；换边时旧的一边撤不掉（或者刚成交）就不挂新的一边
+    # r3.14（用户 2026-11-30“两边同时挂单”）：先撤后挂——只撤本轮这一边没有计划的挂单（朝某一边的强推 / 放量冲边
+    # 或扣成本期望不为正时，引擎会把那一边过滤掉）。不再因为拿着另一个方向的仓就撤这一边：两头都挂，到边缘反手。
     for side in ("long", "short"):
         if st.get("withdraw"):
             break
         o = st["orders"].get(side)
-        if o and side not in st["filled"] and (plans.get(side) is None or st["filled"]):
-            why = ("拿着另一个方向的区间仓（每个标的同一时间只做一个方向）" if st["filled"]
-                   else f"换边：这一轮只挂{_SIDE_CN.get(next(iter(plans)), '')}单（按 K 线状态和成交量选边）" if plans
-                   else "这一边本轮不挂（现价已越过挂单价、冲劲太猛或扣成本期望不为正）")
-            _drop_range_order(inst, st, side, o, why, now)
+        if o and side not in st["filled"] and plans.get(side) is None:
+            _drop_range_order(inst, st, side, o, "这一边本轮不挂（强推 / 放量冲边或扣成本期望不为正）", now)
     for side in ("long", "short"):
         if st.get("withdraw"):
             break   # 发现混了手动单：这个标的不再挂新单
@@ -2752,10 +2754,8 @@ def _place_range_sides(sym, st, plans, rng, state, now):
         o = st["orders"].get(side)
         if side in st["filled"]:
             continue   # 已经拿着这个方向：等它止盈 / 止损
-        other = "short" if side == "long" else "long"
-        if st["filled"] or st["orders"].get(other):
-            # r3.2（用户“每个标的每次都只做一个方向”）：拿着仓、或者另一边的单还挂着（撤不掉 / 刚成交没认领），这一边不挂
-            continue
+        # r3.14（用户 2026-11-30“两边同时挂单”）：两头各自独立挂——不再因为拿着另一个方向的仓、或另一边还挂着单就跳过
+        # 这一边（去掉 r3.2 的单向约束）。同向已有仓 / 挂单仍由 guards_and_execute 各自去重，不会重复挂。
         if plan is None:
             continue
         if o:
@@ -2801,14 +2801,7 @@ def register_range_setups(results, now=None):
         st = state.setdefault(inst, {"symbol": sym["symbol"], "inst": inst})
         st.setdefault("orders", {})
         st.setdefault("filled", {})
-        plans = res.get("plans") or {}
-        pick = (res.get("range") or {}).get("side_pick") or {}
-        alt = pick.get("alt")
-        if alt and pick.get("score") == 0 and len(plans) == 1:
-            # r3.2 审查修正：没有偏向时引擎挂离现价近的一边；已经挂着另一边的话保留它，免得价格在中线附近来回时每 5 分钟换一次边
-            alt_side = "long" if alt.get("order_direction") == "做多" else "short"
-            if alt_side in st["orders"] and alt_side not in plans and alt_side not in st["filled"]:
-                plans = {alt_side: alt}
+        plans = res.get("plans") or {}   # r3.14：两头都在 plans 里（强推 / 放量冲边过滤掉的那一边除外）
         try:
             if st["filled"]:
                 _maybe_release_runner(inst, st, res)   # r3.6：区间转趋势

@@ -1,6 +1,7 @@
-"""2026-11-30 r3.2：分段止损（三段碰价就平，位置按 ATR 和结构位动态定）、分段止盈（三段）、区间单只挂一边。
+"""2026-11-30 r3.2：分段止损（三段碰价就平，位置按 ATR 和结构位动态定）、分段止盈（三段）。
 用户原话：“止损还是分三段吧”“保留三段碰价就平，但是这三段应该是根据实际情况动态的”“止盈也是分段的吧，保证盈利
-最大化和安全性”“每个标的每次都只做一个方向”“当然要结合k线状态和成交量”。"""
+最大化和安全性”“当然要结合k线状态和成交量”。
+r3.14（用户 2026-11-30“两边同时挂单”）：区间两头都挂，r3.2 的“只挂一边”取消；方向偏向只记进 side_pick 供分析。"""
 from __future__ import annotations
 
 import math
@@ -55,7 +56,7 @@ def test_tp_ladder():
     assert br.tp_ladder(True, 100.0, (99.0,)) == []
 
 
-# ── 区间单只挂一边（K 线状态 + 成交量）────────────────────────────────────────────────
+# ── 区间方向偏向只记录、两头都挂（r3.14）────────────────────────────────────────────────
 
 def test_volume_balance_and_bias():
     vb = br.volume_balance([B(open=1, close=2, volume=3.0), B(open=2, close=1, volume=1.0)])
@@ -66,20 +67,21 @@ def test_volume_balance_and_bias():
     assert br.volume_balance([])["ratio"] is None and br.range_side_bias("neutral", {"ratio": None})[0] == 0
 
 
-def test_range_picks_one_side_by_kline_and_volume(pa):  # noqa: F811
-    pa["vb"] = 1.5                                       # 阳线量多：偏多，只在下沿买
+def test_range_keeps_both_sides_regardless_of_bias(pa):  # noqa: F811
+    # r3.14（用户 2026-11-30“两边同时挂单”）：方向偏向只算出来记进 side_pick 供分析，不再据此挑边——
+    # 没有强推 / 放量冲边时两头都挂
+    pa["vb"] = 1.5                                       # 阳线量多：偏多（score 记 1），但两头都挂
     res = br.decide_range(_frame(_rows()), 0.01)
-    assert list(res["plans"]) == ["long"] and res["range"]["side_pick"]["score"] == 1
-    pa["vb"] = 0.5                                       # 阴线量多：偏空，只在上沿卖
-    assert list(br.decide_range(_frame(_rows()), 0.01)["plans"]) == ["short"]
-    pa["dir"] = "bullish"                                # 近端偏多、成交量偏空：没有偏向，挂离现价近的一边
-    near_top = _rows(last=(100.3, 100.5, 100.2, 100.45))
-    res = br.decide_range(_frame(near_top), 0.01)
-    assert list(res["plans"]) == ["short"] and "离现价近" in res["reason"]
+    assert list(res["plans"]) == ["long", "short"] and res["range"]["side_pick"]["score"] == 1
+    assert res["range"]["side_pick"]["pick"] == "both"
+    pa["vb"] = 0.5                                       # 阴线量多：偏空（score −1），仍两头都挂
+    res = br.decide_range(_frame(_rows()), 0.01)
+    assert list(res["plans"]) == ["long", "short"] and res["range"]["side_pick"]["score"] == -1
 
 
-def test_range_does_not_trade_against_the_bias(pa):  # noqa: F811
-    # 现价在上沿挂单价上面：空单挂不了（只做挂单会吃单），只剩多单；但近端偏空，不逆着做
+def test_range_keeps_the_placeable_side_even_against_the_bias(pa):  # noqa: F811
+    # r3.14：现价在上沿挂单价上面，空单挂不了（只做挂单会吃单）；剩下的多单照挂——不再因为近端偏空就不逆着做
     pa["dir"] = "bearish"
     res = br.decide_range(_frame(_rows(last=(100.6, 100.9, 100.5, 100.8))), 0.01)
-    assert res["outcome"] == "reject" and not res["plans"] and "不逆着做" in res["reason"]
+    assert res["outcome"] == "trade" and list(res["plans"]) == ["long"]
+    assert "不逆着做" not in res["reason"] and "本轮不挂空单" in res["reason"]

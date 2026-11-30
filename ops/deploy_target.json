@@ -1,8 +1,8 @@
 {
- "tag": "v2026.11.30-r3.13.1",
+ "tag": "v2026.11.30-r3.14",
  "set_at": "2026-11-30",
  "set_by": "claude",
  "approved_by": "user",
- "approved_message": "批准 r3.13（r3.13.1 是部署测试隔离修复，代码逻辑同 r3.13）",
- "reason": "r3.13（扩池 16→24 + 动态总额度 盈加亏减 地板 250 封顶 1000）+ r3.13.1 修部署测试隔离：test_r29 的 sandbox 夹具漏隔离 RANGE_STATE_FILE，VM 上部署测试读到真实区间状态（实盘 WLD 区间单），预留保证金算错导致测试挂、自动回滚；本版隔离该文件 + 回归测试，交易逻辑与 r3.13 完全相同。"
+ "approved_message": "继续，先做完3.14上线（用户选：两边同时挂单；每边独立·2× 封顶）",
+ "reason": "r3.14 区间两侧同时挂单：放开 r3.2 的「每标的同一时间只做一个方向」，恢复 r3.0 的两头挂 + 反手。下沿挂多、上沿挂空同时在场（独立 long/short posSide），到对面边缘旧仓止盈、反手单成交、manage_range_orders 反手收尾平掉先开的那笔，往复。强推（§2.3/§2.5）和放量冲边过滤照旧（朝某一边的强突破那一边本轮不挂）。每边独立按现大小（RANGE_MARGIN_FACTOR 0.25 / 风险 4%），一个双侧区间最多占 2×，仍受总额度 500 和每日风险 90 约束（日风险门、总额度预留本就按标的遍历所有挂单、两边各算一次，无需改记账）。三个入场闸：decide_range 不再按偏向挑一边（偏向只记进 side_pick）、guards_and_execute 的 range_entry 恢复反手豁免（不按对冲拦/不市价/不 recompute）、_place_range_sides 两头各自独立挂。下游（反手收尾、runner、按 posSide 分仓防护）本就为双向而建、仍工作。测试：更新受影响旧用例为双向语义 + 新增 test_r314，本地 411 passed（2 个 test_run_range_rules_* 的 9==8 是 Windows --out 路径含冒号的伪失败，已在原始 main 复现，Linux/VM 上通过）。"
 }
