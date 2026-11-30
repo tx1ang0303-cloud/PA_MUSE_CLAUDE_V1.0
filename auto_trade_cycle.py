@@ -81,7 +81,7 @@ MIN_RISK_PCT = 0.003
 # 2026-11-29 审查新增的开关与记录：
 ALLOW_HEDGE = False  # False：已有反向仓位时 Tier 2a/2b 不开对冲仓，直接跳过（Tier 1 仍是先平反向仓再开）
 TIER2B_MODE = "shadow"  # "shadow" 只记录本来会下的单、不下单；回放验证期望为正后再改 "live"
-CONFIG_VERSION = "2026-11-30-r3.3"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
+CONFIG_VERSION = "2026-11-30-r3.4"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 TIER2B_SHADOW_LOG = BASE / "tier2b_shadow.jsonl"  # Tier 2b 影子单记录
 
@@ -198,6 +198,7 @@ STOCK_CLOSED_TREND_ENABLED = True      # r3.2：正股休市时段的股票顺�
 STOCK_CLOSED_MARGIN_FACTOR = 0.25      # 休市时段的股票顺势单一律四分之一仓（合约周末成交清淡）
 HOURLY_OF = {"crypto15": "crypto", "stocks15": "stocks1h"}   # 15m 系统让给同一市场的 1H 系统
 STOCK_NO_NEW_BEFORE_CLOSE_MIN = 60     # 收盘前 60 分钟起股票不开新仓
+STOCK_OPEN_BUFFER_MIN = 15             # r3.4（用户 2026-11-30“还要考虑竞价和开盘那一瞬间的波动”）：开盘后头 15 分钟不开新仓
 STOCK_FLAT_BEFORE_CLOSE_MIN = 15       # 收盘前 15 分钟起平掉当天开的股票仓
 STOCK_FLAT_RETRY_AFTER_CLOSE_MIN = 30  # 收盘后 30 分钟内继续重试（平仓失败时）
 
@@ -1264,9 +1265,12 @@ def us_close_info(now_utc=None):
 
 
 def stock_entries_closed(now_utc=None):
-    """股票不开新仓的时候：非交易日，或收盘前 STOCK_NO_NEW_BEFORE_CLOSE_MIN 分钟起。"""
+    """股票不开新仓的时候：非交易日，开盘后头 STOCK_OPEN_BUFFER_MIN 分钟（r3.4：竞价和开盘那一下乱跳），
+    或收盘前 STOCK_NO_NEW_BEFORE_CLOSE_MIN 分钟起。"""
     trading, now_et, close_dt = us_close_info(now_utc)
     if not trading:
+        return True
+    if now_et < now_et.replace(hour=9, minute=30, second=0, microsecond=0) + timedelta(minutes=STOCK_OPEN_BUFFER_MIN):
         return True
     return now_et >= close_dt - timedelta(minutes=STOCK_NO_NEW_BEFORE_CLOSE_MIN)
 

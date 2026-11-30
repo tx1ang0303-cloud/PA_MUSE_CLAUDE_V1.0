@@ -1139,6 +1139,30 @@ def _closed_owner(row: dict, state: dict) -> str:
 # 正常的来回）；用户一挂自己的止损，系统就撤掉自己这张；用户自己的单一张不碰。每轮跟随持仓张数和强平价（加了保证金、
 # 改了杠杆时强平价会变）。周期 5 分钟一轮、ops/manual_guard.py 每分钟一轮——下单时在 App 里勾选止盈止损才是第一道保护。
 MANUAL_LIQ_GUARD_FRAC = 0.75
+# r3.4 浮盈保护（用户 2026-11-30“同时保护浮盈”）：价格往有利方向走了 MANUAL_BE_GAIN，系统止损挪到保本（+0.1% 手续费）；
+# 走到 MANUAL_LOCK_GAIN 以后锁住 MANUAL_LOCK_FRAC 的浮盈，跟着最有利价格挪，只上不下。用户自己的止损更紧时系统不挂。
+MANUAL_BE_GAIN = 0.01
+MANUAL_LOCK_GAIN = 0.02
+MANUAL_LOCK_FRAC = 0.5
+MANUAL_BE_FEE = 0.001
+
+
+def _manual_lock_px(side: str, avg, peak, tick_sz=None):
+    """浮盈保护价：最有利价格的浮盈 >= 2% 时锁一半，>= 1% 时保本（+0.1%），否则 None。"""
+    if not avg or not peak:
+        return None
+    long = side == "long"
+    gain = ((peak - avg) if long else (avg - peak)) / avg
+    if gain >= MANUAL_LOCK_GAIN:
+        px = avg + MANUAL_LOCK_FRAC * (peak - avg)
+    elif gain >= MANUAL_BE_GAIN:
+        px = avg * (1 + MANUAL_BE_FEE) if long else avg * (1 - MANUAL_BE_FEE)
+    else:
+        return None
+    if tick_sz:
+        from brooks_rules import round_to_tick
+        px = round_to_tick(px, tick_sz, up=not long)   # 往离现价远一点的方向取整（不至于一挂就触发）
+    return px
 
 
 def _manual_guard_px(side: str, avg, liq, live, tick_sz=None):
@@ -1181,50 +1205,83 @@ def protect_manual_positions(inst_id: str, log, tick_sz: float | None = None):
         if position_owner(inst_id, p) != "manual":
             continue   # 系统仓由前面的防护管；认不出的这一轮不动
         sls = [a for a in algos if a.get("posSide") == side and _f(a.get("slTriggerPx"))]
-        rec = guard.get(key) or {}
+        rec = dict(guard.get(key) or {})
+        if _f(rec.get("cTime")) and _f(p.get("cTime")) and abs(_f(rec.get("cTime")) - _f(p.get("cTime"))) > 5000:
+            rec = {}   # 上一笔手动仓的记录（最有利价格、系统止损）不套到新仓上
+        long = side == "long"
+        avg = p["avgPx"]
         mine = [a for a in sls if rec.get("algoId") and str(a.get("algoId")) == str(rec.get("algoId"))]
         users = [a for a in sls if not is_system_order(a)]
-        if users:   # 用户自己挂了止损：撤掉系统的兜底止损
-            for a in mine:
-                ok, out = _okx("swap", "algo", "cancel", "--instId", inst_id, "--algoId", str(a.get("algoId")))
-                log(f"[{inst_id}] 手动{side}仓你已经挂了止损，撤掉系统的兜底止损 {a.get('slTriggerPx')}"
-                    + ("" if ok else f"：失败 {out[-120:]}"))
-                if ok:
-                    guard.pop(key, None)
-                    changed = True
-            continue
-        if sls and not mine:
+        if sls and not mine and not users:
             continue   # 已经有系统的止损（比如混了手动单之前系统挂的那张）：不再加
         live = live_price(inst_id)
-        px = _manual_guard_px(side, p["avgPx"], p.get("liqPx"), live, tick_sz)
-        if px is None:
-            if not mine:
+        # r3.4 浮盈保护（用户 2026-11-30“同时保护浮盈”）：记下这笔仓开仓以来最有利的价格；浮盈到 1% 保本、到 2% 锁一半，只上不下
+        peak = _f(rec.get("peak")) or avg
+        if live and avg:
+            peak = max(peak, live) if long else min(peak, live)
+        target, kind = None, None
+        lock = _manual_lock_px(side, avg, peak, tick_sz) if avg else None
+        if lock is not None and live and ((lock < live) if long else (lock > live)):
+            target, kind = lock, "浮盈保护"
+        cur = _f(mine[0].get("slTriggerPx")) if mine else None
+        if rec.get("kind") == "浮盈保护" and cur is not None and \
+                (target is None or ((cur >= target) if long else (cur <= target))):
+            target, kind = cur, "浮盈保护"      # 已经挂着的浮盈保护不往回挪（价格回落时保持原位）
+        if target is None and not users:
+            target = _manual_guard_px(side, avg, p.get("liqPx"), live, tick_sz)
+            kind = "兜底" if target is not None else None
+        if target is not None and users:   # 用户自己的止损已经和系统的一样紧或更紧：系统不挂
+            tight = max(_f(a.get("slTriggerPx")) for a in users) if long else min(_f(a.get("slTriggerPx")) for a in users)
+            if (tight >= target) if long else (tight <= target):
+                target = None
+        rec.update(cTime=p.get("cTime"), peak=peak)
+        if target is None:
+            for a in mine:
+                ok, out = _okx("swap", "algo", "cancel", "--instId", inst_id, "--algoId", str(a.get("algoId")))
+                log(f"[{inst_id}] 手动{side}仓你已经挂了更紧的止损，撤掉系统的{rec.get('kind') or '兜底'}止损 "
+                    f"{a.get('slTriggerPx')}" + ("" if ok else f"：失败 {out[-120:]}"))
+                if ok:
+                    rec.pop("algoId", None)
+                    rec.pop("kind", None)
+            if not sls:
                 log(f"[{inst_id}] 手动{side}仓没有止损，但拿不到强平价（或现价已贴着强平价），兜底止损这一轮不挂。")
+            guard[key] = rec
+            changed = True
             continue
-        if mine:   # 跟随持仓张数和强平价
+        if mine:   # 跟随：浮盈保护按价格挪（只上不下），兜底按强平价变化挪；张数跟随持仓
             a = mine[0]
-            far = abs((p["avgPx"] or px) - (p.get("liqPx") or px)) or abs(px)
-            if abs((_f(a.get("slTriggerPx")) or 0) - px) > 0.1 * far:
+            step = max((tick_sz or 0) * 0.5, abs(target) * 0.0005) if kind == "浮盈保护" \
+                else 0.1 * (abs((avg or target) - (p.get("liqPx") or target)) or abs(target))
+            if cur is None or abs(cur - target) > step:
                 ok, out = _okx("swap", "algo", "amend", "--instId", inst_id, "--algoId", str(a.get("algoId")),
-                               "--newSlTriggerPx", str(px), "--newSlOrdPx=-1")
-                log(f"[{inst_id}] 手动{side}仓强平价变了，兜底止损 {a.get('slTriggerPx')} -> {px}"
+                               "--newSlTriggerPx", str(target), "--newSlOrdPx=-1")
+                log(f"[{inst_id}] 手动{side}仓{kind}：系统止损 {cur} -> {target}（开仓 {avg}，最有利价格 {peak}）"
                     + ("" if ok else f"：失败 {out[-120:]}"))
+                if not ok:
+                    guard[key] = rec
+                    changed = True
+                    continue
             if abs((_f(a.get("sz")) or 0) - p["pos"]) > 1e-9:
                 _okx("swap", "algo", "amend", "--instId", inst_id, "--algoId", str(a.get("algoId")),
                      "--newSz", str(p["pos"]))
+            rec.update(kind=kind, px=target)
+            guard[key] = rec
+            changed = True
             continue
-        if not run_cmd(build_sl_algo_cmd(inst_id, side, px, p["pos"], td_mode=p.get("mgnMode") or "isolated")):
-            log(f"[{inst_id}] 手动{side}仓兜底止损挂单失败，下一轮再试。")
+        if not run_cmd(build_sl_algo_cmd(inst_id, side, target, p["pos"], td_mode=p.get("mgnMode") or "isolated")):
+            log(f"[{inst_id}] 手动{side}仓{kind}止损挂单失败，下一轮再试。")
+            guard[key] = rec
+            changed = True
             continue
         after = active_algos(inst_id) or []
         new = [a for a in after if a.get("posSide") == side and is_system_order(a)
-               and abs((_f(a.get("slTriggerPx")) or 0) - px) <= max(abs(px) * 1e-6, 1e-9)]
+               and abs((_f(a.get("slTriggerPx")) or 0) - target) <= max(abs(target) * 1e-6, 1e-9)]
         if new:
-            guard[key] = {"algoId": str(new[0].get("algoId")), "px": px, "cTime": p.get("cTime"),
-                          "at": time.strftime("%Y-%m-%d %H:%M:%S")}
-            changed = True
-            log(f"[{inst_id}] 手动{side}仓没有止损：挂上兜底止损 {px}（开仓 {p['avgPx']}、强平 {p.get('liqPx')}，"
-                "只防爆仓；你自己挂了止损系统就撤掉这张）")
+            rec.update(algoId=str(new[0].get("algoId")), kind=kind, px=target, at=time.strftime("%Y-%m-%d %H:%M:%S"))
+            log(f"[{inst_id}] 手动{side}仓挂上系统的{kind}止损 {target}（开仓 {avg}、强平 {p.get('liqPx')}、最有利价格 {peak}；"
+                "你自己挂了更紧的止损系统就撤掉这张）")
+        guard[key] = rec
+        changed = True
     for key in [k for k in guard if k.startswith(inst_id + "|") and k.split("|", 1)[1] not in held]:
         guard.pop(key, None)   # 仓位没了：记录清掉（交易所上的单由对账当孤儿撤）
         changed = True
