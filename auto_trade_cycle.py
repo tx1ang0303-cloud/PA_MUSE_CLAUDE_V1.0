@@ -1157,12 +1157,15 @@ def _bj_date_str(now=None):
     return t.strftime("%Y-%m-%d")
 
 
-def _system_pnl_today(inst_ids):
+def _system_pnl_today(inst_ids, now=None):
     """今天（北京时间）系统自己开的已平仓位的已实现净盈亏（USDT，signed，赚为正；OKX realizedPnl 已含手续费 / 资金费 /
-    强平罚金）。优先用熔断检查刚查到的（10 分钟内），没有再查一次。查不到返回 None（不猜 0）。"""
+    强平罚金）。优先用熔断检查刚查到的缓存（10 分钟内、且缓存那一刻和 now 是同一个北京日），没有再现查一次。
+    审查修正（Bug A）：午夜刚过的头约 10 分钟，缓存里还是上一个北京日的累计；不按日校验就会把昨天的盈亏当成今天、
+    和账本归集的那份重复计入，把额度放大。查不到返回 None（不猜 0）。"""
     try:
         last = getattr(trade_guard, "_LAST_SYSTEM_PNL", None)
-        if last and last[0] is not None and time.time() - float(last[1]) < 600:
+        if (last and last[0] is not None and time.time() - float(last[1]) < 600
+                and _bj_date_str(float(last[1])) == _bj_date_str(now)):
             return float(last[0])
         return trade_guard.daily_realized_pnl(list(inst_ids))
     except Exception:
@@ -1186,7 +1189,7 @@ def refresh_quota(inst_ids, now=None):
     if led.get("bjdate") and led.get("bjdate") != today:   # 跨天：把上一天最后看到的今日数归集进往日累计（只归一次）
         banked += stored_today
         stored_today = 0.0
-    tp = _system_pnl_today(inst_ids)
+    tp = _system_pnl_today(inst_ids, now)   # 审查修正（Bug A）：传 now，缓存按北京日校验，午夜不把昨天当今天
     today_pnl = tp if tp is not None else stored_today
     cumulative = banked + today_pnl
     quota = min(QUOTA_CAP, max(QUOTA_FLOOR, MAX_TOTAL_MARGIN + cumulative))

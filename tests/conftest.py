@@ -81,4 +81,8 @@ def _reset_dynamic_quota():
     if c is not None:
         c._DYN_TOTAL_MARGIN = c.MAX_TOTAL_MARGIN
         c._DYN_DAY_RISK = c.MAX_DAY_RISK_USDT
+        try:   # refresh_quota 还会改 trade_guard（空壳）的熔断线，一并还原，免得污染后续读它的测试
+            c.trade_guard.DAILY_LOSS_LIMIT = c.MAX_DAY_RISK_USDT
+        except Exception:
+            pass
     yield

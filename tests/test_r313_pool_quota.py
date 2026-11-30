@@ -21,7 +21,7 @@ def _refresh(monkeypatch, tmp_path, pnl, now=NOW1, ledger=None):
         qf.write_text(json.dumps(ledger), encoding="utf-8")
     monkeypatch.setattr(cycle, "QUOTA_FILE", qf)
     monkeypatch.setattr(cycle, "log", lambda m: None)
-    monkeypatch.setattr(cycle, "_system_pnl_today", lambda inst_ids: pnl)
+    monkeypatch.setattr(cycle, "_system_pnl_today", lambda inst_ids, now=None: pnl)
     out = cycle.refresh_quota(["X-USDT-SWAP"], now=now)
     return out, (json.loads(qf.read_text(encoding="utf-8")) if qf.exists() else None)
 
@@ -112,3 +112,33 @@ def test_system_pnl_today_reads_guard(monkeypatch, tmp_path):
 def test_unavailable_and_no_ledger_stays_at_base(monkeypatch, tmp_path):
     out, _ = _refresh(monkeypatch, tmp_path, pnl=None)     # 没账本、又查不到：就是基础 500
     assert out == 500.0 and cycle.day_risk_limit() == 90.0
+
+
+# ── 审查修正 Bug A：跨北京日午夜，熔断缓存里是昨天的累计，不能当成今天 ─────────────────────────
+
+MIDNIGHT = 1_800_115_200          # 一个北京日 00:00（固定 +8；(MIDNIGHT+28800) 是 86400 的整数倍）
+
+
+def test_cross_day_cache_is_rejected(monkeypatch):
+    now = float(MIDNIGHT + 60)                             # 今天 00:01
+    monkeypatch.setattr(cycle.time, "time", lambda: now)
+    monkeypatch.setattr(cycle.trade_guard, "daily_realized_pnl", lambda inst_ids: 3.0)   # 今天现查 ≈ 3
+    monkeypatch.setattr(cycle.trade_guard, "_LAST_SYSTEM_PNL",
+                        [100.0, float(MIDNIGHT - 120)], raising=False)   # 120 秒前（昨天 23:58）记的昨天累计 +100
+    assert cycle._system_pnl_today(["X"], now=now) == 3.0              # 缓存虽新但隔了北京日 → 现查
+    monkeypatch.setattr(cycle.trade_guard, "_LAST_SYSTEM_PNL", [100.0, now - 30], raising=False)  # 00:00:30，仍今天
+    assert cycle._system_pnl_today(["X"], now=now) == 100.0           # 同一天 → 用缓存
+
+
+def test_refresh_does_not_double_count_at_midnight(monkeypatch, tmp_path):
+    now = float(MIDNIGHT + 60)
+    qf = tmp_path / "q.json"
+    monkeypatch.setattr(cycle.time, "time", lambda: now)
+    monkeypatch.setattr(cycle, "QUOTA_FILE", qf)
+    monkeypatch.setattr(cycle, "log", lambda m: None)
+    qf.write_text(json.dumps({"bjdate": cycle._bj_date_str(MIDNIGHT - 3600),   # 账本停在昨天 +100
+                              "today_pnl": 100.0, "banked_pnl": 0.0}), encoding="utf-8")
+    monkeypatch.setattr(cycle.trade_guard, "_LAST_SYSTEM_PNL", [100.0, float(MIDNIGHT - 120)], raising=False)
+    monkeypatch.setattr(cycle.trade_guard, "daily_realized_pnl", lambda inst_ids: 0.0)   # 今天现查 ≈ 0
+    cycle.refresh_quota(["X-USDT-SWAP"], now=now)
+    assert cycle.total_margin() == 600.0   # 昨天 100 归集 + 今天 0 = 100（修前会把缓存的 100 再算一次 → 700）
