@@ -525,10 +525,11 @@ def position_metrics(p: dict, ct_val: dict, candles: dict, journal_row=None) -> 
     qty = _f(p.get("closeTotalPos")) or _f(p.get("openMaxPos"))
     pnl, fee = _f(p.get("pnl")) or 0.0, _f(p.get("fee")) or 0.0
     funding, realized = _f(p.get("fundingFee")) or 0.0, _f(p.get("realizedPnl")) or 0.0
+    liq = _f(p.get("liqPenalty")) or 0.0   # 强平罚金（已含在 realizedPnl 里）
     ct, ut = _f(p.get("cTime")), _f(p.get("uTime"))
     m = {"inst": inst, "symbol": sym, "side": side, "version": p.get("_version"),
          "open": ct / 1000 if ct else None, "close": ut / 1000 if ut else None,
-         "pnl": pnl, "fee": fee, "funding": funding, "realized": realized,
+         "pnl": pnl, "fee": fee, "funding": funding, "realized": realized, "liq": liq,
          "lever": _f(p.get("lever")), "notional": None, "fee_rate": None,
          "hold_min": (ut - ct) / 60000 if ct and ut else None}
     notional = None
@@ -563,6 +564,13 @@ def position_metrics(p: dict, ct_val: dict, candles: dict, journal_row=None) -> 
             if m.get("mfe_pct") is not None:
                 m["mfe_r"] = m["mfe_pct"] / risk_pct
     return m
+
+
+def _group(items: list, key: str) -> dict:
+    out = defaultdict(list)
+    for x in items:
+        out[x.get(key)].append(x)
+    return dict(out)
 
 
 def link_journal(positions: list, journal: list, stale_minutes: float) -> dict:
@@ -951,6 +959,21 @@ def analyze(data_root, repo=None, now=None) -> dict:
     links = link_journal(data["positions"], data["journal"], consts.get("STALE_MINUTES") or 120)
     pos_items = [position_metrics(p, ct_val, data["candles"], links.get(i))
                  for i, p in enumerate(data["positions"])]
+    # 统计口径修正（2026-11-30 自动审查）：用户也在同一个账户手动交易。r2.3 起系统每下一单都写执行记录，
+    # 之后开的仓对不上执行记录的算手动单——单独列，不进按版本的统计和触发器（否则手动单的盈亏、手续费、强平
+    # 会算成系统的：2026-11-30 那份导出里 r2.9 名下 13 笔全是手动的 SOXL，系统那段时间一单没下）
+    j_epochs = [e for e in (_f(j.get("epoch")) for j in data["journal"]) if e is not None]
+    first_j = min(j_epochs) if j_epochs else None
+    for i, x in enumerate(pos_items):
+        x["src"] = "system" if i in links else (
+            "manual" if first_j is not None and (x.get("open") or 0) >= first_j else "unknown")
+    manual_items = [x for x in pos_items if x["src"] == "manual"]
+    pos_items = [x for x in pos_items if x["src"] != "manual"]
+    manual = {"n": len(manual_items), "realized": round(sum(x["realized"] for x in manual_items), 4),
+              "fee": round(sum(x["fee"] for x in manual_items), 4),
+              "liq": round(sum(x["liq"] for x in manual_items), 4),
+              "by_symbol": {s: {"n": len(v), "realized": round(sum(x["realized"] for x in v), 4)}
+                            for s, v in sorted(_group(manual_items, "symbol").items())}}
     by_ver_pos = defaultdict(list)
     for m in pos_items:
         by_ver_pos[m["version"]].append(m)
@@ -1009,6 +1032,7 @@ def analyze(data_root, repo=None, now=None) -> dict:
         "positions_by_version": {v: position_stats(by_ver_pos[v]) for v in versions if v in by_ver_pos},
         "positions_all": position_stats(pos_items),
         "positions": pos_items,
+        "positions_manual": manual,   # 手动单（不进上面的统计和触发器）
         "journal": {"n": len(data["journal"]),
                     "by_version_tier": dict(Counter(f"{short_version(j.get('config_version'))} {j.get('tier')}"
                                                     for j in data["journal"])),
@@ -1089,7 +1113,14 @@ def render(m: dict) -> str:
         L.append(f"**{short_version(v)} 按标的**：" + "，".join(
             f"{s} {x['n']} 次（trade {x['trade']}，reject {x['reject']}，信心均值 {num(x['conf_mean'], 0)}）"
             for s, x in d["by_symbol"].items()))
-    L += ["", "## 4. 已平仓（按开仓时的版本；金额 USDT）", ""]
+    L += ["", "## 4. 已平仓（系统单，按开仓时的版本；金额 USDT）", ""]
+    mn = m.get("positions_manual") or {}
+    if mn.get("n"):
+        L.append(f"手动单（r2.3 起没对上系统执行记录的平仓）{mn['n']} 笔：净 {mn['realized']:+.2f}，手续费 {mn['fee']:.2f}"
+                 + (f"，强平罚金 {mn['liq']:.2f}" if mn.get("liq") else "") + "；"
+                 + "，".join(f"{s} {x['n']} 笔 {x['realized']:+.2f}" for s, x in mn["by_symbol"].items())
+                 + "。不计入下表和触发器。")
+        L.append("")
     rows = []
     for v, p in list(m["positions_by_version"].items()) + [("合计", m["positions_all"])]:
         if not p.get("n"):
