@@ -14,6 +14,11 @@ import types
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+# r3.2.3：防护代码的状态目录指到临时目录——测试在 VM 上跑时绝不能读到真实的熔断取消开关、区间状态
+# （r3.2.2 部署时 test_breaker_status... 读到了当天有效的 ops/breaker_override.json，挂了 1 个）
+import os  # noqa: E402
+import tempfile  # noqa: E402
+os.environ["PA_GUARD_BASE"] = tempfile.mkdtemp(prefix="pa_guard_test_")
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
