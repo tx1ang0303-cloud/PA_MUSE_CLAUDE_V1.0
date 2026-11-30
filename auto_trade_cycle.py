@@ -102,7 +102,7 @@ MIN_RISK_PCT = 0.003
 # 2026-11-29 审查新增的开关与记录：
 ALLOW_HEDGE = False  # False：已有反向仓位时 Tier 2a/2b 不开对冲仓，直接跳过（Tier 1 仍是先平反向仓再开）
 TIER2B_MODE = "shadow"  # "shadow" 只记录本来会下的单、不下单；回放验证期望为正后再改 "live"
-CONFIG_VERSION = "2026-12-01-r3.16"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计（r3.16：保本/锁利门槛后移 + 日上限随额度递减 + 空单杠杆降档 + 窄区间退单边；r3.15 漏升此处，本版补上）
+CONFIG_VERSION = "2026-12-01-r3.17"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计（r3.17：币主流相关组 BTC/ETH/SOL 同向最多 2 个）
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 TIER2B_SHADOW_LOG = BASE / "tier2b_shadow.jsonl"  # Tier 2b 影子单记录
 
@@ -348,7 +348,12 @@ CORRELATION_GROUPS = {
     "NFLX": "big_tech", "ORCL": "big_tech",
     "HOOD": "btc_proxy", "CRCL": "btc_proxy", "MARA": "btc_proxy", "RIOT": "btc_proxy", "IREN": "btc_proxy",
     "GLXY": "btc_proxy", "BMNR": "btc_proxy", "SBET": "btc_proxy",
+    # r3.16（用户 2026-12-01“标准收紧”）：币主流同组——BTC 崩盘时山寨 beta>1 齐跌、同向重仓叠加。BTC/ETH/SOL 归一组，
+    # 同组同时最多 2 个（见 GROUP_MAX_CONCURRENT）；其余山寨暂不入组（要更严可扩）。
+    "BTC": "crypto_majors", "ETH": "crypto_majors", "SOL": "crypto_majors",
 }
+# 同一相关组同时在做的上限：默认 1（同组只做一个）；crypto_majors 放到 2（用户“BTC/ETH/SOL 同向最多 2 个”）
+GROUP_MAX_CONCURRENT = {"crypto_majors": 2}
 DEFAULT_STOCK_PICKS = ["SOXL", "MSTR", "TSLA", "PLTR", "NVDA"]  # 拿不到行情时的兜底（前四个分属不同组；r3.8 加到 5 个）
 
 sys.path.insert(0, str(BASE))
@@ -1814,14 +1819,14 @@ def manual_busy_insts(now=None):
 
 
 def _correlated_busy(symbol, busy_insts):
-    """busy_insts 里有没有和 symbol 同一相关组（CORRELATION_GROUPS）的标的，有就返回它的 symbol（r3.2 审查修正）。"""
+    """busy_insts 里同组（CORRELATION_GROUPS）在做的标的数达到该组上限，就返回其中一个的 symbol（表示这组满了、不再加），
+    没满返回 None。r3.2 起默认同组同一时间只做一个；r3.16（用户 2026-12-01“标准收紧”）：crypto_majors（BTC/ETH/SOL）上限 2。"""
     grp = CORRELATION_GROUPS.get(symbol)
     if not grp:
         return None
-    for x in POOL:
-        if x["inst"] in busy_insts and x["symbol"] != symbol and CORRELATION_GROUPS.get(x["symbol"]) == grp:
-            return x["symbol"]
-    return None
+    mates = [x["symbol"] for x in POOL
+             if x["inst"] in busy_insts and x["symbol"] != symbol and CORRELATION_GROUPS.get(x["symbol"]) == grp]
+    return mates[0] if len(mates) >= GROUP_MAX_CONCURRENT.get(grp, 1) else None
 
 
 def _system_active_insts(market):

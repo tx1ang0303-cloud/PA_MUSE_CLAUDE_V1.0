@@ -107,9 +107,18 @@ def test_symbol_limit_is_per_market(rsb, placer):
     st = cycle.register_range_setups([_res("ETH")], now=1000.0)
     assert set(st[ETH]["orders"]) == {"long", "short"}                  # 不影响币（r3.14：两头都挂）
     cycle._save_range({k: {"orders": {"long": {"ord_id": k, "margin": 25.0}}, "filled": {}}
-                       for k in ("BTC-USDT-SWAP", "SOL-USDT-SWAP", "XRP-USDT-SWAP")})   # 币已满 3 个
+                       for k in ("XRP-USDT-SWAP", "DOGE-USDT-SWAP", "AVAX-USDT-SWAP")})   # 币已满 3 个（用非主流，避开 r3.16 crypto_majors 相关组）
     assert ETH not in cycle.register_range_setups([_res("ETH")], now=1900.0)
     assert "个币在做" in _log(rsb)
+
+
+def test_crypto_majors_allow_two_but_block_the_third():
+    # r3.16（用户 2026-12-01“标准收紧”）：BTC/ETH/SOL 同组 crypto_majors，同向最多 2 个；非主流不受限
+    assert cycle.CORRELATION_GROUPS["BTC"] == cycle.CORRELATION_GROUPS["ETH"] == cycle.CORRELATION_GROUPS["SOL"] == "crypto_majors"
+    assert cycle._correlated_busy("ETH", set()) is None                                    # 没别的在做
+    assert cycle._correlated_busy("ETH", {"BTC-USDT-SWAP"}) is None                         # 只有 1 个主流：还能加
+    assert cycle._correlated_busy("ETH", {"BTC-USDT-SWAP", "SOL-USDT-SWAP"}) is not None     # 已有 2 个主流：第 3 个挡下
+    assert cycle._correlated_busy("ETH", {"XRP-USDT-SWAP", "DOGE-USDT-SWAP"}) is None        # 非主流不算同组
 
 
 def test_range_skips_coins_with_trend_pending(monkeypatch, rsb):
@@ -247,10 +256,10 @@ def test_busy_trigger_that_cannot_be_cancelled_is_still_resolved(monkeypatch, rs
 
 def test_market_cap_counts_both_systems(monkeypatch, rsb, placer):
     monkeypatch.setattr(cycle, "MAX_SYMBOLS_PER_MARKET", 3)   # r3.8 起 5 个；这里验证两套系统合计（按原来 3 个的数据）
-    monkeypatch.setattr(cycle, "SYSTEM_POS_INSTS", {"BTC-USDT-SWAP"})            # 顺势系统有 BTC 的仓
+    monkeypatch.setattr(cycle, "SYSTEM_POS_INSTS", {"XRP-USDT-SWAP"})            # 顺势系统有 XRP 的仓（非主流；只留 1 个主流 SOL，不触发 crypto_majors 上限，隔离测市场上限）
     cycle._save_pending({"SOL-USDT-SWAP": {"symbol": "SOL", "algo_id": "A1"}})   # 顺势系统有 SOL 的待触发单
-    cycle._save_range({"XRP-USDT-SWAP": {"orders": {"long": {"ord_id": "X1", "margin": 25.0}}, "filled": {}}})
-    assert cycle._system_active_insts("crypto") == {"BTC-USDT-SWAP", "SOL-USDT-SWAP", "XRP-USDT-SWAP"}
+    cycle._save_range({"DOGE-USDT-SWAP": {"orders": {"long": {"ord_id": "X1", "margin": 25.0}}, "filled": {}}})
+    assert cycle._system_active_insts("crypto") == {"XRP-USDT-SWAP", "SOL-USDT-SWAP", "DOGE-USDT-SWAP"}
     assert cycle._market_full(ETH) and not cycle._market_full("XRP-USDT-SWAP") and not cycle._market_full(SOXL)
     assert ETH not in cycle.register_range_setups([_res("ETH")], now=1000.0)   # 区间系统不加第 4 个币
     assert "合计上限" in _log(rsb) and not placer["placed"]
