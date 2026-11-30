@@ -34,7 +34,7 @@ def test_manual_position_without_stop_gets_a_backstop(monkeypatch, tg):  # noqa:
     cmd = ex.placed[0]
     assert cmd[cmd.index("--tdMode") + 1] == "cross" and "--reduceOnly" in cmd       # 按用户仓位的保证金模式
     rec = tg.load_state()["manual_guard"][f"{INST}|long"]
-    assert rec["px"] == 92.5 and "只防爆仓" in logs[-1]
+    assert rec["px"] == 92.5 and rec["kind"] == "兜底" and "兜底止损 92.5" in logs[-1]
     # 下一轮：仓位加到 5 张、强平价挪到 95（用户加了仓）→ 兜底止损跟着改
     ex.positions = [dict(POS, pos="5", liqPx="95")]
     tg.protect_manual_positions(INST, logs.append, 0.01)
@@ -48,7 +48,7 @@ def test_user_stop_replaces_the_backstop_and_user_orders_are_never_touched(monke
     ex.algos.append({"algoId": "user1", "posSide": "long", "slTriggerPx": "95", "sz": "3", "state": "live", "tag": ""})
     tg.protect_manual_positions(INST, lambda m: None, 0.01)
     assert [a["algoId"] for a in ex.algos] == ["user1"]                               # 系统那张撤掉，用户的留着
-    assert f"{INST}|long" not in (tg.load_state().get("manual_guard") or {})
+    assert "algoId" not in (tg.load_state().get("manual_guard") or {}).get(f"{INST}|long", {})   # r3.4：只留最有利价格
     tg.protect_manual_positions(INST, lambda m: None, 0.01)
     assert not [c for c in ex.calls if "user1" in c]                                  # 用户的单从来不碰
 
