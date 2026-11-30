@@ -958,6 +958,47 @@ def close_position_market(inst_id: str, pos_side: str, log) -> bool:
     return True
 
 
+def extend_runner(inst_id: str, side: str, tp3: float, edge: float, stop: float, log) -> bool:
+    """区间仓顺着强推（r3.6）：把这笔系统仓的 TP3 挪到等距目标 tp3，记下突破点 edge 和突破后的止损 stop
+    （protect_profits 用）。TP3 已经成交过或找不到 TP3 那条腿时返回 False。"""
+    from pa_agent_bridge_live_soxl import tp_limit_orders
+    pos = open_positions(inst_id)
+    p = next((q for q in pos or [] if q["posSide"] == side), None)
+    if p is None or position_owner(inst_id, p) != "system":
+        return False
+    state = load_state()
+    saved = state.get("positions") or {}
+    key = f"{inst_id}|{side}"
+    rec = _rec_for(saved.get(key), p)
+    old = _f(rec.get("tp3")) if rec else None
+    if not old or int(rec.get("tp_done") or 0) >= 3:
+        return False
+    tol = max(abs(old) * 1e-6, 1e-9)
+    orders = _ok_rows(_okx_json("swap", "orders", "--instId", inst_id))
+    algos = active_algos(inst_id)
+    if orders is None or algos is None:
+        return False
+    moved = False
+    for o in tp_limit_orders(orders, side):
+        if is_system_order(o) and abs((_f(o.get("px")) or 0) - old) <= tol:
+            ok, out = _okx("swap", "amend", "--instId", inst_id, "--ordId", str(o.get("ordId")), "--newPx", str(tp3))
+            log(f"[{inst_id}] {side} 仓 TP3 {old} -> {tp3}（区间转趋势，最后三分之一跟着走）" + ("" if ok else f"：失败 {out[-120:]}"))
+            moved = moved or ok
+    for a in algos:
+        if a.get("posSide") == side and is_system_order(a) and abs((_f(a.get("tpTriggerPx")) or 0) - old) <= tol:
+            ok, out = _okx("swap", "algo", "amend", "--instId", inst_id, "--algoId", str(a.get("algoId")),
+                           "--newTpTriggerPx", str(tp3))
+            log(f"[{inst_id}] {side} 仓 TP3（条件单）{old} -> {tp3}" + ("" if ok else f"：失败 {out[-120:]}"))
+            moved = moved or ok
+    if not moved:
+        return False
+    rec.update(tp3=tp3, runner=True, runner_edge=edge, runner_stop=stop)
+    saved[key] = rec
+    state["positions"] = saved
+    save_state(state)
+    return True
+
+
 def protect_profits(inst_id: str, log, tick_sz: float | None = None):
     """止盈后移止损（平仓设计 1；r3.2 用户“止盈也是分段的吧，保证盈利最大化和安全性”）：
     TP1 成交后剩下的止损移到入场价（保本）、只留一段；TP2 成交后再移到 TP1（锁住利润）。
@@ -976,7 +1017,7 @@ def protect_profits(inst_id: str, log, tick_sz: float | None = None):
         side = p["posSide"]
         key = f"{inst_id}|{side}"
         rec = _rec_for(saved.get(key), p)   # r3.2 审查修正：按开仓时间认，旧仓的记录不套到新仓上
-        if not rec or rec.get("locked"):
+        if not rec or (rec.get("locked") and not rec.get("runner")) or rec.get("runner_stopped"):
             continue
         if position_owner(inst_id, p) != "system":
             continue   # r3.0：手动仓不管
@@ -1001,7 +1042,7 @@ def protect_profits(inst_id: str, log, tick_sz: float | None = None):
             cands.append((tp1, "锁利"))           # TP2 也成交了（还剩第三段）：止损移到 TP1
         if done >= 1 and not rec.get("breakeven"):
             cands.append((be, "保本"))            # r3.2 审查修正：锁利那一档现价不允许时退回保本
-        if not cands:
+        if not cands and not rec.get("runner"):
             continue
         # 新止损必须在有效一侧：做多时在现价下方，做空时在现价上方。价格已回到那一侧时 OKX 会拒单（51278，
         # 如 LINK 2026-11-28 11:50 入场 9.225、现价 9.241 时移止损被拒），这次不动、也不记，下轮价格回来再移。
@@ -1009,6 +1050,11 @@ def protect_profits(inst_id: str, log, tick_sz: float | None = None):
         if not live:
             # 2026-11-28 复查 L3：拿不到现价时不移（方向有效性无从判断），下轮再试。
             log(f"[{inst_id}] 拿不到现价，跳过本轮止损移动。")
+            continue
+        edge, rstop = _f(rec.get("runner_edge")), _f(rec.get("runner_stop"))
+        if rec.get("runner") and edge and rstop and ((live > edge) if long else (live < edge)):
+            cands.insert(0, (rstop, "突破保护"))   # r3.6：真突破后止损挪到突破点往回 10% 区间高度（比锁利、保本都紧）
+        if not cands:
             continue
         ok_c = [(t, w) for t, w in cands if ((t < live * 0.9995) if long else (t > live * 1.0005))]
         if not ok_c:
@@ -1054,6 +1100,8 @@ def protect_profits(inst_id: str, log, tick_sz: float | None = None):
         rec["breakeven"] = True
         if what == "锁利":
             rec["locked"] = True
+        if what == "突破保护":
+            rec["runner_stopped"] = True
         if not rec.get("ctime") and p.get("cTime"):
             rec["ctime"] = p.get("cTime")
         saved[key] = rec
