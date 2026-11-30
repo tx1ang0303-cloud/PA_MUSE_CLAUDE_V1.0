@@ -83,18 +83,18 @@ def test_clean_range_gives_both_sides(pa):
     assert res["range"]["touches_high"] >= 2 and res["range"]["touches_low"] >= 2
     assert all(res["range"]["spread"].values())                     # 前后半段上下沿都碰过
     assert list(res["plans"]) == ["long", "short"]                  # r3.14：两头都挂
-    assert "多单挂 99.3" in res["reason"] and "空单挂 100.7" in res["reason"]
+    assert "多单挂 99.16" in res["reason"] and "空单挂 100.84" in res["reason"]
     assert res["range"]["side_pick"]["pick"] == "both" and res["range"]["side_pick"]["score"] >= 1
     lg, sh = res["plans"]["long"], res["plans"]["short"]            # r3.14：两头都在同一个结论里
-    # 入场在边缘往里 15%、止损在边缘外 20%；r3.2 止盈三段：TP1 中线、TP2 走到对面挂单价的 3/4、TP3 对面挂单价
+    # r3.19：入场在边缘往里 8%（原 15%）、止损在边缘外 20%；r3.2 止盈三段：TP1 中线、TP2 对面挂单价 3/4、TP3 对面挂单价
     assert (lg["entry_price"], lg["stop_loss_price"], lg["take_profit_price"], lg["take_profit_price_2"],
-            lg["take_profit_price_3"]) == (99.3, 98.6, 100.0, 100.35, 100.7)
+            lg["take_profit_price_3"]) == (99.16, 98.6, 100.0, 100.42, 100.84)
     assert (sh["entry_price"], sh["stop_loss_price"], sh["take_profit_price"], sh["take_profit_price_2"],
-            sh["take_profit_price_3"]) == (100.7, 101.4, 100.0, 99.65, 99.3)
-    # 止损 0.7、ATR 0.5：前两段只放得下一段（离入场价 1 个 ATR），加上结构止损共两段
-    assert lg["stop_stages"] == [98.8] and sh["stop_stages"] == [101.2]
+            sh["take_profit_price_3"]) == (100.84, 101.4, 100.0, 99.58, 99.16)
+    # r3.19 缩进 8% 后入场离止损只 0.56（< 1 个 ATR 0.5 的放置间隔）：中间段放不下，只剩结构止损一段
+    assert lg["stop_stages"] == [] and sh["stop_stages"] == []
     assert lg["order_type"] == "区间单" and lg["tier"] == "区间" and lg["signal_tf"] == "5m"
-    assert lg["estimated_win_rate"] == 60 and lg["expectancy_r"] > 0
+    assert lg["estimated_win_rate"] == 50 and lg["expectancy_r"] > 0   # r3.19：RR 升到 1.5 → 胜率档降到 50%、期望仍为正
     assert lg["cost_win_pct"] == pytest.approx(0.0005) and lg["cost_loss_pct"] == pytest.approx(0.0009)  # 挂单入场
 
 
@@ -124,12 +124,12 @@ def test_k1_closing_outside_waits(pa):
 
 
 def test_price_past_one_entry_keeps_only_the_other_side(pa):
-    res = br.decide_range(_frame(_rows(last=(99.5, 99.6, 99.2, 99.25))), 0.01)   # 现价已在多单挂单价 99.3 下方
+    res = br.decide_range(_frame(_rows(last=(99.3, 99.4, 99.08, 99.12))), 0.01)   # 现价 99.12 已在多单挂单价 99.16（8%）下方
     assert res["outcome"] == "trade" and list(res["plans"]) == ["short"]
     assert "本轮不挂多单" in res["reason"]
 
 
-@pytest.mark.parametrize("scale, word", [(0.25, "止损"), (0.45, "期望")])
+@pytest.mark.parametrize("scale, word", [(0.25, "止损"), (0.45, "止损")])   # r3.19：8% 缩进后 RR 升到 1.5，0.45 小区间按「止损不足 0.3%」拦（原 15% 下走「期望为负」那档，8% 下不再触发）
 def test_range_too_small_for_costs_rejects(pa, scale, word):
     res = br.decide_range(_frame(_rows(), scale=scale), 0.01)
     assert res["outcome"] == "reject" and word in res["reason"] and not res["plans"]

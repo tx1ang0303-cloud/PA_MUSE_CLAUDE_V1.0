@@ -82,6 +82,6 @@ def test_range_keeps_both_sides_regardless_of_bias(pa):  # noqa: F811
 def test_range_keeps_the_placeable_side_even_against_the_bias(pa):  # noqa: F811
     # r3.14：现价在上沿挂单价上面，空单挂不了（只做挂单会吃单）；剩下的多单照挂——不再因为近端偏空就不逆着做
     pa["dir"] = "bearish"
-    res = br.decide_range(_frame(_rows(last=(100.6, 100.9, 100.5, 100.8))), 0.01)
+    res = br.decide_range(_frame(_rows(last=(100.6, 100.95, 100.5, 100.88))), 0.01)   # r3.19：现价 100.88 在上沿挂单价 100.84（8%）之上
     assert res["outcome"] == "trade" and list(res["plans"]) == ["long"]
     assert "不逆着做" not in res["reason"] and "本轮不挂空单" in res["reason"]
