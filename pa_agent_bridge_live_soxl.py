@@ -81,7 +81,7 @@ LIQ_MMR_ALLOWANCE = 0.01
 # 防插针（r3.2，用户 2026-11-30 定“需要防止假空或者假多”）：币的止损、条件触发单按标记价格触发（标记价格
 # 取多家交易所的指数，只在 OKX 上的插针不会触发）；股票合约正股休市时标记价格怎么走还没核实（冻住的话止损
 # 永远不触发），先按最新成交价。止盈不改（插针碰到止盈是好事）。名单要和 auto_trade_cycle.POOL_STOCKS 一致（测试锁着）。
-STOCK_PERP_SYMBOLS = frozenset({"SOXL", "TQQQ", "NVDA", "TSLA", "PLTR", "MSTR", "COIN", "QQQ", "AAPL", "MSFT", "AMZN", "GOOGL", "META", "AMD", "AVGO", "NFLX", "ORCL", "MU", "INTC", "TSM", "ARM", "SMCI", "SPY", "IWM", "HOOD", "CRCL", "MARA", "RIOT", "IREN", "GLXY", "BMNR", "SBET", "BABA", "UBER", "SHOP", "APP", "RDDT", "IONQ", "RKLB", "OKLO", "GME"})   # r3.8 含候选（核心池 + EXTRA_STOCKS）
+STOCK_PERP_SYMBOLS = frozenset({"SOXL", "TQQQ", "NVDA", "TSLA", "PLTR", "MSTR", "COIN", "QQQ", "AAPL", "MSFT", "AMZN", "GOOGL", "META", "AMD", "AVGO", "NFLX", "ORCL", "MU", "INTC", "TSM", "ARM", "SMCI", "SPY", "IWM", "HOOD", "CRCL", "MARA", "RIOT", "IREN", "GLXY", "BMNR", "SBET", "BABA", "UBER", "SHOP", "APP", "RDDT", "IONQ", "RKLB", "OKLO", "GME", "CRM", "ADBE", "QCOM", "TXN", "CSCO", "PYPL", "DIS", "BA", "PDD", "MRVL"})   # r3.8/r3.13 含候选（核心池 + EXTRA_STOCKS）
 
 
 def trigger_px_type(inst_id: str) -> str:

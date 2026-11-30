@@ -68,6 +68,15 @@ RISK_REF_FACTOR = 0.5       # r3.7：档位系数 0.5（确认单）对应 RISK_
                             #   RULES_MARGIN_FACTOR 变）
 RISK_MIN_MARGIN = 5.0       # r3.7：额度只剩一点时，剩余可用的保证金低于它（也低于这单本来要的）就不做
 MAX_TOTAL_MARGIN = 500.0  # r3.3（用户 2026-11-30“我总共给你500的额度”，选“交易总额度 500 USDT”，单笔大小不变）：300→500；用户的手动仓不占这个额度（原 2026-11-29 定 200→300）
+# r3.13（用户 2026-11-30“如果有盈利，是否盈利部分可以加到总额度里”，选“盈加亏减、封顶 1000”）：动态总额度 =
+# clamp(基础 MAX_TOTAL_MARGIN + 累计已实现系统单净盈亏, QUOTA_FLOOR, QUOTA_CAP)——赚了往上、亏了往下（回撤自动降风险）。
+# 每单 4% 和每日上限都按动态额度比例走（每日上限比例 = MAX_DAY_RISK_USDT / MAX_TOTAL_MARGIN = 0.18）。封顶 1000，
+# 再大要用户往账户转钱（沿用 B 档约定）。实际额度 / 每日上限走访问器 total_margin() / day_risk_limit()（下面 refresh_quota
+# 每轮更新 _DYN_*）；基础常量 MAX_TOTAL_MARGIN / MAX_DAY_RISK_USDT 保持锁定值不变。只算已平仓系统单、不含手动仓 / 浮盈。
+QUOTA_FLOOR = 250.0   # 动态额度地板：回撤后最低做到这个额度
+QUOTA_CAP = 1000.0    # 动态额度封顶
+_DYN_TOTAL_MARGIN = MAX_TOTAL_MARGIN   # refresh_quota 每轮更新；没刷新过就是基础额度
+_DYN_DAY_RISK = MAX_DAY_RISK_USDT
 # 2026-11-29 审查：PA 信心改为统一标尺（最高 80，四项核心条件全满足的强信号 60–80）。
 # 旧标尺被提示词锚在 25–59，所以 11-28 10:11 从 60 降到 50；新标尺下 50–59 是「合格但有瑕疵」，
 # 全仓只给 >=60 的强信号。这不是回退到 11-28 之前的设置，而是标尺变了。
@@ -92,7 +101,7 @@ MIN_RISK_PCT = 0.003
 # 2026-11-29 审查新增的开关与记录：
 ALLOW_HEDGE = False  # False：已有反向仓位时 Tier 2a/2b 不开对冲仓，直接跳过（Tier 1 仍是先平反向仓再开）
 TIER2B_MODE = "shadow"  # "shadow" 只记录本来会下的单、不下单；回放验证期望为正后再改 "live"
-CONFIG_VERSION = "2026-11-30-r3.11"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
+CONFIG_VERSION = "2026-11-30-r3.13"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 TIER2B_SHADOW_LOG = BASE / "tier2b_shadow.jsonl"  # Tier 2b 影子单记录
 
@@ -282,11 +291,15 @@ POOL_BY_SYMBOL = {s["symbol"]: s for s in POOL}
 # 挑上过又被挑掉的标的留在池子里只防护、不开新仓（条目 active=False）。
 EXTRA_STOCKS = ["AAPL", "MSFT", "AMZN", "GOOGL", "META", "AMD", "AVGO", "NFLX", "ORCL", "MU", "INTC", "TSM",
                 "ARM", "SMCI", "SPY", "IWM", "HOOD", "CRCL", "MARA", "RIOT", "IREN", "GLXY", "BMNR", "SBET",
-                "BABA", "UBER", "SHOP", "APP", "RDDT", "IONQ", "RKLB", "OKLO", "GME"]
+                "BABA", "UBER", "SHOP", "APP", "RDDT", "IONQ", "RKLB", "OKLO", "GME",
+                # r3.13 候选池扩大（用户“更大候选池”，稳妥档：再补一批流动性好的大盘）
+                "CRM", "ADBE", "QCOM", "TXN", "CSCO", "PYPL", "DIS", "BA", "PDD", "MRVL"]
 EXTRA_CRYPTO = ["ADA", "LTC", "TRX", "SUI", "TON", "DOT", "BCH", "HYPE", "APT", "NEAR", "ARB", "OP",
                 "UNI", "AAVE", "ENA", "ETC", "FIL", "WLD", "ONDO", "TRUMP", "WIF", "INJ", "TIA", "SEI",
-                "LDO", "CRV", "TAO", "ICP", "ATOM", "HBAR", "XLM", "ZEC", "PENGU", "FARTCOIN", "VIRTUAL", "PUMP"]
-POOL_MAX_PER_MARKET = 16
+                "LDO", "CRV", "TAO", "ICP", "ATOM", "HBAR", "XLM", "ZEC", "PENGU", "FARTCOIN", "VIRTUAL", "PUMP",
+                # r3.13
+                "POL", "SHIB", "PEPE", "BONK", "JUP", "PYTH", "RENDER", "FET", "MKR", "STX"]
+POOL_MAX_PER_MARKET = 24  # r3.8 定 16；r3.13（原 r3.12 扩池并入，用户“更大候选池”稳妥档）→ 24：每市场可开新仓的标的上限（每轮仍只做 MAX_SLOTS/CRYPTO_SLOTS 个、总额度不变，不多耗 token）
 UNIVERSE_PARAMS = {   # 候选的门槛：24 小时成交额（USDT）、上线天数、最低价格、交易所最大杠杆
     "stocks": {"max_pool": POOL_MAX_PER_MARKET, "min_turnover": 1_000_000.0, "min_days": 7, "min_price": 1.0, "min_lever": 10},
     "crypto": {"max_pool": POOL_MAX_PER_MARKET, "min_turnover": 20_000_000.0, "min_days": 30, "min_price": 0.01,
@@ -297,6 +310,8 @@ UNIVERSE_RETRY_MIN = 30   # 拉取失败后 30 分钟内不再重拉
 # 审查修正：路径可由环境变量 PA_UNIVERSE_FILE 指定——测试指到临时目录（在 VM 上跑测试时绝不能读到真实的缓存，否则
 # 池子里多出候选、按核心池写的测试会挂，之后每次部署都过不了测试被回滚）
 INSTRUMENTS_FILE = Path(os.environ.get("PA_UNIVERSE_FILE") or (BASE / "instruments_meta.json"))
+# r3.13 动态额度账本（同样可用环境变量指到临时目录，测试不读 VM 的真实账本）：{bjdate, today_pnl, banked_pnl}
+QUOTA_FILE = Path(os.environ.get("PA_QUOTA_FILE") or (BASE / "quota_ledger.json"))
 _CORE_STOCKS = [dict(s) for s in POOL_STOCKS]
 _CORE_CRYPTO = [dict(s) for s in POOL_CRYPTO]
 
@@ -326,6 +341,8 @@ CORRELATION_GROUPS = {
     # r3.8 候选
     "AMD": "semis_nasdaq", "AVGO": "semis_nasdaq", "MU": "semis_nasdaq", "INTC": "semis_nasdaq", "TSM": "semis_nasdaq",
     "ARM": "semis_nasdaq", "SMCI": "semis_nasdaq", "SPY": "semis_nasdaq",
+    # r3.13 新增的半导体归同一组（同组每轮只做一个，避免同向重仓）
+    "QCOM": "semis_nasdaq", "TXN": "semis_nasdaq", "MRVL": "semis_nasdaq",
     "AAPL": "big_tech", "MSFT": "big_tech", "AMZN": "big_tech", "GOOGL": "big_tech", "META": "big_tech",
     "NFLX": "big_tech", "ORCL": "big_tech",
     "HOOD": "btc_proxy", "CRCL": "btc_proxy", "MARA": "btc_proxy", "RIOT": "btc_proxy", "IREN": "btc_proxy",
@@ -1122,9 +1139,80 @@ def build_tier2b_plan(sym, stage1, s2dec, live_px):
                  f"止损 {sl_r} TP1 {tp1} TP2 {tp2}（风险 {round(risk, 4)}）")
 
 
+def total_margin():
+    """r3.13 当前动态总额度（USDT）。refresh_quota 每轮按「基础 MAX_TOTAL_MARGIN + 累计已实现系统单净盈亏」更新
+    _DYN_TOTAL_MARGIN；没刷新过就是基础额度。手动仓不占这个额度。"""
+    return _DYN_TOTAL_MARGIN
+
+
+def day_risk_limit():
+    """r3.13 当前每日风险上限（USDT）= 动态总额度 × 基础比例（MAX_DAY_RISK_USDT / MAX_TOTAL_MARGIN = 90/500 = 0.18）。"""
+    return _DYN_DAY_RISK
+
+
+def _bj_date_str(now=None):
+    """北京时间（固定 +8，中国无夏令时）的日期 YYYY-MM-DD；和 trade_guard.daily_realized_pnl 的「今天」口径一致。"""
+    cst = timezone(timedelta(hours=8))
+    t = datetime.now(cst) if now is None else datetime.fromtimestamp(now, cst)
+    return t.strftime("%Y-%m-%d")
+
+
+def _system_pnl_today(inst_ids):
+    """今天（北京时间）系统自己开的已平仓位的已实现净盈亏（USDT，signed，赚为正；OKX realizedPnl 已含手续费 / 资金费 /
+    强平罚金）。优先用熔断检查刚查到的（10 分钟内），没有再查一次。查不到返回 None（不猜 0）。"""
+    try:
+        last = getattr(trade_guard, "_LAST_SYSTEM_PNL", None)
+        if last and last[0] is not None and time.time() - float(last[1]) < 600:
+            return float(last[0])
+        return trade_guard.daily_realized_pnl(list(inst_ids))
+    except Exception:
+        return None
+
+
+def refresh_quota(inst_ids, now=None):
+    """r3.13（用户“如果有盈利，是否盈利部分可以加到总额度里”，选“盈加亏减、封顶 1000”）：动态总额度 =
+    clamp(基础 MAX_TOTAL_MARGIN + 累计已实现系统单净盈亏, QUOTA_FLOOR, QUOTA_CAP)。累计 = 账本里过去各天之和
+    （跨北京日时把上一天最后看到的今日数归集一次） + 今天的实时数；查不到今天的数就沿用账本里的，不乱动。每日风险上限
+    按同比例跟着走，并同步到 trade_guard.DAILY_LOSS_LIMIT（熔断线）。只改 _DYN_* 和账本文件，不碰锁定的基础常量。"""
+    global _DYN_TOTAL_MARGIN, _DYN_DAY_RISK
+    today = _bj_date_str(now)
+    try:
+        led = json.loads(QUOTA_FILE.read_text(encoding="utf-8"))
+        led = led if isinstance(led, dict) else {}
+    except Exception:
+        led = {}
+    banked = _num(led.get("banked_pnl")) or 0.0
+    stored_today = _num(led.get("today_pnl")) or 0.0
+    if led.get("bjdate") and led.get("bjdate") != today:   # 跨天：把上一天最后看到的今日数归集进往日累计（只归一次）
+        banked += stored_today
+        stored_today = 0.0
+    tp = _system_pnl_today(inst_ids)
+    today_pnl = tp if tp is not None else stored_today
+    cumulative = banked + today_pnl
+    quota = min(QUOTA_CAP, max(QUOTA_FLOOR, MAX_TOTAL_MARGIN + cumulative))
+    _DYN_TOTAL_MARGIN = round(quota, 2)
+    _DYN_DAY_RISK = round(quota * MAX_DAY_RISK_USDT / MAX_TOTAL_MARGIN, 2)
+    try:
+        trade_guard.DAILY_LOSS_LIMIT = _DYN_DAY_RISK   # 熔断线按动态额度比例走（亏损天更严、盈利天更松）
+    except Exception:
+        pass
+    try:   # 账本：即使今天查不到数，也更新好日期 / 往日累计，避免下轮重复归集
+        QUOTA_FILE.write_text(json.dumps({"bjdate": today, "today_pnl": round(today_pnl, 6),
+                                          "banked_pnl": round(banked, 6)}, ensure_ascii=False, indent=1),
+                              encoding="utf-8")
+    except Exception:
+        pass
+    log(f"[额度] 总额度 {_DYN_TOTAL_MARGIN:g}（基础 {MAX_TOTAL_MARGIN:g} + 累计系统净盈亏 {cumulative:+.2f}："
+        f"往日 {banked:+.2f} + 今日 {today_pnl:+.2f}；地板 {QUOTA_FLOOR:g} 顶 {QUOTA_CAP:g}"
+        + ("" if tp is not None else "；今天查不到盈亏，沿用账本")
+        + f"）；每单最多亏 {_DYN_TOTAL_MARGIN * RISK_PER_TRADE_PCT:.1f}、每日上限 {_DYN_DAY_RISK:g}")
+    return _DYN_TOTAL_MARGIN
+
+
 def risk_usdt_for(factor):
-    """r3.7：这一档打到止损（含成本）最多亏多少 USDT = 总额度 × RISK_PER_TRADE_PCT × 档位系数 / RISK_REF_FACTOR。"""
-    return MAX_TOTAL_MARGIN * RISK_PER_TRADE_PCT * float(factor) / RISK_REF_FACTOR
+    """r3.7：这一档打到止损（含成本）最多亏多少 USDT = 总额度 × RISK_PER_TRADE_PCT × 档位系数 / RISK_REF_FACTOR。
+    r3.13：总额度用动态的 total_margin()。"""
+    return total_margin() * RISK_PER_TRADE_PCT * float(factor) / RISK_REF_FACTOR
 
 
 def risk_margin(dec, is_long, factor, lev_mult=1.0, max_lever=None):
@@ -1339,29 +1427,29 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
             log(f"[{inst}] {tier}：查不到今天系统单的盈亏，算不了每天上限，这单不做。")
             return
         open_r = _open_risk_usdt(all_pos)
-        day_room = MAX_DAY_RISK_USDT - lost - open_r
+        day_room = day_risk_limit() - lost - open_r
         if day_room < min(rm[2], 1.0):
             log(f"[{inst}] {tier}：今天已亏 {lost:.2f} + 在做的单打止损会亏 {open_r:.2f}，已到每天上限 "
-                f"{MAX_DAY_RISK_USDT:g}，跳过。")
+                f"{day_risk_limit():g}，跳过。")
             return
         if day_room < rm[2]:
-            log(f"[{inst}] {tier}：今天已亏 {lost:.2f} + 在做的单打止损会亏 {open_r:.2f}，离每天上限 {MAX_DAY_RISK_USDT:g} "
+            log(f"[{inst}] {tier}：今天已亏 {lost:.2f} + 在做的单打止损会亏 {open_r:.2f}，离每天上限 {day_risk_limit():g} "
                 f"只剩 {day_room:.2f}：这单打到止损最多亏 {rm[2]:.2f} → {day_room:.2f}。")
             risk_send = round(day_room, 4)
             new_margin = long_margin = short_margin = round(new_margin * day_room / rm[2], 4)
     if rm:   # r3.7：按风险定仓的单，桥接算出的保证金不超过单笔上限、总额度剩余、可用余额（剩得少就缩小，不整单放弃）
         avail = usdt_avail()
-        max_margin = round(min(MAX_TRADE_MARGIN, MAX_TOTAL_MARGIN - used_total - reserved_margin, avail * 0.95), 4)
+        max_margin = round(min(MAX_TRADE_MARGIN, total_margin() - used_total - reserved_margin, avail * 0.95), 4)
         if max_margin < min(new_margin, RISK_MIN_MARGIN):
-            log(f"[{inst}] {tier}：额度不够（总额度 {MAX_TOTAL_MARGIN}，已有 {used_total}"
+            log(f"[{inst}] {tier}：额度不够（总额度 {total_margin():g}，已有 {used_total}"
                 + (f" + 未触发的单 {reserved_margin}" if reserved_margin else "")
                 + f"；可用 USDT {avail}），这单约要 {new_margin:.2f}，跳过。")
             return
         if max_margin < new_margin:
             log(f"[{inst}] {tier}：额度只剩 {max_margin:.2f}，这单按它缩小（打到止损少亏）。")
             new_margin = max_margin
-    elif used_total + reserved_margin + new_margin > MAX_TOTAL_MARGIN:
-        log(f"[{inst}] {tier}：将超总额度 {MAX_TOTAL_MARGIN} 上限（全部已有 {used_total}"
+    elif used_total + reserved_margin + new_margin > total_margin():
+        log(f"[{inst}] {tier}：将超总额度 {total_margin():g} 上限（全部已有 {used_total}"
             + (f" + 未触发的触发单 {reserved_margin}" if reserved_margin else "")
             + f" + 新增 {new_margin}），跳过。")
         return
@@ -3088,6 +3176,10 @@ def main():
     except Exception as e:
         log(f"[候选池] 刷新异常：{e}（沿用上次的）")
     inst_ids = [s["inst"] for s in POOL]  # 熔断按全部池内标的算已实现盈亏，不只入选的 4 个
+    try:   # r3.13：动态总额度（按累计已实现系统净盈亏调整，盈加亏减、地板 250、封顶 1000；每单 4% / 每日上限按比例走）
+        refresh_quota(inst_ids)
+    except Exception as e:
+        log(f"[额度] 刷新异常：{e}（沿用上次额度 {total_margin():g}）")
     # 0a. 交易模式（2026-11-29 r2.2，方案 A）：币全天做，股票只在美股时段做，两者可同时生效。
     modes = active_modes()
     log(f"[模式] {'+'.join(modes) if modes else 'off'}"
