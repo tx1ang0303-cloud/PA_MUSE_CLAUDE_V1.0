@@ -1,8 +1,8 @@
 {
- "tag": "v2026.12.01-r3.16",
+ "tag": "v2026.12.01-r3.17",
  "set_at": "2026-12-01",
  "set_by": "claude",
  "approved_by": "user",
- "approved_message": "发 r3.16 再聊系统（用户选「放开跑 / 标准收紧 / 窄区间退单边」+「发 r3.16」）",
- "reason": "r3.16：P1a 浮盈保护门槛后移（PROFIT_BE_R 0.7→1.0、PROFIT_LOCK_R 1.0→1.5，少被 15m 噪音扫出后踏空）；P2b 日风险上限随额度递减（额度<=500 按 0.18 等比降；超过 500 的部分按 0.10 增长，封顶 1000 处日上限 180→140=14%）；P2c 空单杠杆降一档（SHORT_LEV_TIERS 顶 50→25，LONG 不变，逼空尾部保护）；P0-4 窄区间退单边（高度<3 ATR 的窄区间只挂占优一边，避开插针双杀）；CONFIG_VERSION 补升到 2026-12-01-r3.16（r3.15 漏升）。参数锁同步，Pyodide 420 passed。留作单独一步：P2a 币相关组、P1b 放开 2R 封顶+末段跟踪止盈。"
+ "approved_message": "继续优化（用户「标准收紧」里的 P2a 币相关组）",
+ "reason": "r3.17（用户「标准收紧」P2a）：币主流相关组——BTC/ETH/SOL 归 crypto_majors 组、同向最多 2 个（GROUP_MAX_CONCURRENT 默认 1、crypto_majors 2；_correlated_busy 改为统计同组在做数、达上限才挡）。原来币无相关组、BTC 崩盘时可同时满仓多个高相关币同向齐跌叠加；现在主流同向封顶 2 个。其余山寨暂不入组，选币端 rotate_crypto 不动（执行层已兜住）。CONFIG_VERSION→2026-12-01-r3.17。受影响的两市场上限用例改用非主流币隔离、新增 test_crypto_majors_allow_two_but_block_the_third，Pyodide 421 passed。"
 }
