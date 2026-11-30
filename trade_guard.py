@@ -419,8 +419,9 @@ def attach_missing_oco(inst_id: str, lot_sz: float, log,
                                   stages_placed=bool(stages_ok) or not stages,   # r3.2 分段
                                   tp_done=tp_done, breakeven=bool(rec0.get("breakeven")),
                                   locked=bool(rec0.get("locked")),
-                                  **{k: rec0[k] for k in ("runner", "runner_edge", "runner_stop", "runner_stopped")
-                                     if k in rec0})   # r3.6 审查修正：区间转趋势的记录不丢
+                                  **{k: rec0[k] for k in ("runner", "runner_edge", "runner_stop", "runner_stopped",
+                                                          "risk0", "peak", "peak_ts")
+                                     if k in rec0})   # r3.6 / r3.11 审查修正：区间转趋势、浮盈保护的记录不丢
         else:
             log(f"[{inst_id}] {side} 仓保护单补挂失败，下轮重试。")
     if fixed or recorded:
@@ -1073,13 +1074,25 @@ def protect_profits(inst_id: str, log, tick_sz: float | None = None):
         r0 = _f(rec.get("risk0"))
         if not r0 and not rec.get("breakeven") and _f(rec.get("sl")):
             r0 = abs(entry - _f(rec.get("sl")))   # 原始止损距离（还没挪过止损时的结构止损）
+        if not r0 and rec.get("breakeven"):   # 审查修正：已保本 / 锁利的老记录从还留着的下单计划里补
+            e_rec = _f(rec.get("entry")) or entry
+            for pv in (state.get("plans") or {}).values():
+                pe, ps = _f((pv or {}).get("entry")), _f((pv or {}).get("sl"))
+                if pv.get("instId") == inst_id and pv.get("posSide") == side and pe and ps and abs(pe - e_rec) <= 0.005 * e_rec:
+                    r0 = abs(pe - ps)
+                    break
+        if r0 and not _f(rec.get("risk0")):
             rec["risk0"] = round(r0, 12)
             saved[key] = rec
             changed = True
+        if r0 and not rec.get("ctime") and p.get("cTime"):
+            rec["ctime"] = p.get("cTime")   # 审查修正：记下开仓时间，同价位很快再开的新仓不会套用这条记录的最高点
         gain = 0.0
         if r0:
             since = max(_f(p.get("cTime")) or 0, _f(rec.get("peak_ts")) or 0)
             seen = [live] + _recent_1m_closes(inst_id, since)
+            if not _f(rec.get("peak")) and _f(p.get("cTime")):
+                seen += _closes_since(inst_id, _f(p.get("cTime")), "5m", 100)   # 第一次看到：补开仓以来的最高点
             peak0 = _f(rec.get("peak")) or entry
             peak = max([peak0] + seen) if long else min([peak0] + seen)
             if peak != _f(rec.get("peak")):
@@ -1088,17 +1101,18 @@ def protect_profits(inst_id: str, log, tick_sz: float | None = None):
                 changed = True
             rec["peak_ts"] = round(time.time() * 1000)
             gain = ((peak - entry) if long else (entry - peak)) / r0
-            trail = None
+            trails = []
             if gain >= PROFIT_LOCK_R:
                 lk = entry + PROFIT_LOCK_FRAC * (peak - entry)
                 lk = max(lk, be) if long else min(lk, be)
                 lk = round_to_tick(lk, tick_sz, up=not long) if tick_sz else round(lk, 10)
-                trail = (lk, "浮盈锁利")
-            elif gain >= PROFIT_BE_R and not rec.get("breakeven"):
-                trail = (be, "浮盈保本")
+                trails.append((lk, "浮盈锁利"))
+            if gain >= PROFIT_BE_R and not rec.get("breakeven"):
+                trails.append((be, "浮盈保本"))   # 审查修正：锁一半那个价已经被跌穿时，退一步到保本
             cur = _f(rec.get("sl")) if rec.get("breakeven") else None
-            if trail and (cur is None or ((trail[0] - cur) if long else (cur - trail[0])) >= PROFIT_STEP_R * r0 - 1e-12):
-                cands.append(trail)
+            for trail in trails:
+                if cur is None or ((trail[0] - cur) if long else (cur - trail[0])) >= PROFIT_STEP_R * r0 - 1e-12:
+                    cands.append(trail)
         if not cands:
             continue
         ok_c = [(t, w) for t, w in cands if ((t < live * 0.9995) if long else (t > live * 1.0005))]
@@ -1117,9 +1131,16 @@ def protect_profits(inst_id: str, log, tick_sz: float | None = None):
         if not sls:
             continue
         tol = max(abs(target) * 1e-6, 1e-9)
+        # r3.11 审查修正：已经有一张盖满整笔仓、比目标还紧的系统止损（比如上一轮撤其余段没撤干净、记录里的 sl 没更新），
+        # 就不动——否则会把最远那张挪到较松的目标、再把这张更紧的当“其余段”撤掉，反而放松
+        t_px, t_sz = _f(sls[0].get("slTriggerPx")), _f(sls[0].get("sz")) or 0
+        if t_px is not None and t_sz >= p["pos"] - 1e-9 and abs(t_px - target) > tol \
+                and ((t_px > target) if long else (t_px < target)):
+            continue
         at = [a for a in sls if abs((_f(a.get("slTriggerPx")) or 0) - target) <= tol]
         a = at[0] if at else sls[-1]          # 已经移过去的那张，或者离入场价最远的那张（结构止损）
-        extra = [x for x in sls if x is not a]
+        extra = [x for x in sls if x is not a and not (   # 比目标还紧的不撤（审查修正）
+            (_f(x.get("slTriggerPx")) or 0) - target > tol if long else target - (_f(x.get("slTriggerPx")) or 0) > tol)]
         if not at:
             ok, out = _okx("swap", "algo", "amend", "--instId", inst_id,
                            "--algoId", str(a.get("algoId")),
@@ -1166,7 +1187,7 @@ move_sl_to_breakeven = protect_profits   # 旧名字（r3.2 前叫保本移动�
 
 def close_stale_positions(inst_id: str, log):
     """时间止损（平仓设计 3）：持仓超过 8 小时还没碰到 TP1（张数还是满仓），市价平掉。
-    TP1 已成交过的（张数减半、已保本）不管，让它自己走到 TP2/止损。
+    TP1 已成交过的（张数减半、已保本）不管，让它自己走到 TP2/止损；r3.11 起浮盈保护已把止损挪到保本以上的也不管（已保本）。
     开仓时间只取持仓 cTime，拿不到就跳过本轮（不猜——2026-11-28 复查 L4：
     state 的 updated_at 是记录最后更新时间，晚于开仓，会低估仓龄）。"""
     state = load_state()
@@ -1309,6 +1330,23 @@ def _manual_guard_px(side: str, avg, liq, live, tick_sz=None):
     if (px <= liq) if long else (px >= liq):
         return None
     return px
+
+
+def _closes_since(inst_id: str, since_ms: float, bar: str = "5m", limit: int = 100) -> list:
+    """开仓以后收盘的 K 线收盘价（r3.11 审查修正：第一次看到这笔仓时——上线前就开着的单、监控中断过——用 5 分钟线补出
+    开仓以来的最高点；2026-11-30 MSTR 13:05 到过 83.28，只看最近 10 根 1 分钟线会漏掉）。查不到返回空列表。"""
+    span = {"1m": 60000, "5m": 300000, "15m": 900000}.get(bar, 60000)
+    data = _okx_json("market", "candles", inst_id, "--bar", bar, "--limit", str(limit))
+    rows = data if isinstance(data, list) else ((data.get("data") if isinstance(data, dict) else None) or [])
+    out = []
+    for r in rows:
+        try:
+            ts, close = float(r[0]), float(r[4])
+        except (TypeError, ValueError, IndexError, KeyError):
+            continue
+        if ts + span >= since_ms and close > 0:
+            out.append(close)
+    return out
 
 
 def _recent_1m_closes(inst_id: str, since_ms: float) -> list:

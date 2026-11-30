@@ -66,3 +66,67 @@ def test_manual_lock_thresholds_follow_leverage(tg):  # noqa: F811
     assert tg._manual_lock_px("long", 100.0, 100.45, None, lever=5) is None          # 5 倍：还是要涨 1%
     assert tg._manual_lock_px("short", 100.0, 99.5, None, lever=50) == 99.9
     assert tg._manual_lock_px("long", 100.0, 101.2, None) == 100.1                    # 不知道杠杆：原来的 1% / 2%
+
+
+# ── r3.11 审查修正 / MSTR 复盘补充 ─────────────────────────────────────────────────────────
+
+def test_falls_back_to_breakeven_when_the_lock_is_already_crossed(monkeypatch, tg):  # noqa: F811
+    ex = _setup(monkeypatch, tg, 101.6)
+    _rec(tg, peak=104.0, risk0=2.0)            # 到过 2 倍（锁一半 = 102），现在回到 101.6：102 挂不上
+    tg.protect_profits(INST, lambda m: None)
+    assert ex.sls() == [(100.1, 3.0)]          # 退一步：保本 + 手续费
+
+
+def test_never_loosens_a_full_size_tighter_leg(monkeypatch, tg):  # noqa: F811
+    legs = [{"algoId": "t", "posSide": "long", "slTriggerPx": "102", "sz": "3", "state": "live", "tag": "CLI",
+             "cTime": "2000"},
+            {"algoId": "x", "posSide": "long", "slTriggerPx": "99", "sz": "1", "state": "live", "tag": "CLI",
+             "cTime": "2000"}]                 # 上一轮撤其余段没撤干净：102 那张已经盖满整笔仓
+    ex = FakeEx(positions=[POS3], fills=[OPEN_FILL], algos=legs, price=102.6)
+    _wire(monkeypatch, tg, ex)
+    _rec(tg, sl=101.0, stages=[], breakeven=True, risk0=2.0, peak=103.2)   # 记录里的 sl 还是旧的 101
+    tg.protect_profits(INST, lambda m: None)
+    assert sorted(ex.sls()) == [(99.0, 1.0), (102.0, 3.0)]                   # 不会挪到更松的 101.6、把 102 撤掉
+
+
+def test_reattach_keeps_the_trailing_state(monkeypatch, tg):  # noqa: F811
+    pos = {"posSide": "long", "pos": "1", "avgPx": "100", "margin": "10", "cTime": "1000"}
+    ex = FakeEx(positions=[pos], fills=[OPEN_FILL], price=103.0,
+                algos=[{"algoId": "s", "posSide": "long", "slTriggerPx": "101.5", "sz": "1", "state": "live",
+                        "tag": "CLI", "cTime": "2000"}])
+    _wire(monkeypatch, tg, ex)
+    _rec(tg, sl=101.5, stages=[], tp_done=2, breakeven=True, risk0=2.0, peak=103.0, stages_placed=True)
+    tg.attach_missing_oco(INST, 1.0, lambda m: None, None, 0.01)            # TP3 那条腿没了：补挂、重写记录
+    rec = tg.load_state()["positions"][f"{INST}|long"]
+    assert rec["risk0"] == 2.0 and rec["peak"] == 103.0
+
+
+def test_first_sight_backfills_the_peak_since_open(monkeypatch, tg):  # noqa: F811
+    # 2026-11-30 MSTR：上线前开的单，13:05 到过高点，现在已经回落——第一次检查就用开仓以来的 5 分钟线补出最高点
+    ex = _setup(monkeypatch, tg, 101.3)
+    base = ex.okx_json
+
+    def oj(*a, timeout=60):
+        if a[:2] == ("market", "candles") and "5m" in a:
+            return [["2000", "100", "102.5", "100", "102.4", "1"], ["900", "99", "99", "99", "99", "1"]]   # 开仓前那根不算
+        return base(*a, timeout=timeout)
+
+    monkeypatch.setattr(tg, "_okx_json", oj)
+    tg.protect_profits(INST, lambda m: None)
+    rec = tg.load_state()["positions"][f"{INST}|long"]
+    assert rec["peak"] == 102.4 and rec["ctime"] == 1000.0                  # 到过 1.2 倍（锁一半 101.2）
+    assert ex.sls() == [(101.2, 3.0)]
+
+
+def test_short_side_trails_down(monkeypatch, tg):  # noqa: F811
+    pos = {"posSide": "short", "pos": "3", "avgPx": "100", "margin": "10", "cTime": "1000"}
+    legs = [{"algoId": a, "posSide": "short", "slTriggerPx": px, "sz": "1", "state": "live", "tag": "CLI",
+             "cTime": "2000"} for a, px in (("s1", "101.0"), ("s2", "101.5"), ("s3", "102.0"))]
+    ex = FakeEx(positions=[pos], fills=[{"posSide": "short", "side": "sell", "tag": "CLI", "ts": "1000",
+                                         "fillPx": "100"}], algos=legs, price=97.6)
+    _wire(monkeypatch, tg, ex)
+    tg.save_state({"positions": {f"{INST}|short": {"instId": INST, "posSide": "short", "sz": 3, "entry": 100.0,
+                                                   "sl": 102.0, "tp1": 99.0, "tp2": 98.0, "tp3": 97.0,
+                                                   "stages": [101.0, 101.5], "stages_placed": True}}})
+    tg.protect_profits(INST, lambda m: None)
+    assert ex.sls("short") == [(98.8, 3.0)]   # 到过 1.2 倍：锁住 2.4 的一半，止损 98.8
