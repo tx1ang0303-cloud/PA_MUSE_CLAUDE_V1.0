@@ -75,18 +75,17 @@ def pa(monkeypatch):
 
 
 def test_clean_range_gives_both_sides(pa):
-    # r3.2：两头都能定价，但每个标的同一时间只挂一边（按 K 线状态和成交量选；这里用近端方向定边）
+    # r3.14（用户 2026-11-30“两边同时挂单”）：两头都定价、两头都挂（没有强推 / 放量冲边时）
     pa["dir"] = "bullish"
     res = br.decide_range(_frame(_rows()), 0.01)
     assert res["outcome"] == "trade" and res["kind"] == "range" and res["plan"] is None
     assert (res["range"]["high"], res["range"]["low"]) == (101.0, 99.0)
     assert res["range"]["touches_high"] >= 2 and res["range"]["touches_low"] >= 2
     assert all(res["range"]["spread"].values())                     # 前后半段上下沿都碰过
-    assert list(res["plans"]) == ["long"] and "只挂多单（偏多" in res["reason"]
-    assert res["range"]["side_pick"]["pick"] == "long" and res["range"]["side_pick"]["score"] >= 1
-    lg = res["plans"]["long"]
-    pa["dir"] = "bearish"
-    sh = br.decide_range(_frame(_rows()), 0.01)["plans"]["short"]
+    assert list(res["plans"]) == ["long", "short"]                  # r3.14：两头都挂
+    assert "多单挂 99.3" in res["reason"] and "空单挂 100.7" in res["reason"]
+    assert res["range"]["side_pick"]["pick"] == "both" and res["range"]["side_pick"]["score"] >= 1
+    lg, sh = res["plans"]["long"], res["plans"]["short"]            # r3.14：两头都在同一个结论里
     # 入场在边缘往里 15%、止损在边缘外 20%；r3.2 止盈三段：TP1 中线、TP2 走到对面挂单价的 3/4、TP3 对面挂单价
     assert (lg["entry_price"], lg["stop_loss_price"], lg["take_profit_price"], lg["take_profit_price_2"],
             lg["take_profit_price_3"]) == (99.3, 98.6, 100.0, 100.35, 100.7)
@@ -142,9 +141,9 @@ def test_strong_push_pulls_the_order_on_that_edge(pa):
     assert res["outcome"] == "trade" and list(res["plans"]) == ["long"] and "强推不去接" in res["reason"]
     pa["dir"] = "bearish"                                         # 朝下沿冲得猛：下沿先不挂多
     assert list(br.decide_range(_frame(_rows()), 0.01)["plans"]) == ["short"]
-    pa["mom"] = "否"                                              # 惯性不强：两边都能挂，r3.2 起按偏向只挂一边
+    pa["mom"] = "否"                                              # 惯性不强：没有强推，r3.14 两头都挂
     res = br.decide_range(_frame(_rows()), 0.01)
-    assert list(res["plans"]) == ["short"] and "只挂空单（偏空" in res["reason"]
+    assert list(res["plans"]) == ["long", "short"] and "强推不去接" not in res["reason"]
 
 
 def test_trend_inside_the_window_is_not_a_range(pa):
@@ -275,22 +274,22 @@ def test_guards_let_range_orders_reverse_but_keep_the_cap(monkeypatch, rsb):
     # 不是区间单：拿着多单再开空是对冲，ALLOW_HEDGE=False 拦下
     assert cycle.guards_and_execute(soxl, dec, rsb / "d.json", 25.0, 12.5, "股-区间") is None
     assert "对冲已关闭" in _log(rsb) and not calls
-    # r3.2：区间单也一样拦下（每个标的同一时间只做一个方向，r3.0 的“反手”豁免取消）
-    assert cycle.guards_and_execute(soxl, dec, rsb / "d.json", 25.0, 12.5, "股-区间", range_entry=True) is None
-    assert not calls
-    # 同方向（做多）没有反向仓时照常挂：不市价、不重算保护单
+    # r3.14（用户 2026-11-30“两边同时挂单”）：区间单恢复 r3.0 反手豁免——拿着多单时上沿的空单照挂（反手），
+    # 不按对冲拦、不市价、不重算保护单
+    r = cycle.guards_and_execute(soxl, dec, rsb / "d.json", 25.0, 12.5, "股-区间", range_entry=True)
+    assert r is not None and r.stdout.startswith("RANGE_ORD_ID")
+    assert "--range-entry" in calls[-1] and "--force-market" not in calls[-1] and "--recompute-protection" not in calls[-1]
+    row = json.loads((rsb / "trade_journal.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    assert row["entry_mode"] == "range" and row["tier"] == "股-区间" and row["side"] == "short"
+    # 同方向（做多）没有反向仓时也照常挂
     monkeypatch.setattr(cycle, "positions", lambda inst: [])
-    monkeypatch.setattr(cycle, "all_positions", lambda: [{"posSide": "long", "pos": 0.66, "margin": 25.0}])
     r = cycle.guards_and_execute(soxl, dict(dec, order_direction="做多", entry_price=38.05, stop_loss_price=37.88),
                                  rsb / "d.json", 25.0, 12.5, "股-区间", range_entry=True)
-    assert r.stdout.startswith("RANGE_ORD_ID") and "--range-entry" in calls[0]
-    assert "--force-market" not in calls[0] and "--recompute-protection" not in calls[0]
-    row = json.loads((rsb / "trade_journal.jsonl").read_text(encoding="utf-8").splitlines()[-1])
-    assert row["entry_mode"] == "range" and row["tier"] == "股-区间"
+    assert r.stdout.startswith("RANGE_ORD_ID") and "--range-entry" in calls[-1]
     # 总额度照样算：已用 25 + 还没成交的挂单 470 + 新增 12.5 > 500（r3.3 总额度 500）
     assert cycle.guards_and_execute(soxl, dec, rsb / "d.json", 25.0, 12.5, "股-区间", range_entry=True,
                                     reserved_margin=470.0) is None
-    assert len(calls) == 1
+    assert len(calls) == 2
 
 
 @pytest.fixture
@@ -312,30 +311,30 @@ def placer(monkeypatch):
 
 
 def test_register_places_both_sides_keeps_same_range_and_reprices(rsb, placer):
-    # r3.2：每个标的同一时间只做一个方向——就算给了两边的计划，也只挂一边（引擎本来就只给一边）
+    # r3.14（用户 2026-11-30“两边同时挂单”）：两头都挂；同一个区间原样保留；只有挪动超过 10% 的那一边撤了重挂
     st = cycle.register_range_setups([_res()], now=1000.0)[INST]
-    assert st["orders"]["long"]["ord_id"] == "O1" and "short" not in st["orders"]
-    assert st["orders"]["long"]["margin"] == 25.0 and cycle.range_order_ids(INST) == {"O1"}
-    cycle.register_range_setups([_res(plans={"long": dict(PLAN_L)})], now=1900.0)   # 同一个区间：原样保留
-    assert len(placer["placed"]) == 1 and not placer["cancelled"]
-    moved = _res(plans={"long": dict(PLAN_L, entry_price=38.12)})   # 挪了 0.07，超过区间高度的 10%（0.048）
+    assert cycle.range_order_ids(INST) == {"O1", "O2"}
+    assert st["orders"]["long"]["margin"] == 25.0 and st["orders"]["short"]["margin"] == 12.5
+    assert placer["placed"][1][3] == 25.0                     # 第二边的预留里算上了第一边的 25（总额度不超）
+    cycle.register_range_setups([_res()], now=1900.0)         # 同一个区间：两边原样保留
+    assert len(placer["placed"]) == 2 and not placer["cancelled"]
+    moved = _res(plans={"long": dict(PLAN_L, entry_price=38.12), "short": dict(PLAN_S)})   # 多单挪 0.07 > 10%（0.048）
     st = cycle.register_range_setups([moved], now=2800.0)[INST]
-    assert [c[1] for c in placer["cancelled"]] == ["O1"]
-    assert (st["orders"]["long"]["ord_id"], st["orders"]["long"]["px"]) == ("O2", 38.12)
-    # 换边：先撤多单、再挂空单（同一轮里）
-    st = cycle.register_range_setups([_res(plans={"short": dict(PLAN_S)})], now=3700.0)[INST]
-    assert "long" not in st["orders"] and placer["cancelled"][-1][1] == "O2" and st["orders"]["short"]["ord_id"] == "O3"
-    assert placer["placed"][-1][3] == 0.0                     # 额度：撤掉的多单不再占
+    assert [c[1] for c in placer["cancelled"]] == ["O1"]      # 只有多单重挂，空单没动
+    assert (st["orders"]["long"]["ord_id"], st["orders"]["long"]["px"]) == ("O3", 38.12)
+    assert st["orders"]["short"]["ord_id"] == "O2"
     state = cycle.register_range_setups([_res(outcome="wait", plans={})], now=4600.0)
-    assert INST not in state and placer["cancelled"][-1][1] == "O3"           # 不再是区间：撤掉没成交的
+    assert INST not in state and {c[1] for c in placer["cancelled"]} == {"O1", "O2", "O3"}   # 不再是区间：两边都撤
 
 
-def test_switching_sides_waits_when_the_old_order_cannot_be_cancelled(monkeypatch, rsb, placer):
+def test_a_side_with_no_plan_whose_order_cannot_cancel_does_not_block_the_other(monkeypatch, rsb, placer):
+    # r3.14（用户 2026-11-30“两边同时挂单”）：这一边本轮没计划、挂单又撤不掉（或刚成交）——留着下一轮再撤，
+    # 不挡另一边照常挂（去掉 r3.2“换边要先撤掉旧单”的限制）
     cycle.register_range_setups([_res(plans={"long": dict(PLAN_L)})], now=1000.0)
     monkeypatch.setattr(cycle, "_cancel_range_order", lambda inst, o, why: False)   # 多单撤不掉（或刚成交）
     st = cycle.register_range_setups([_res(plans={"short": dict(PLAN_S)})], now=1900.0)[INST]
-    assert "long" in st["orders"] and "short" not in st["orders"]           # 不挂空单：同一时间只做一个方向
-    assert len(placer["placed"]) == 1
+    assert "long" in st["orders"] and st["orders"]["short"]["ord_id"] == "O2"       # 多单留着、空单照挂
+    assert len(placer["placed"]) == 2
 
 
 def test_register_skips_foreign_cooldown_and_full_slots(monkeypatch, rsb, placer):
@@ -343,11 +342,11 @@ def test_register_skips_foreign_cooldown_and_full_slots(monkeypatch, rsb, placer
     monkeypatch.setattr(cycle, "_range_foreign",
                         lambda inst, st, held, orders: ("有不是区间系统开的空仓（50.0 张，可能是手动单）", True))
     assert INST not in cycle.register_range_setups([_res()], now=1900.0)       # 有手动单：撤掉自己的、不碰
-    assert {c[1] for c in placer["cancelled"]} == {"O1"} and "不做区间" in _log(rsb)   # r3.2：只挂过一边
+    assert {c[1] for c in placer["cancelled"]} == {"O1", "O2"} and "不做区间" in _log(rsb)   # r3.14：两头都挂过、都撤
     monkeypatch.setattr(cycle, "_range_foreign", lambda inst, st, held, orders: (None, False))
     monkeypatch.setattr(cycle.trade_guard, "recent_losing_closes", lambda inst, hours=2: 1)
     assert INST not in cycle.register_range_setups([_res()], now=2800.0)
-    assert len(placer["placed"]) == 1 and "先停" in _log(rsb)
+    assert len(placer["placed"]) == 2 and "先停" in _log(rsb)
     monkeypatch.setattr(cycle.trade_guard, "recent_losing_closes", lambda inst, hours=2: None)
     assert INST not in cycle.register_range_setups([_res()], now=3700.0)
     assert "查平仓记录失败" in _log(rsb)
@@ -355,16 +354,16 @@ def test_register_skips_foreign_cooldown_and_full_slots(monkeypatch, rsb, placer
     cycle._save_range({k: {"orders": {"long": {"ord_id": k, "margin": 25.0}}, "filled": {}}
                        for k in ("TQQQ-USDT-SWAP", "NVDA-USDT-SWAP", "TSLA-USDT-SWAP")})
     assert INST not in cycle.register_range_setups([_res()], now=4600.0)        # 已有 3 个标的
-    assert len(placer["placed"]) == 1 and ("上限" in _log(rsb) or "相关组" in _log(rsb))
+    assert len(placer["placed"]) == 2 and ("上限" in _log(rsb) or "相关组" in _log(rsb))
 
 
-def test_register_does_not_add_to_a_held_side(rsb, placer):
+def test_register_keeps_the_reversal_side_while_holding(rsb, placer):
     cycle._save_range({INST: {"symbol": "SOXL", "inst": INST, "orders": {"short": dict(OS)},
                               "filled": {"long": {"at": 500.0, "entry": 38.05}}}})
     st = cycle.register_range_setups([_res()], now=1000.0)[INST]
-    # r3.2：拿着多单时同方向不加、反方向也不挂（每个标的同一时间只做一个方向），挂着的空单撤掉
-    assert placer["placed"] == [] and not st["orders"] and [c[1] for c in placer["cancelled"]] == [OS["ord_id"]]
-    assert "只做一个方向" in placer["cancelled"][0][2]
+    # r3.14（用户 2026-11-30“两边同时挂单”）：拿着多单时，上沿的空单（反手）照留着、同方向不加
+    assert placer["placed"] == [] and not placer["cancelled"]
+    assert st["orders"]["short"]["ord_id"] == OS["ord_id"] and "long" in st["filled"]
 
 
 def test_trigger_orders_reserve_range_margin_too(monkeypatch, rsb):
@@ -860,8 +859,8 @@ def test_volume_push_pulls_the_order_on_that_edge(pa):
     assert res["volume"]["ratio"] == 2.5
     down = _rows(last=(100.1, 100.15, 99.7, 99.8))                      # K1 阴线
     assert list(br.decide_range(_with_k1_volume(_frame(down), 2.5), 0.01)["plans"]) == ["short"]
-    res = br.decide_range(_with_k1_volume(_frame(up), 1.9), 0.01)    # 没放量：两边都能挂，r3.2 起按偏向只挂一边
-    assert "冲向" not in res["reason"] and len(res["plans"]) == 1
+    res = br.decide_range(_with_k1_volume(_frame(up), 1.9), 0.01)    # 没放量：没有冲边，r3.14 两头都挂
+    assert "冲向" not in res["reason"] and len(res["plans"]) == 2
 
 
 # ── r3.1 审查修正（二）─────────────────────────────────────────────────────────────
@@ -1015,7 +1014,7 @@ def test_volume_push_only_counts_when_heading_to_that_edge(pa):
     low_bounce = _rows(last=(99.3, 99.8, 99.25, 99.7))                  # 放量阳线，但收在区间下半部：不算冲上沿
     res = br.decide_range(_with_k1_volume(_frame(low_bounce), 3.0), 0.01)
     assert "冲向上沿" not in res["reason"] and "放量" not in res["reason"]   # 没有因为放量撤掉上沿
-    assert res["outcome"] == "trade" and len(res["plans"]) == 1           # r3.2：只挂一边（按偏向选）
+    assert res["outcome"] == "trade" and len(res["plans"]) == 2           # r3.14：没冲边，两头都挂
 
 
 def test_thin_market_volume_does_not_trigger():

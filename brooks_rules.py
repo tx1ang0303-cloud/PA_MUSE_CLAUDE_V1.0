@@ -492,8 +492,8 @@ def volume_balance(bars, n: int = VOLUME_AVG_BARS) -> dict:
 
 
 def range_side_bias(direction: str, vb: dict) -> tuple[int, str]:
-    """区间选边的偏向（r3.2，用户 2026-11-30“每个标的每次都只做一个方向”“当然要结合k线状态和成交量”）：
-    §2.3 近端方向（+1 多 / −1 空）加成交量（阳线量对阴线量，+1 / −1）。返回 (得分, 说明)。"""
+    """区间方向偏向（§2.3 近端方向 +1 多 / −1 空，加成交量阳线量对阴线量 +1 / −1）。返回 (得分, 说明)。
+    r3.2 曾据此只挑一边挂；r3.14（用户 2026-11-30“两边同时挂单”）起两头都挂，这里只算出来记进 side_pick 供分析。"""
     k = 1 if direction == "bullish" else -1 if direction == "bearish" else 0
     r = (vb or {}).get("ratio")
     v = 0 if r is None else 1 if r >= RANGE_SIDE_VOLUME_RATIO else -1 if r <= 1 / RANGE_SIDE_VOLUME_RATIO else 0
@@ -734,33 +734,15 @@ def decide_range(frame: Any, tick: float | None = None) -> dict:
             plans["long" if long else "short"] = p
         else:
             why.append(w)
-    # r3.2：每个标的同一时间只做一个方向（用户 2026-11-30）——按 K 线状态（§2.3 近端方向）和成交量（最近 20 根
-    # 阳线量对阴线量）选一边：偏多只在下沿买、偏空只在上沿卖，没有偏向挂离现价近的那一边；只剩一边、但偏向和它
-    # 相反时不挂（不逆着 K 线状态做）。区间里的往复靠平仓后下一轮重新选边
+    # r3.14（用户 2026-11-30“两边同时挂单”）：区间两头都挂——放开 r3.2 的「每标的同一时间只做一个方向」单边挑选。
+    # 上面的强推（§2.3/§2.5）和放量冲边过滤照旧（朝某一边的强突破，那一边本轮不挂），留下来的两头都挂；到对面
+    # 边缘时旧仓止盈、反手单成交（manage_range_orders 的反手收尾平掉先开的那笔）。方向偏向（range_side_bias）仍算
+    # 出来记进 side_pick 供分析，但不再据此丢边（不挂的一边由上面的强推/放量过滤决定）。
     vb = volume_balance(bars)
     score, bias_txt = range_side_bias(direction, vb)
-    side_pick = {"score": score, "direction": direction,
-                 "vol_ratio": None if vb["ratio"] is None else (999.0 if vb["ratio"] == math.inf else round(vb["ratio"], 3))}
-    if plans:
-        c = float(k1.close)
-        if len(plans) == 2:
-            if score > 0:
-                pick, how = "long", "偏多"
-            elif score < 0:
-                pick, how = "short", "偏空"
-            else:
-                pick = "long" if (c - plans["long"]["entry_price"]) <= (plans["short"]["entry_price"] - c) else "short"
-                how = "没有偏向，挂离现价近的一边"
-            why.append(f"只挂{'多' if pick == 'long' else '空'}单（{how}：{bias_txt}）")
-            if score == 0:   # 没有偏向：把另一边也带上，周期那边已挂着另一边时保留它，不来回换（r3.2 审查修正）
-                side_pick["alt"] = plans["short" if pick == "long" else "long"]
-            plans = {pick: plans[pick]}
-        else:
-            only = next(iter(plans))
-            if (only == "long" and score < 0) or (only == "short" and score > 0):
-                why.append(f"只剩{'多' if only == 'long' else '空'}单可挂，但{bias_txt}，偏{'空' if score < 0 else '多'}，不逆着做")
-                plans = {}
-        side_pick["pick"] = next(iter(plans), None)
+    side_pick = {"score": score, "direction": direction, "bias": bias_txt,
+                 "vol_ratio": None if vb["ratio"] is None else (999.0 if vb["ratio"] == math.inf else round(vb["ratio"], 3)),
+                 "pick": "both" if len(plans) == 2 else next(iter(plans), None)}
     for side, p in plans.items():
         note("10.3", "是", f"{side}：{p['entry_price']} 止损 {p['stop_loss_price']} TP1 {p['take_profit_price']}"
                            f"（{p['rr']}R，胜率 {p['estimated_win_rate']}%，期望 {p['expectancy_r']:+.3f}R）")
