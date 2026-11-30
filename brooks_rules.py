@@ -111,6 +111,13 @@ RANGE_TP2_FRAC = 0.75     # 区间单 TP2：走到对面挂单价的四分之三
 TRIAL_ENABLED = True
 TRIAL_MIN_VOLUME_RATIO = 1.0   # 试仓的信号棒成交量不低于前 20 根的中位数（用户“其实还是要看k线和成交量”；1.0 只挡掉量偏弱的一半）
 RANGE_STAGE_EDGE_GAP = 0.10   # 区间单前两段止损至少在边缘外 10% 区间高度（r3.2 审查修正：边缘外一两跳正是假突破刺出去的地方）
+# r3.6 区间转趋势（用户 2026-11-30“所以走区间的票有可能变成趋势”“其实还是要看k线和成交量”“3.6做好后审查发布”）：
+# K1 是强推 = 实体至少占整根的 RANGE_RUNNER_BODY_FRAC、收在最外侧四分之一、成交量 >= 前 20 根中位数的 RANGE_PUSH_VOLUME_RATIO 倍。
+# 区间仓顺着强推时 TP3 挪到边缘外 RANGE_RUNNER_MM 个区间高度（等距目标），真突破后止损挪到突破点往回 RANGE_RUNNER_STOP_FRAC 个高度。
+RANGE_RUNNER_BODY_FRAC = 0.6
+RANGE_RUNNER_MM = 1.0
+RANGE_RUNNER_STOP_FRAC = 0.1
+RANGE_RUNNER_EDGE_FRAC = 0.25  # r3.6 审查修正：强推要收在对面边缘往里四分之一区间高度以内（或已在区间外）才放开
 
 
 def stop_stages(long: bool, entry: float, stop: float, atr, structure=(), tick: float = 0.0,
@@ -494,6 +501,28 @@ def range_side_bias(direction: str, vb: dict) -> tuple[int, str]:
     return k + v, f"近端方向 {direction or '无'}、阳线量 / 阴线量 {rtxt}"
 
 
+def bar_push(bars, vol=None):
+    """K1 是不是朝一边的强推（K 线 + 成交量）：返回 "bullish" / "bearish" / None。"""
+    if not bars:
+        return None
+    k = bars[0]
+    try:
+        o, h, lo, c = float(k.open), float(k.high), float(k.low), float(k.close)
+    except (TypeError, ValueError, AttributeError):
+        return None
+    span = h - lo
+    if span <= 0 or abs(c - o) < RANGE_RUNNER_BODY_FRAC * span:
+        return None
+    r = (vol or volume_state(bars)).get("ratio")
+    if r is None or r < RANGE_PUSH_VOLUME_RATIO:
+        return None
+    if c > o and c >= h - 0.25 * span:
+        return "bullish"
+    if c < o and c <= lo + 0.25 * span:
+        return "bearish"
+    return None
+
+
 def _pivots(bars) -> tuple[list, list]:
     """确认过的波段高点 / 低点（两边各有 1 根邻居、比两边都高 / 低；与 PA market_features 同一定义，
     但不认窗口两端还没确认的那根）。bars 新到旧；返回 ([(下标, 价)], [(下标, 价)])，下标 0 = K1。"""
@@ -602,7 +631,7 @@ def decide_range(frame: Any, tick: float | None = None) -> dict:
         return {"engine": ENGINE_VERSION, "kind": "range", "stance": "区间", "outcome": outcome,
                 "reason": reason, "checks": checks, "setup": "区间", "plan": None,
                 "plans": extra.pop("plans", {}), "range": extra.pop("range", None),
-                "volume": ctx.get("volume"), **extra}
+                "volume": ctx.get("volume"), "push": ctx.get("push"), **extra}
 
     pre = check_preflight_data(frame)
     if not pre.ok:
@@ -610,6 +639,7 @@ def decide_range(frame: Any, tick: float | None = None) -> dict:
         return done("wait", f"数据不足（§1.1）：{pre.reason}")
     bars = frame.bars
     ctx["volume"] = volume_state(bars)
+    ctx["push"] = bar_push(bars, ctx["volume"])   # r3.6：每个结论都带上（拿着区间仓时周期用它判断要不要让最后三分之一跟着走）
     if len(bars) < RANGE_LOOKBACK + 1:
         return done("wait", f"K 线不足 {RANGE_LOOKBACK + 1} 根")
     tick = _tick_of(frame, tick)

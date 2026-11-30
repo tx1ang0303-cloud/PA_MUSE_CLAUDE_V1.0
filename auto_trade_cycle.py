@@ -81,7 +81,7 @@ MIN_RISK_PCT = 0.003
 # 2026-11-29 审查新增的开关与记录：
 ALLOW_HEDGE = False  # False：已有反向仓位时 Tier 2a/2b 不开对冲仓，直接跳过（Tier 1 仍是先平反向仓再开）
 TIER2B_MODE = "shadow"  # "shadow" 只记录本来会下的单、不下单；回放验证期望为正后再改 "live"
-CONFIG_VERSION = "2026-11-30-r3.5"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
+CONFIG_VERSION = "2026-11-30-r3.6"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 TIER2B_SHADOW_LOG = BASE / "tier2b_shadow.jsonl"  # Tier 2b 影子单记录
 
@@ -1993,6 +1993,50 @@ def _range_market(inst):
     return "stocks" if any(x["inst"] == inst for x in POOL_STOCKS) else "crypto"
 
 
+RANGE_RUNNER_ENABLED = True   # r3.6 区间转趋势：强推时让区间仓的最后三分之一跟着走
+
+
+def _maybe_release_runner(inst, st, res):
+    """拿着区间仓、引擎这一轮看到顺着仓位方向的强推（K 线 + 成交量）时，把 TP3 从对面挂单价挪到边缘外一个区间高度
+    （等距目标），真突破后止损挪到突破点往回 10% 高度（防护 protect_profits 做）。每笔仓只做一次。"""
+    if not RANGE_RUNNER_ENABLED:
+        return
+    push = (res or {}).get("push")
+    rng = st.get("range") or (res or {}).get("range") or {}
+    try:
+        hi, lo, h = float(rng.get("high")), float(rng.get("low")), float(rng.get("height"))
+    except (TypeError, ValueError):
+        return
+    if not push or h <= 0:
+        return
+    try:
+        close = float((res or {}).get("k1_close"))
+    except (TypeError, ValueError):
+        return
+    import brooks_rules as br
+    tick = next((float(x["tick_sz"]) for x in POOL if x["inst"] == inst), 0.0)
+    for side, f in list((st.get("filled") or {}).items()):
+        if f.get("runner") or (side == "long") != (push == "bullish"):
+            continue
+        long = side == "long"
+        # r3.6 审查修正：要推到对面边缘附近（收在边缘往里 RANGE_RUNNER_EDGE_FRAC 个区间高度以内或已经在区间外）才放开，
+        # 下沿刚成交时的一根放量反弹不算
+        if (long and close < hi - br.RANGE_RUNNER_EDGE_FRAC * h) or (not long and close > lo + br.RANGE_RUNNER_EDGE_FRAC * h):
+            continue
+        tp3 = round_tick(hi + br.RANGE_RUNNER_MM * h if long else lo - br.RANGE_RUNNER_MM * h, tick, up=not long)
+        stop = round_tick(hi - br.RANGE_RUNNER_STOP_FRAC * h if long else lo + br.RANGE_RUNNER_STOP_FRAC * h, tick, up=not long)
+        edge = hi if long else lo
+        try:
+            ok = trade_guard.extend_runner(inst, side, tp3, edge, stop, log)
+        except Exception as e:
+            log(f"[{inst}] [区间] 放开最后三分之一异常：{e}")
+            ok = False
+        if ok:
+            f["runner"] = True
+            log(f"[{inst}] [区间] {_SIDE_CN[side]}仓顺着强推（K 线 + 放量）：TP3 挪到 {tp3}（边缘外一个区间高度），"
+                f"突破 {edge} 后止损挪到 {stop}，最后三分之一跟着走")
+
+
 def _range_label(inst):
     return RANGE_TIER_LABEL if _range_market(inst) == "stocks" else RANGE_CRYPTO_TIER_LABEL
 
@@ -2369,6 +2413,8 @@ def register_range_setups(results, now=None):
             if alt_side in st["orders"] and alt_side not in plans and alt_side not in st["filled"]:
                 plans = {alt_side: alt}
         try:
+            if st["filled"]:
+                _maybe_release_runner(inst, st, res)   # r3.6：区间转趋势
             if inst in MANUAL_BUSY:   # r3.1：用户在手动操作这个标的，系统不做（挂着的区间单撤掉，已成交的照常管）
                 if st["orders"] and _sync_range(inst, st, now) is not None:
                     for side, o in list(st["orders"].items()):
@@ -2716,7 +2762,15 @@ def main():
     try:
         import fcntl
         _lock_f = open(BASE / "auto_trade.lock", "w")
-        fcntl.flock(_lock_f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        # r3.6 审查修正：每分钟的手动仓检查（ops/manual_guard.py）会短暂占锁——等它放锁，最多 90 秒，不整轮跳过
+        for _try in range(46):
+            try:
+                fcntl.flock(_lock_f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if _try == 45:
+                    raise
+                time.sleep(2)
     except Exception:
         log("=== 周期结束（上一轮还在跑，跳过本轮）===")
         return 0

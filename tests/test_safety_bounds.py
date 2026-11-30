@@ -161,7 +161,10 @@ LOCKED_R32_CYCLE = {"STOCK_CLOSED_MARGIN_FACTOR": 0.25,
                     "RULES_TRIAL_MARGIN_FACTOR": 0.125}   # r3.5（用户 2026-11-30“有允许小幅度试仓吗”“做成3.5”）
 LOCKED_R32_ENGINE = {"STAGE_NOISE_ATR": 1.0, "STAGE_GAP_ATR": 0.25, "STAGE_SNAP_ATR": 0.25, "STAGE_FIRST_FRAC": 0.5,
                      "RANGE_TP2_FRAC": 0.75, "RANGE_SIDE_VOLUME_RATIO": 1.2,
-                     "TRIAL_MIN_VOLUME_RATIO": 1.0}   # r3.5 试仓看成交量
+                     "TRIAL_MIN_VOLUME_RATIO": 1.0,   # r3.5 试仓看成交量
+                     # r3.6 区间转趋势（用户 2026-11-30“3.6做好后审查发布”）
+                     "RANGE_RUNNER_BODY_FRAC": 0.6, "RANGE_RUNNER_MM": 1.0, "RANGE_RUNNER_STOP_FRAC": 0.1,
+                     "RANGE_RUNNER_EDGE_FRAC": 0.25}
 LOCKED_R32_HISTORY = {"HISTORY_YEARS": 3, "HTF_AGAINST_WEEKLY": 0.5, "HTF_EXTREME_PCT": 0.10,
                       "HTF_EXTREME_FACTOR": 0.5, "HTF_MIN_FACTOR": 0.25}
 
