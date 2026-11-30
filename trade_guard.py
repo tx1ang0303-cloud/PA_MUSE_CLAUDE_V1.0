@@ -1185,6 +1185,22 @@ def _manual_guard_px(side: str, avg, liq, live, tick_sz=None):
     return px
 
 
+def _recent_1m_closes(inst_id: str, since_ms: float) -> list:
+    """最近 10 根 1 分钟 K 线里、开仓以后收盘的那些的收盘价（r3.4.1，用户 2026-11-30“分钟线你拿不到吗”“按你建议的来”）。
+    用收盘价不用最高 / 最低价：不被插针带着把浮盈保护挪得太紧。查不到返回空列表（只用现价）。"""
+    data = _okx_json("market", "candles", inst_id, "--bar", "1m", "--limit", "10")
+    rows = data if isinstance(data, list) else ((data.get("data") if isinstance(data, dict) else None) or [])
+    out = []
+    for r in rows:
+        try:
+            ts, close = float(r[0]), float(r[4])
+        except (TypeError, ValueError, IndexError, KeyError):
+            continue
+        if ts + 60000 >= since_ms and close > 0:
+            out.append(close)
+    return out
+
+
 def protect_manual_positions(inst_id: str, log, tick_sz: float | None = None):
     """手动仓兜底止损（只防爆仓）。只挂、改、撤系统自己记下的那张兜底止损；用户的单一张不碰。"""
     from pa_agent_bridge_live_soxl import run_cmd, build_sl_algo_cmd
@@ -1217,8 +1233,10 @@ def protect_manual_positions(inst_id: str, log, tick_sz: float | None = None):
         live = live_price(inst_id)
         # r3.4 浮盈保护（用户 2026-11-30“同时保护浮盈”）：记下这笔仓开仓以来最有利的价格；浮盈到 1% 保本、到 2% 锁一半，只上不下
         peak = _f(rec.get("peak")) or avg
-        if live and avg:
-            peak = max(peak, live) if long else min(peak, live)
+        if avg:   # r3.4.1：加上最近 10 根 1 分钟 K 线（开仓以后的）收盘价，两次检查之间的冲高 / 杀跌也记得到
+            seen = ([live] if live else []) + _recent_1m_closes(inst_id, _f(p.get("cTime")) or 0)
+            if seen:
+                peak = max([peak] + seen) if long else min([peak] + seen)
         target, kind = None, None
         lock = _manual_lock_px(side, avg, peak, tick_sz) if avg else None
         if lock is not None and live and ((lock < live) if long else (lock > live)):
