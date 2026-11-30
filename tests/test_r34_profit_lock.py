@@ -75,3 +75,30 @@ def test_no_new_stock_entries_in_the_first_15_minutes():
     assert cycle.stock_entries_closed(datetime(2026, 12, 1, 14, 40, tzinfo=timezone.utc))       # 09:40 美东
     assert not cycle.stock_entries_closed(datetime(2026, 12, 1, 14, 50, tzinfo=timezone.utc))   # 09:50 美东
     assert cycle.STOCK_OPEN_BUFFER_MIN == 15
+
+
+# ── r3.4.1：最有利价格加上 1 分钟 K 线收盘价 ──────────────────────────────────────────────
+
+def test_peak_uses_one_minute_closes_between_checks(monkeypatch, tg):  # noqa: F811
+    ex = FakeEx(positions=[POS], fills=[MANUAL_FILL], price=102.5)
+    _wire(monkeypatch, tg, ex)
+    base = ex.okx_json
+
+    def okx_json(*args, timeout=60):
+        if args[:2] == ("market", "candles"):   # 两次检查之间冲到过 104（收盘价），现在回到 102.5；开仓前的不算
+            return [["70000", "103", "104.8", "102.9", "104", "1", "1", "1", "1"],
+                    ["0", "99", "110", "98", "109", "1", "1", "1", "1"]]
+        return base(*args, timeout=timeout)
+    monkeypatch.setattr(tg, "_okx_json", okx_json)
+    p = dict(POS, cTime="61000")
+    ex.positions = [p]
+    tg.protect_manual_positions(INST, lambda m: None, 0.01)
+    assert ex.sls() == [(102.0, 3.0)]            # 按 104 锁一半（不是按现价 102.5 的 101.25；也不按最高价 104.8）
+    assert tg._recent_1m_closes(INST, 61000) == [104.0]
+
+
+def test_peak_falls_back_to_live_price_when_candles_fail(monkeypatch, tg):  # noqa: F811
+    ex = FakeEx(positions=[POS], fills=[MANUAL_FILL], price=102.5)
+    _wire(monkeypatch, tg, ex)
+    tg.protect_manual_positions(INST, lambda m: None, 0.01)
+    assert ex.sls() == [(101.25, 3.0)]
