@@ -110,13 +110,14 @@ RANGE_TP2_FRAC = 0.75     # 区间单 TP2：走到对面挂单价的四分之三
 # 结构止损 0.3%–3%、盈亏比 >= 1、扣成本期望为正（交易者方程）一条不松。记录里 Tier 为“币-试仓”等，单独统计。
 TRIAL_ENABLED = True
 TRIAL_MIN_VOLUME_RATIO = 1.0   # 试仓的信号棒成交量不低于前 20 根的中位数（用户“其实还是要看k线和成交量”；1.0 只挡掉量偏弱的一半）
-RANGE_STAGE_EDGE_GAP = 0.10
+RANGE_STAGE_EDGE_GAP = 0.10   # 区间单前两段止损至少在边缘外 10% 区间高度（r3.2 审查修正：边缘外一两跳正是假突破刺出去的地方）
 # r3.6 区间转趋势（用户 2026-11-30“所以走区间的票有可能变成趋势”“其实还是要看k线和成交量”“3.6做好后审查发布”）：
 # K1 是强推 = 实体至少占整根的 RANGE_RUNNER_BODY_FRAC、收在最外侧四分之一、成交量 >= 前 20 根中位数的 RANGE_PUSH_VOLUME_RATIO 倍。
 # 区间仓顺着强推时 TP3 挪到边缘外 RANGE_RUNNER_MM 个区间高度（等距目标），真突破后止损挪到突破点往回 RANGE_RUNNER_STOP_FRAC 个高度。
 RANGE_RUNNER_BODY_FRAC = 0.6
 RANGE_RUNNER_MM = 1.0
-RANGE_RUNNER_STOP_FRAC = 0.1   # 区间单前两段止损至少在边缘外 10% 区间高度（r3.2 审查修正：边缘外一两跳正是假突破刺出去的地方）
+RANGE_RUNNER_STOP_FRAC = 0.1
+RANGE_RUNNER_EDGE_FRAC = 0.25  # r3.6 审查修正：强推要收在对面边缘往里四分之一区间高度以内（或已在区间外）才放开
 
 
 def stop_stages(long: bool, entry: float, stop: float, atr, structure=(), tick: float = 0.0,

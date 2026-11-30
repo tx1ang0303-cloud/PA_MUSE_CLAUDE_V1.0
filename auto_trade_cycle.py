@@ -2009,12 +2009,20 @@ def _maybe_release_runner(inst, st, res):
         return
     if not push or h <= 0:
         return
+    try:
+        close = float((res or {}).get("k1_close"))
+    except (TypeError, ValueError):
+        return
     import brooks_rules as br
     tick = next((float(x["tick_sz"]) for x in POOL if x["inst"] == inst), 0.0)
     for side, f in list((st.get("filled") or {}).items()):
         if f.get("runner") or (side == "long") != (push == "bullish"):
             continue
         long = side == "long"
+        # r3.6 审查修正：要推到对面边缘附近（收在边缘往里 RANGE_RUNNER_EDGE_FRAC 个区间高度以内或已经在区间外）才放开，
+        # 下沿刚成交时的一根放量反弹不算
+        if (long and close < hi - br.RANGE_RUNNER_EDGE_FRAC * h) or (not long and close > lo + br.RANGE_RUNNER_EDGE_FRAC * h):
+            continue
         tp3 = round_tick(hi + br.RANGE_RUNNER_MM * h if long else lo - br.RANGE_RUNNER_MM * h, tick, up=not long)
         stop = round_tick(hi - br.RANGE_RUNNER_STOP_FRAC * h if long else lo + br.RANGE_RUNNER_STOP_FRAC * h, tick, up=not long)
         edge = hi if long else lo
@@ -2754,7 +2762,15 @@ def main():
     try:
         import fcntl
         _lock_f = open(BASE / "auto_trade.lock", "w")
-        fcntl.flock(_lock_f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        # r3.6 审查修正：每分钟的手动仓检查（ops/manual_guard.py）会短暂占锁——等它放锁，最多 90 秒，不整轮跳过
+        for _try in range(46):
+            try:
+                fcntl.flock(_lock_f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if _try == 45:
+                    raise
+                time.sleep(2)
     except Exception:
         log("=== 周期结束（上一轮还在跑，跳过本轮）===")
         return 0

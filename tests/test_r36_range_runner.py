@@ -29,11 +29,13 @@ def test_cycle_hands_the_last_third_to_the_trend_once(monkeypatch, rsb):  # noqa
     monkeypatch.setattr(cycle.trade_guard, "extend_runner",
                         lambda inst, side, tp3, edge, stop, log: calls.append((inst, side, tp3, edge, stop)) or True)
     st = {"filled": {"long": {"entry": 38.05}}, "range": {"high": 38.46, "low": 37.98, "height": 0.48}}
-    cycle._maybe_release_runner(INST, st, {"push": "bearish"})                       # 逆着仓位：不动
+    cycle._maybe_release_runner(INST, st, {"push": "bearish", "k1_close": 38.4})     # 逆着仓位：不动
     assert not calls
-    cycle._maybe_release_runner(INST, st, {"push": "bullish"})
+    cycle._maybe_release_runner(INST, st, {"push": "bullish", "k1_close": 38.1})      # 下沿的放量反弹：不放开
+    assert not calls
+    cycle._maybe_release_runner(INST, st, {"push": "bullish", "k1_close": 38.4})      # 推到上沿附近
     assert calls == [(INST, "long", 38.94, 38.46, 38.41)] and st["filled"]["long"]["runner"]
-    cycle._maybe_release_runner(INST, st, {"push": "bullish"})                       # 每笔仓只做一次
+    cycle._maybe_release_runner(INST, st, {"push": "bullish", "k1_close": 38.45})     # 每笔仓只做一次
     assert len(calls) == 1
 
 
@@ -72,3 +74,49 @@ def test_guard_moves_tp3_and_trails_after_the_breakout(monkeypatch, tg):  # noqa
     assert rec["runner"] and rec["tp3"] == 38.94
     tg.protect_profits(INST, lambda m: None, 0.01)                                    # 现价 38.47 已越过上沿 38.46
     assert ex.sls() == [(38.41, 1.0)] and tg.load_state()["positions"][f"{INST}|long"]["runner_stopped"]
+
+
+# ── r3.6 审查修正：手动仓的系统止损 ────────────────────────────────────────────────────────
+
+MPOS = {"posSide": "long", "pos": "3", "avgPx": "100", "margin": "10", "cTime": "1000", "liqPx": "90", "mgnMode": "isolated"}
+MFILL = {"posSide": "long", "side": "buy", "tag": "", "ts": "1000", "fillPx": "100"}
+
+
+def test_backstop_is_kept_when_it_cannot_be_recomputed_and_never_loosened(monkeypatch, tg):  # noqa: F811
+    ex = FakeEx(positions=[MPOS], fills=[MFILL], price=100.5)
+    _wire(monkeypatch, tg, ex)
+    run = lambda: tg.protect_manual_positions(INST, lambda m: None, 0.01)  # noqa: E731
+    run()
+    assert ex.sls() == [(92.5, 3.0)]
+    ex.positions = [dict(MPOS, liqPx="")]                                            # 强平价拿不到：留着原来那张
+    run()
+    assert ex.sls() == [(92.5, 3.0)]
+    ex.positions = [MPOS]
+    ex.price = 92.0                                                                  # 现价穿过兜底（插针）：不往强平价放松
+    run()
+    assert ex.sls() == [(92.5, 3.0)]
+
+
+def test_partial_user_stop_keeps_the_system_backstop(monkeypatch, tg):  # noqa: F811
+    ex = FakeEx(positions=[MPOS], fills=[MFILL], price=100.5,
+                algos=[{"algoId": "u", "posSide": "long", "slTriggerPx": "95", "sz": "1", "state": "live", "tag": ""}])
+    _wire(monkeypatch, tg, ex)
+    tg.protect_manual_positions(INST, lambda m: None, 0.01)
+    assert sorted(ex.sls()) == [(92.5, 3.0), (95.0, 1.0)]                           # 用户只盖了 1 张：系统兜底照挂整笔
+    assert "--cxlOnClosePos" in ex.placed[0]                                         # 仓位平掉时交易所自动撤
+
+
+def test_attach_rewrite_keeps_runner_fields(monkeypatch, tg):  # noqa: F811
+    pos = {"posSide": "long", "pos": "1", "avgPx": "38.05", "margin": "10", "cTime": "1000"}
+    ex = FakeEx(positions=[pos], fills=[{"posSide": "long", "side": "buy", "tag": "CLI", "ts": "1000", "fillPx": "38.05"}],
+                algos=[{"algoId": "s", "posSide": "long", "slTriggerPx": "38.41", "sz": "1", "state": "live", "tag": "CLI"}],
+                price=38.6)
+    _wire(monkeypatch, tg, ex)
+    tg.save_state({"positions": {f"{INST}|long": {"instId": INST, "posSide": "long", "entry": 38.05, "ctime": 1000, "sz": 3,
+                                                  "sl": 38.41, "tp1": 38.22, "tp2": 38.31, "tp3": 38.94, "tp_done": 2,
+                                                  "breakeven": True, "runner": True, "runner_edge": 38.46,
+                                                  "runner_stop": 38.41, "runner_stopped": True, "stages_placed": True}}})
+    tg.attach_missing_oco(INST, 1.0, lambda m: None, None, 0.01)                     # TP3 那条腿没了：补挂、重写记录
+    rec = tg.load_state()["positions"][f"{INST}|long"]
+    assert rec["runner"] and rec["runner_stopped"] and rec["runner_stop"] == 38.41
+    assert ex.tps == [[(38.94, 1.0)]]                                                # 只补 TP3（等距目标）

@@ -656,9 +656,9 @@ def test_stale_cleanup_leaves_manual_orders(monkeypatch, tmp_path):
 
 def test_reconcile_leaves_manual_positions_and_their_orders(monkeypatch, tmp_path):
     algos = [{"algoId": "SL1", "posSide": "short", "slTriggerPx": "38.78", "sz": "50", "state": "live",
-              "cTime": "1000", "tag": "CLI"},                  # 以前系统补挂在手动空单上的止损
+              "cTime": "6000000", "tag": "CLI"},               # 以前系统补挂在手动空单上的止损（开仓之后挂的）
              {"algoId": "TP1", "posSide": "short", "tpTriggerPx": "37.82", "sz": "30", "state": "live",
-              "cTime": "1000", "tag": "CLI"},
+              "cTime": "6000000", "tag": "CLI"},
              {"algoId": "U1", "posSide": "long", "tpTriggerPx": "40", "sz": "1", "state": "live",
               "tag": ""},                                         # 用户自己挂的、没有对应仓位
              {"algoId": "O1", "posSide": "long", "slTriggerPx": "37", "sz": "1", "state": "live",
@@ -1105,3 +1105,16 @@ def test_unresolved_range_side_is_left_alone_this_round(monkeypatch, tmp_path):
     (tmp_path / "range_state.json").write_text(json.dumps({INST: {"orders": {}, "filled": {"long": {"cTime": 9000}}}}),
                                                encoding="utf-8")
     assert tg.position_owner(INST, p) == "system"                       # 认领了：按系统仓管
+
+
+def test_reconcile_cancels_a_previous_positions_stop_left_on_a_new_manual_position(monkeypatch, tmp_path):
+    # r3.6 审查修正：系统上一笔仓留下的止损（早于用户这笔手动仓开仓）挂在了用户新开的手动仓上：撤掉；用户自己的不碰
+    algos = [{"algoId": "OLD", "posSide": "short", "slTriggerPx": "38.60", "sz": "3", "state": "live",
+              "cTime": "1000", "tag": "CLI"},
+             {"algoId": "USER", "posSide": "short", "slTriggerPx": "38.90", "sz": "50", "state": "live",
+              "cTime": "1000", "tag": ""}]
+    tg, calls = _guard(monkeypatch, tmp_path, {("account", "positions"): [MANUAL_SHORT],
+                                               ("swap", "algo", "orders"): algos,
+                                               ("swap", "orders"): [], ("swap", "fills"): MANUAL_FILLS})
+    tg.reconcile_algos(INST, lambda m: None, 0.01)
+    assert [c[c.index("--algoId") + 1] for c in calls if "--algoId" in c] == ["OLD"]
