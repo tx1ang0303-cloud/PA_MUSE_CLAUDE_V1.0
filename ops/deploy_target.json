@@ -1,8 +1,8 @@
 {
- "tag": "v2026.12.01-r3.15",
+ "tag": "v2026.12.01-r3.16",
  "set_at": "2026-12-01",
  "set_by": "claude",
  "approved_by": "user",
- "approved_message": "发 r3.15 + 继续策略（用户在下一步选择里选「发 r3.15 + 继续策略」）",
- "reason": "r3.15 审查修复三项：P0-1 状态文件原子写（trade_guard.save_state / bridge record_plan·record_protection 改 tmp+os.replace，崩在写一半不再把 trade_state.json 写成半个 JSON 清空持仓记录）；P0-2 区间反手按本地认领时戳 at 选先开的那腿（交易所 cTime 部分成交/加仓会刷新，旧代码会把刚成交的反手腿误平、留逆势裸奔仓）；P0-3 风控窗口截断保守（daily_realized_pnl/recent_losing_closes 的全账户 positions-history 一屏 100 条，繁忙日易超而截断，新增 _window_truncated 取满且最旧一条仍在当日/2h 内就按「查不到」返回 None，把熔断/连亏冷却/动态额度亏减的静默失明变成可见的保守暂停）。P0-4（双杀冷却）深读后为非代码 bug（register 冷却跨周期已兜住），未改核心引擎。新增 tests/test_r315_audit_fixes.py（6 回归用例），Pyodide 419 passed。本版含 r3.14 两侧挂单（r3.14 发版时 bundle 未刷新、未真正上 VM，本次发版顺带补上）。"
+ "approved_message": "发 r3.16 再聊系统（用户选「放开跑 / 标准收紧 / 窄区间退单边」+「发 r3.16」）",
+ "reason": "r3.16：P1a 浮盈保护门槛后移（PROFIT_BE_R 0.7→1.0、PROFIT_LOCK_R 1.0→1.5，少被 15m 噪音扫出后踏空）；P2b 日风险上限随额度递减（额度<=500 按 0.18 等比降；超过 500 的部分按 0.10 增长，封顶 1000 处日上限 180→140=14%）；P2c 空单杠杆降一档（SHORT_LEV_TIERS 顶 50→25，LONG 不变，逼空尾部保护）；P0-4 窄区间退单边（高度<3 ATR 的窄区间只挂占优一边，避开插针双杀）；CONFIG_VERSION 补升到 2026-12-01-r3.16（r3.15 漏升）。参数锁同步，Pyodide 420 passed。留作单独一步：P2a 币相关组、P1b 放开 2R 封顶+末段跟踪止盈。"
 }

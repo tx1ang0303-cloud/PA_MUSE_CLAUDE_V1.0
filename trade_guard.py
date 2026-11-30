@@ -1285,8 +1285,8 @@ MANUAL_BE_ROI = 0.2
 MANUAL_LOCK_ROI = 0.4
 # r3.11 系统单浮盈保护：按这笔仓到过的最高浮盈（现价 + 1 分钟收盘价）挪止损，只紧不松。到过止损距离的 PROFIT_BE_R 倍 → 保本价
 # 加手续费；到过 PROFIT_LOCK_R 倍以上 → 至少锁住最高浮盈的 PROFIT_LOCK_FRAC；新止损比现在的紧 PROFIT_STEP_R 倍以上才改单
-PROFIT_BE_R = 0.7
-PROFIT_LOCK_R = 1.0
+PROFIT_BE_R = 1.0   # r3.16（用户 2026-12-01“放开跑”）：0.7→1.0，少被 15m 噪音在刚够保本处扫出后踏空
+PROFIT_LOCK_R = 1.5   # r3.16：1.0→1.5，和 TP1=2R 协调，让利润多走一程再锁
 PROFIT_LOCK_FRAC = 0.5
 PROFIT_STEP_R = 0.1
 PROFIT_BE_FEE = 0.001   # 保本价加上往返手续费（r3.11 起 TP1 成交后的保本也加）

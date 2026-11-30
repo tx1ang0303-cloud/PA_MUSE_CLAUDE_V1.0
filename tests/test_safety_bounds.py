@@ -33,6 +33,7 @@ LOCKED_CYCLE = {
     "MAX_TOTAL_MARGIN": 500.0,   # r3.3（用户“我总共给你500的额度”）；r3.13 起是动态总额度的「基础值」，实际走 total_margin()
     # r3.13（用户“如果有盈利，是否盈利部分可以加到总额度里”，选“盈加亏减、封顶 1000”）：动态额度地板 / 封顶
     "QUOTA_FLOOR": 250.0, "QUOTA_CAP": 1000.0,
+    "QUOTA_EXCESS_RISK_RATIO": 0.10,   # r3.16（用户“标准收紧”）：超过基础额度的部分每日上限按 0.10 增长（封顶处 14%）
     "TIER2_MARGIN_FACTOR": 0.5,
     "MAX_SLOTS": 5,   # r3.8（用户 2026-11-30“币和票都可以放到5个吧”）
     "ALLOW_HEDGE": False,
@@ -44,14 +45,14 @@ LOCKED_CYCLE = {
 }
 LOCKED_GUARD = {"DAILY_LOSS_LIMIT": 90.0,
                 # r3.11 浮盈保护（用户“现在是否盈利最大化，之前MSTR利润回吐了”“不但要看亏损可控，收益也要可观才行”）
-                "PROFIT_BE_R": 0.7, "PROFIT_LOCK_R": 1.0, "PROFIT_LOCK_FRAC": 0.5, "PROFIT_STEP_R": 0.1,
+                "PROFIT_BE_R": 1.0, "PROFIT_LOCK_R": 1.5, "PROFIT_LOCK_FRAC": 0.5, "PROFIT_STEP_R": 0.1,   # r3.16（用户“放开跑”）：保本 0.7→1.0、锁利 1.0→1.5
                 "PROFIT_BE_FEE": 0.001, "MANUAL_BE_ROI": 0.2, "MANUAL_LOCK_ROI": 0.4,   # r3.10 A 档（用户“那就按A来先……4%？”）：60 → 90
                  "MANUAL_LIQ_GUARD_FRAC": 0.75,
                 "MANUAL_BE_GAIN": 0.01, "MANUAL_LOCK_GAIN": 0.02, "MANUAL_LOCK_FRAC": 0.5, "MANUAL_BE_FEE": 0.001, "STALE_MINUTES": 120, "MAX_DEV": 0.02, "TIME_STOP_HOURS": 8}
 LOCKED_BRIDGE = {"FULL_LEVERAGE_MIN_CONFIDENCE": 101,
                  # r3.2（用户 2026-11-30 定“杠杆还是最高50倍，其他的倍数也适当加大”）：档位与强平距离保护
                  "LONG_LEV_TIERS": ((0.003, 50), (0.01, 25), (0.02, 15), (0.035, 10), (1.0, 5)),
-                 "SHORT_LEV_TIERS": ((0.003, 50), (0.01, 25), (0.02, 15), (0.035, 10), (1.0, 5)),   # r3.10：同多单
+                 "SHORT_LEV_TIERS": ((0.003, 25), (0.01, 15), (0.02, 10), (0.035, 5), (1.0, 3)),   # r3.16（用户“空单杠杆降一档”）：顶 50→25
                  "LIQ_STOP_MULTIPLE": 3, "LIQ_MMR_ALLOWANCE": 0.01}
 LOCKED_STOCKS = ["SOXL", "TQQQ", "NVDA", "TSLA", "PLTR", "MSTR", "COIN", "QQQ"]
 LOCKED_CRYPTO_FIXED = ("BTC", "ETH", "SOL")   # 防护的基础集合（r2.4 起分析按波动从币池轮换）
@@ -84,7 +85,7 @@ def test_locked_cycle_parameters():
 def test_locked_leverage_bounds():
     # 一行赋两个值（LONG_MAX_LEVER, LONG_MIN_LEVER = 50, 3）读不进 _consts，直接导入桥接模块核对
     import pa_agent_bridge_live_soxl as bridge
-    assert (bridge.LONG_MAX_LEVER, bridge.LONG_MIN_LEVER, bridge.SHORT_MAX_LEVER, bridge.SHORT_MIN_LEVER) == (50, 3, 50, 2)
+    assert (bridge.LONG_MAX_LEVER, bridge.LONG_MIN_LEVER, bridge.SHORT_MAX_LEVER, bridge.SHORT_MIN_LEVER) == (50, 3, 25, 2)   # r3.16：空单顶档 50→25
 
 
 def test_locked_guard_and_bridge_parameters():
@@ -163,7 +164,7 @@ LOCKED_R30_CYCLE = {"RANGE_MARGIN_FACTOR": 0.25, "RANGE_MAX_SYMBOLS": 3,
                     # r3.1（用户 2026-11-30 定“直接做到r3.1”）：币也跑区间系统（24 小时）
                     "RANGE_CRYPTO_TIER_LABEL": "币-区间"}
 LOCKED_R30_ENGINE = {"RANGE_LOOKBACK": 100, "RANGE_MIN_TOUCHES": 2, "RANGE_EDGE_ZONE": 0.25,
-                     "RANGE_TOUCH_GAP": 3, "RANGE_MIN_HEIGHT_ATR": 2.0, "RANGE_ENTRY_INSET": 0.15,
+                     "RANGE_TOUCH_GAP": 3, "RANGE_MIN_HEIGHT_ATR": 2.0, "RANGE_TWO_SIDED_MIN_ATR": 3.0, "RANGE_ENTRY_INSET": 0.15,
                      "RANGE_STOP_BUFFER": 0.20, "RANGE_TF": "5m",
                      # r3.1（用户 2026-11-30 定“把成交量先加上”）：放量冲边不接
                      "RANGE_PUSH_VOLUME_RATIO": 2.0, "VOLUME_AVG_BARS": 20}
