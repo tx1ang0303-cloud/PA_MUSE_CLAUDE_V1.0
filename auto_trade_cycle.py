@@ -2888,11 +2888,17 @@ def manage_range_orders(now=None):
             if synced is not None:
                 held, _ = synced
                 if len(st["filled"]) == 2 and "long" in held and "short" in held:
-                    cl, cs = held["long"].get("cTime"), held["short"].get("cTime")
-                    if cl and cs:
-                        old = "long" if cl <= cs else "short"
-                    else:
-                        old = min(st["filled"], key=lambda k: st["filled"][k].get("at") or 0)
+                    # r3.15：先开的那腿以本地认领时戳 at 为准（_claim 时写、单调稳定）；交易所 cTime 在部分成交 /
+                    # 加仓 / 重连时会被刷新，拿它判定可能把刚成交的反手腿误当“先开的”平掉、留下逆势裸奔仓。
+                    at_l, at_s = st["filled"]["long"].get("at"), st["filled"]["short"].get("at")
+                    if at_l and at_s:
+                        old = "long" if at_l <= at_s else "short"
+                        cl, cs = held["long"].get("cTime"), held["short"].get("cTime")
+                        if cl and cs and ("long" if cl <= cs else "short") != old:
+                            log(f"[{inst}] [区间] 反手：本地认领时戳与交易所 cTime 判定的先开腿不一致，按认领时戳平{_SIDE_CN[old]}单")
+                    else:   # 认领时戳缺失（旧状态升级）才退回交易所 cTime
+                        cl, cs = held["long"].get("cTime"), held["short"].get("cTime")
+                        old = "long" if (cl or 0) <= (cs or 0) else "short"
                     new = "short" if old == "long" else "long"
                     log(f"[{inst}] [区间] 反手：{_SIDE_CN[new]}单已成交，平掉先开的{_SIDE_CN[old]}单（{held[old]['pos']} 张）")
                     if trade_guard.close_position_market(inst, old, log):
