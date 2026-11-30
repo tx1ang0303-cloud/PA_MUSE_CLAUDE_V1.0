@@ -57,7 +57,7 @@ LOCKED_R24 = {"CRYPTO_ROTATE": True, "CRYPTO_SLOTS": 3,
               "SIGNAL_SOURCE": "rules", "RULES_MARGIN_FACTOR": 0.5, "RULES_EARLY_MARGIN_FACTOR": 0.25, "RULES_FAST_MARGIN_FACTOR": 0.25, "RULES_USE_TRIGGER_ORDERS": True,
               "RULES_TRIGGER_MINUTES": 30, "RULES_MAX_CHASE_R": 0.3}
 LOCKED_BRIDGE_R24 = {"TP_LIMIT_ORDERS": True}
-LOCKED_MARGINS = {"cap": 150.0, "long_margin": 100.0, "short_margin": 50.0}
+LOCKED_MARGINS = {"long_margin": 100.0, "short_margin": 50.0}   # r3.7：每标的上限 cap 取消（按风险定仓位，总额度不变）
 
 # 自动迭代可调范围（闭区间）
 TUNABLE = {
@@ -158,6 +158,8 @@ LOCKED_R30_ENGINE = {"RANGE_LOOKBACK": 100, "RANGE_MIN_TOUCHES": 2, "RANGE_EDGE_
 # r3.2（用户 2026-11-30：“保留三段碰价就平，但是这三段应该是根据实际情况动态的”“止盈也是分段的吧”“每个标的每次
 # 都只做一个方向”“以日线为主要，周线来参考”“k线都可以包含历史数据，所以都去拉到三年前”）
 LOCKED_R32_CYCLE = {"STOCK_CLOSED_MARGIN_FACTOR": 0.25,
+                    # r3.7（用户 2026-11-30“总仓位不变的情况下，你可以动态调整每个标的的购买量，不再限制”“1%，批准r3.7”）
+                    "RISK_PER_TRADE_PCT": 0.01, "MAX_TRADE_MARGIN": 200.0,
                     "RULES_TRIAL_MARGIN_FACTOR": 0.125}   # r3.5（用户 2026-11-30“有允许小幅度试仓吗”“做成3.5”）
 LOCKED_R32_ENGINE = {"STAGE_NOISE_ATR": 1.0, "STAGE_GAP_ATR": 0.25, "STAGE_SNAP_ATR": 0.25, "STAGE_FIRST_FRAC": 0.5,
                      "RANGE_TP2_FRAC": 0.75, "RANGE_SIDE_VOLUME_RATIO": 1.2,

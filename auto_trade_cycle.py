@@ -56,6 +56,9 @@ from pathlib import Path
 BASE = Path("/home/hatch/workspace/okx-demo-setup")
 VENV_PY = BASE / ".venv-pa" / "bin" / "python"
 LOG = BASE / "auto_trade.log"
+RISK_PER_TRADE_PCT = 0.01   # r3.7（用户 2026-11-30“总仓位不变的情况下，你可以动态调整每个标的的购买量，不再限制”，选 1%）：
+#   确认单每单打到结构止损最多亏总额度的 1%（5 USDT）；提前 / 15m / 区间 / 休市股票按档位系数折半，试仓四分之一，周线参考再减
+MAX_TRADE_MARGIN = 200.0    # r3.7：单笔保证金上限（防极窄止损算出过大的仓位）；每标的 150、每单固定 100/50 不再限制
 MAX_TOTAL_MARGIN = 500.0  # r3.3（用户 2026-11-30“我总共给你500的额度”，选“交易总额度 500 USDT”，单笔大小不变）：300→500；用户的手动仓不占这个额度（原 2026-11-29 定 200→300）
 # 2026-11-29 审查：PA 信心改为统一标尺（最高 80，四项核心条件全满足的强信号 60–80）。
 # 旧标尺被提示词锚在 25–59，所以 11-28 10:11 从 60 降到 50；新标尺下 50–59 是「合格但有瑕疵」，
@@ -81,7 +84,7 @@ MIN_RISK_PCT = 0.003
 # 2026-11-29 审查新增的开关与记录：
 ALLOW_HEDGE = False  # False：已有反向仓位时 Tier 2a/2b 不开对冲仓，直接跳过（Tier 1 仍是先平反向仓再开）
 TIER2B_MODE = "shadow"  # "shadow" 只记录本来会下的单、不下单；回放验证期望为正后再改 "live"
-CONFIG_VERSION = "2026-11-30-r3.6"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
+CONFIG_VERSION = "2026-11-30-r3.7"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 TIER2B_SHADOW_LOG = BASE / "tier2b_shadow.jsonl"  # Tier 2b 影子单记录
 
@@ -208,56 +211,58 @@ STOCK_FLAT_RETRY_AFTER_CLOSE_MIN = 30  # 收盘后 30 分钟内继续重试（�
 # 池子分股票组 / 币组，固定，每周复核一次。每天按 24h 振幅在股票组内排，取前 2。
 # 币组只留防护/熔断口径：已有币持仓/挂单继续防护到平仓，不再入选开新仓。
 # 每个名额额度 75，总额 200，每单多 40 / 空 20（对冲 60 ≤ 75 还能开）。
+# r3.7 起：每标的上限取消，规则单 / 区间单按风险定仓位（RISK_PER_TRADE_PCT、MAX_TRADE_MARGIN），总额度 MAX_TOTAL_MARGIN 不变；
+# 下面的 long_margin / short_margin 只给旧的模型信号路径（SIGNAL_SOURCE = "llm"，现已不用）和兜底用。
 # 选上才开新仓；落选但有持仓/挂单的标的，防护（撤过期单、保护单对账、裸仓补保护）照常管。
 POOL_STOCKS = [
-    {"symbol": "SOXL", "inst": "SOXL-USDT-SWAP", "cap": 150.0,
+    {"symbol": "SOXL", "inst": "SOXL-USDT-SWAP",
      "long_margin": 100.0, "short_margin": 50.0,
      "ct_val": 1.0, "lot_sz": 0.01, "tick_sz": 0.01},
-    {"symbol": "TQQQ", "inst": "TQQQ-USDT-SWAP", "cap": 150.0,
+    {"symbol": "TQQQ", "inst": "TQQQ-USDT-SWAP",
      "long_margin": 100.0, "short_margin": 50.0,
      "ct_val": 1.0, "lot_sz": 0.1, "tick_sz": 0.01},
-    {"symbol": "NVDA", "inst": "NVDA-USDT-SWAP", "cap": 150.0,
+    {"symbol": "NVDA", "inst": "NVDA-USDT-SWAP",
      "long_margin": 100.0, "short_margin": 50.0,
      "ct_val": 1.0, "lot_sz": 0.01, "tick_sz": 0.01},
-    {"symbol": "TSLA", "inst": "TSLA-USDT-SWAP", "cap": 150.0,
+    {"symbol": "TSLA", "inst": "TSLA-USDT-SWAP",
      "long_margin": 100.0, "short_margin": 50.0,
      "ct_val": 1.0, "lot_sz": 0.01, "tick_sz": 0.01},
-    {"symbol": "PLTR", "inst": "PLTR-USDT-SWAP", "cap": 150.0,
+    {"symbol": "PLTR", "inst": "PLTR-USDT-SWAP",
      "long_margin": 100.0, "short_margin": 50.0,
      "ct_val": 1.0, "lot_sz": 0.01, "tick_sz": 0.01},
-    {"symbol": "MSTR", "inst": "MSTR-USDT-SWAP", "cap": 150.0,
+    {"symbol": "MSTR", "inst": "MSTR-USDT-SWAP",
      "long_margin": 100.0, "short_margin": 50.0,
      "ct_val": 1.0, "lot_sz": 0.01, "tick_sz": 0.01},
-    {"symbol": "COIN", "inst": "COIN-USDT-SWAP", "cap": 150.0,
+    {"symbol": "COIN", "inst": "COIN-USDT-SWAP",
      "long_margin": 100.0, "short_margin": 50.0,
      "ct_val": 1.0, "lot_sz": 0.01, "tick_sz": 0.01},
-    {"symbol": "QQQ", "inst": "QQQ-USDT-SWAP", "cap": 150.0,
+    {"symbol": "QQQ", "inst": "QQQ-USDT-SWAP",
      "long_margin": 100.0, "short_margin": 50.0,
      "ct_val": 1.0, "lot_sz": 0.01, "tick_sz": 0.01},
 ]
 POOL_CRYPTO = [
-    {"symbol": "ETH", "inst": "ETH-USDT-SWAP", "cap": 150.0,
+    {"symbol": "ETH", "inst": "ETH-USDT-SWAP",
      "long_margin": 100.0, "short_margin": 50.0,
      "ct_val": 0.1, "lot_sz": 0.01, "tick_sz": 0.01},
-    {"symbol": "LINK", "inst": "LINK-USDT-SWAP", "cap": 150.0,
+    {"symbol": "LINK", "inst": "LINK-USDT-SWAP",
      "long_margin": 100.0, "short_margin": 50.0,
      "ct_val": 1.0, "lot_sz": 0.1, "tick_sz": 0.001},
-    {"symbol": "BTC", "inst": "BTC-USDT-SWAP", "cap": 150.0,
+    {"symbol": "BTC", "inst": "BTC-USDT-SWAP",
      "long_margin": 100.0, "short_margin": 50.0,
      "ct_val": 0.01, "lot_sz": 0.01, "tick_sz": 0.1},
-    {"symbol": "SOL", "inst": "SOL-USDT-SWAP", "cap": 150.0,
+    {"symbol": "SOL", "inst": "SOL-USDT-SWAP",
      "long_margin": 100.0, "short_margin": 50.0,
      "ct_val": 1.0, "lot_sz": 0.01, "tick_sz": 0.01},
-    {"symbol": "XRP", "inst": "XRP-USDT-SWAP", "cap": 150.0,
+    {"symbol": "XRP", "inst": "XRP-USDT-SWAP",
      "long_margin": 100.0, "short_margin": 50.0,
      "ct_val": 100.0, "lot_sz": 0.01, "tick_sz": 0.0001},
-    {"symbol": "AVAX", "inst": "AVAX-USDT-SWAP", "cap": 150.0,
+    {"symbol": "AVAX", "inst": "AVAX-USDT-SWAP",
      "long_margin": 100.0, "short_margin": 50.0,
      "ct_val": 1.0, "lot_sz": 0.1, "tick_sz": 0.001},
-    {"symbol": "DOGE", "inst": "DOGE-USDT-SWAP", "cap": 150.0,
+    {"symbol": "DOGE", "inst": "DOGE-USDT-SWAP",
      "long_margin": 100.0, "short_margin": 50.0,
      "ct_val": 1000.0, "lot_sz": 0.01, "tick_sz": 0.00001},
-    {"symbol": "BNB", "inst": "BNB-USDT-SWAP", "cap": 150.0,
+    {"symbol": "BNB", "inst": "BNB-USDT-SWAP",
      "long_margin": 100.0, "short_margin": 50.0,
      "ct_val": 0.01, "lot_sz": 1.0, "tick_sz": 0.01},
 ]
@@ -972,9 +977,35 @@ def build_tier2b_plan(sym, stage1, s2dec, live_px):
                  f"止损 {sl_r} TP1 {tp1} TP2 {tp2}（风险 {round(risk, 4)}）")
 
 
+def risk_margin(dec, is_long, factor, lev_mult=1.0, entry_px=None):
+    """r3.7 按风险定仓位：(保证金, 杠杆, 能亏的钱, 止损距离)。能亏的钱 = 总额度 × RISK_PER_TRADE_PCT × 档位系数 / 确认单系数；
+    保证金 = 能亏的钱 ÷ (杠杆 × 止损距离)，不超过 MAX_TRADE_MARGIN。杠杆和桥接下单时一样算（同一套档位、强平距离保护）。
+    entry_px：市价执行时的现价（桥接按现价到止损算杠杆和张数，这里也按现价算）；在止损错的一侧时不用。
+    算不出返回 None。"""
+    from pa_agent_bridge_live_soxl import dynamic_leverage
+    try:
+        entry, stop = float(dec.get("entry_price")), float(dec.get("stop_loss_price"))
+    except (TypeError, ValueError):
+        return None
+    try:
+        px = float(entry_px) if entry_px else None
+    except (TypeError, ValueError):
+        px = None
+    if px and ((px > stop) if is_long else (px < stop)):
+        entry = px
+    dist = abs(entry - stop) / entry if entry else 0.0
+    if dist <= 0:
+        return None
+    lev = int(dynamic_leverage(is_long, entry, stop, dec.get("trade_confidence"), mult=lev_mult))
+    risk = MAX_TOTAL_MARGIN * RISK_PER_TRADE_PCT * (float(factor) / RULES_MARGIN_FACTOR)
+    if lev <= 0 or risk <= 0:
+        return None
+    return round(min(risk / (lev * dist), MAX_TRADE_MARGIN), 4), lev, risk, dist
+
+
 def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
                        force_market=False, allow_same_dir_residual=False,
-                       trigger_entry=False, reserved_margin=0.0, range_entry=False):
+                       trigger_entry=False, reserved_margin=0.0, range_entry=False, risk_factor=None):
     """仓位与额度护栏 + 桥接实盘执行。dec 用于判断方向。
     force_market 参数保留（桥接支持市价执行），但周期目前不用——
     用户 2026-11-28 11:46 定回限价单等回踩，Tier 1/2a 一律限价。
@@ -1001,6 +1032,21 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
             f"{(_tdist * 100 if _tdist is not None else 0):.2f}%）。")
     except Exception as e:
         log(f"[{inst}] {tier}：杠杆倍数计算失败 {e}，用 1.0。")
+    rm = None
+    if risk_factor is not None:   # r3.7 按风险定仓位（规则单、区间单）
+        px = None
+        if force_market and not trigger_entry and not range_entry:
+            try:
+                px = trade_guard.live_price(inst)   # 市价执行：桥接按现价到止损算，这里也按现价
+            except Exception:
+                px = None
+        rm = risk_margin(dec, is_long, risk_factor, lev_mult, entry_px=px)
+        if not rm or rm[0] <= 0:
+            log(f"[{inst}] {tier}：按风险算不出仓位（止损距离或杠杆取不到），跳过。")
+            return
+        long_margin = short_margin = new_margin = rm[0]
+        log(f"[{inst}] {tier}：按风险定仓——止损 {rm[3]:.2%}、杠杆约 {rm[1]} 倍，打到止损最多亏 {rm[2]:.2f} USDT"
+            f" → 保证金 {rm[0]:.2f}" + ("（单笔上限）" if rm[0] >= MAX_TRADE_MARGIN else ""))
     pos = positions(inst)
     if pos is None:
         log(f"[{inst}] {tier}：查仓位失败（OKX 查询异常），为防重复加仓，本轮跳过。")
@@ -1074,10 +1120,7 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
                     log(f"[{inst}] {tier}：对冲保证金按名义再封顶到 {cap_n:.2f}。")
         except Exception as e:
             log(f"[{inst}] {tier}：名义封顶计算失败 {e}，只用保证金封顶。")
-    used_sym = sum(p["margin"] for p in pos)
-    if used_sym + new_margin > sym["cap"]:
-        log(f"[{inst}] {tier}：将超本标的额度上限 {sym['cap']}（已有 {used_sym} + 新增 {new_margin}），跳过。")
-        return
+    used_sym = sum(p["margin"] for p in pos)   # r3.7：每标的上限不再限制（只看总额度、单笔上限）
     all_pos = all_positions()
     if all_pos is None:
         log(f"[{inst}] {tier}：查全部仓位失败（OKX 查询异常），为防超额，本轮跳过。")
@@ -1134,12 +1177,17 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
         "stages": dec.get("stop_stages") or [],
         "confidence": dec.get("trade_confidence"),
         "margin": new_margin,
+        "risk_usdt": round(rm[2], 4) if rm else None,   # r3.7：打到止损最多亏多少（按风险定仓的单）
         "lev_mult": round(lev_mult, 3),
         "bridge_rc": r.returncode,
         "bridge_tail": (r.stdout or "")[-300:],
         "entry_mode": "range" if range_entry else "trigger" if (trigger_entry and not is_hedge) else (
             "market" if (force_market or is_hedge) else "limit"),
     })
+    try:
+        r.new_margin = new_margin   # r3.7：这一单实际用的保证金（未触发的触发单 / 区间挂单占额度要用）
+    except Exception:
+        pass
     return r
 
 
@@ -1542,14 +1590,14 @@ def place_rule_trigger(sym, st, reserved=0.0):
         return None, 0.0
     dec, dec_path, tier_label, factor = ctx
     r = guards_and_execute(sym, dec, dec_path, sym["long_margin"] * factor, sym["short_margin"] * factor,
-                           tier_label, trigger_entry=True, reserved_margin=reserved)
+                           tier_label, trigger_entry=True, reserved_margin=reserved, risk_factor=factor)
     if r is None:
         return None, 0.0
     m = re.search(r"TRIGGER_ALGO_ID=(\S+)", r.stdout or "")
     mz = re.search(r'"sz": ([0-9.eE+-]+)', r.stdout or "")
     if m and mz:
         st["sz"] = float(mz.group(1))   # r3.2 审查修正：记下计划张数，成交时核对
-    margin = (sym["long_margin"] if st["side"] == "long" else sym["short_margin"]) * factor
+    margin = getattr(r, "new_margin", None) or (sym["long_margin"] if st["side"] == "long" else sym["short_margin"]) * factor
     return (m.group(1) if m else None), (margin if m else 0.0)
 
 
@@ -1653,14 +1701,15 @@ def register_rule_setups(results, now=None):
 
 def execute_rule_setup(sym, st):
     """每轮检查模式的执行（没挂上交易所触发单时）：1H 趋势过滤 → 同一套护栏 → 市价执行。
-    仓位：确认单 RULES_MARGIN_FACTOR（半仓），提前单 / 15m RULES_EARLY / FAST；记录里的 Tier 为“币-确认”等。"""
+    仓位（r3.7 起按风险定）：确认单打到止损最多亏总额度的 RISK_PER_TRADE_PCT，提前单 / 15m / 试仓 / 休市股票按档位系数折算；
+    记录里的 Tier 为“币-确认”等。"""
     ctx = _rule_order_context(sym, st, "市价单")
     if ctx is None:
         return False
     dec, dec_path, tier_label, factor = ctx
     t0 = time.time()
     r = guards_and_execute(sym, dec, dec_path, sym["long_margin"] * factor, sym["short_margin"] * factor,
-                           tier_label, force_market=True,
+                           tier_label, force_market=True, risk_factor=factor,
                            reserved_margin=_range_reserved_margin() + _trigger_reserved_margin())   # r3.1 审查修正
     if r is not None:   # r3.1 审查修正：市价成交后也记成系统仓（不靠 tag 认）
         side = "long" if dec.get("order_direction") in ("做多", "long") else "short"
@@ -2185,11 +2234,11 @@ def place_range_order(sym, plan, reserved=0.0):
     dec, dec_path = ctx
     lm, sm = sym["long_margin"] * RANGE_MARGIN_FACTOR, sym["short_margin"] * RANGE_MARGIN_FACTOR
     r = guards_and_execute(sym, dec, dec_path, lm, sm, _range_label(sym["inst"]), range_entry=True,
-                           reserved_margin=reserved)
+                           reserved_margin=reserved, risk_factor=RANGE_MARGIN_FACTOR)
     if r is None:
         return None, 0.0
     m = re.search(r"RANGE_ORD_ID=(\S+)", r.stdout or "")
-    margin = lm if plan["order_direction"] == "做多" else sm
+    margin = getattr(r, "new_margin", None) or (lm if plan["order_direction"] == "做多" else sm)
     return (m.group(1) if m else None), (margin if m else 0.0)
 
 
