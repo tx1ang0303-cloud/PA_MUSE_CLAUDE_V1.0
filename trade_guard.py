@@ -15,12 +15,14 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import time
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
-BASE = Path("/home/hatch/workspace/okx-demo-setup")
+# r3.2.3：测试时用 PA_GUARD_BASE 指到临时目录，绝不读 VM 上的真实状态文件（熔断取消开关、区间状态）；线上不设这个变量
+BASE = Path(os.environ.get("PA_GUARD_BASE") or "/home/hatch/workspace/okx-demo-setup")
 STATE_FILE = BASE / "trade_state.json"
 DAILY_LOSS_LIMIT = 60.0  # USDT，用户 2026-11-29 01:01 定单笔加大到 100/50，熔断 -40→-60（原 2026-11-28 05:03 从 10 按比例放到 40，额度 50→200）
 STALE_MINUTES = 120  # 用户 2026-11-28 11:49 全放宽：从 60 放到 120，远单多一倍时间等回踩
