@@ -34,7 +34,7 @@ def _not_stubbed(name):
 _trade_guard_stub = types.ModuleType("trade_guard")
 for _name in (
     "open_orders", "live_price", "close_position_market", "cancel_stale_orders",
-    "reconcile_algos", "move_sl_to_breakeven", "protect_profits", "close_stale_positions",
+    "reconcile_algos", "move_sl_to_breakeven", "protect_profits", "close_stale_positions", "protect_manual_positions",
     "attach_missing_oco", "breaker_tripped", "recent_losing_closes", "position_owner", "mark_owned", "breaker_status", "mark_mixed", "is_system_order", "_ours_algo",
 ):
     setattr(_trade_guard_stub, _name, _not_stubbed(_name))

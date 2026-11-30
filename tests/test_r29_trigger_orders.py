@@ -81,10 +81,10 @@ def test_guards_reserve_pending_trigger_margin(monkeypatch, sandbox):
     sol = cycle.POOL_BY_SYMBOL["SOL"]
     dec = {"order_direction": "做多", "entry_price": 70.5, "stop_loss_price": 69.8,
            "take_profit_price": 71.9, "trade_confidence": 60}
-    # 已用 200 + 未触发的触发单 60 + 新增 50 > 300：跳过
+    # 已用 200 + 未触发的触发单 260 + 新增 50 > 500（r3.3 总额度 500）：跳过
     assert cycle.guards_and_execute(sol, dec, sandbox / "d.json", 50.0, 25.0, "币-确认",
-                                    trigger_entry=True, reserved_margin=60.0) is None
-    assert not calls and "未触发的触发单 60.0" in _log(sandbox)
+                                    trigger_entry=True, reserved_margin=260.0) is None
+    assert not calls and "未触发的触发单 260.0" in _log(sandbox)
     r = cycle.guards_and_execute(sol, dec, sandbox / "d.json", 50.0, 25.0, "币-确认",
                                  trigger_entry=True, reserved_margin=0.0)
     assert r.stdout.startswith("TRIGGER_ALGO_ID")

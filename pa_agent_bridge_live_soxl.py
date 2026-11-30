@@ -379,12 +379,12 @@ def build_tp_algo_cmd(inst_id: str, pos_side: str, px: float, sz: float):
             "--tpTriggerPx", str(px), "--tpOrdPx=-1"]
 
 
-def build_sl_algo_cmd(inst_id: str, pos_side: str, sl: float, sz: float):
+def build_sl_algo_cmd(inst_id: str, pos_side: str, sl: float, sz: float, td_mode: str = "isolated"):
     side = "sell" if pos_side == "long" else "buy"
     return ["okx", "--profile", "live", "swap", "algo", "place",
             "--instId", inst_id, "--side", side,
             "--posSide", pos_side, "--ordType", "conditional",
-            "--sz", str(sz), "--tdMode", "isolated", "--reduceOnly",
+            "--sz", str(sz), "--tdMode", td_mode, "--reduceOnly",
             "--slTriggerPx", str(sl), "--slOrdPx=-1", f"--slTriggerPxType={trigger_px_type(inst_id)}"]
 
 

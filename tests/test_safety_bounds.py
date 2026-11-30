@@ -30,7 +30,7 @@ def _consts(name: str) -> dict:
 
 
 LOCKED_CYCLE = {
-    "MAX_TOTAL_MARGIN": 300.0,
+    "MAX_TOTAL_MARGIN": 500.0,   # r3.3（用户 2026-11-30“我总共给你500的额度”，选“交易总额度 500 USDT”）
     "TIER2_MARGIN_FACTOR": 0.5,
     "MAX_SLOTS": 3,
     "ALLOW_HEDGE": False,
@@ -40,7 +40,7 @@ LOCKED_CYCLE = {
     "TIMEFRAME_STOCKS": "15m",
     "TIMEFRAME_CRYPTO": "15m",
 }
-LOCKED_GUARD = {"DAILY_LOSS_LIMIT": 60.0, "STALE_MINUTES": 120, "MAX_DEV": 0.02, "TIME_STOP_HOURS": 8}
+LOCKED_GUARD = {"DAILY_LOSS_LIMIT": 60.0, "MANUAL_LIQ_GUARD_FRAC": 0.75, "STALE_MINUTES": 120, "MAX_DEV": 0.02, "TIME_STOP_HOURS": 8}
 LOCKED_BRIDGE = {"FULL_LEVERAGE_MIN_CONFIDENCE": 101,
                  # r3.2（用户 2026-11-30 定“杠杆还是最高50倍，其他的倍数也适当加大”）：档位与强平距离保护
                  "LONG_LEV_TIERS": ((0.003, 50), (0.01, 25), (0.02, 15), (0.035, 10), (1.0, 5)),

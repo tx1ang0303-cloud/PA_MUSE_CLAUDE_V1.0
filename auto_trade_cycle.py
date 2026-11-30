@@ -56,7 +56,7 @@ from pathlib import Path
 BASE = Path("/home/hatch/workspace/okx-demo-setup")
 VENV_PY = BASE / ".venv-pa" / "bin" / "python"
 LOG = BASE / "auto_trade.log"
-MAX_TOTAL_MARGIN = 300.0  # 用户 2026-11-29 01:01 定单笔加大到 100/50，总额度 200→300（原 2026-11-28 04:57 从 50 加到 200）
+MAX_TOTAL_MARGIN = 500.0  # r3.3（用户 2026-11-30“我总共给你500的额度”，选“交易总额度 500 USDT”，单笔大小不变）：300→500；用户的手动仓不占这个额度（原 2026-11-29 定 200→300）
 # 2026-11-29 审查：PA 信心改为统一标尺（最高 80，四项核心条件全满足的强信号 60–80）。
 # 旧标尺被提示词锚在 25–59，所以 11-28 10:11 从 60 降到 50；新标尺下 50–59 是「合格但有瑕疵」，
 # 全仓只给 >=60 的强信号。这不是回退到 11-28 之前的设置，而是标尺变了。
@@ -81,7 +81,7 @@ MIN_RISK_PCT = 0.003
 # 2026-11-29 审查新增的开关与记录：
 ALLOW_HEDGE = False  # False：已有反向仓位时 Tier 2a/2b 不开对冲仓，直接跳过（Tier 1 仍是先平反向仓再开）
 TIER2B_MODE = "shadow"  # "shadow" 只记录本来会下的单、不下单；回放验证期望为正后再改 "live"
-CONFIG_VERSION = "2026-11-30-r3.2.3"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
+CONFIG_VERSION = "2026-11-30-r3.3"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 TIER2B_SHADOW_LOG = BASE / "tier2b_shadow.jsonl"  # Tier 2b 影子单记录
 
@@ -358,8 +358,15 @@ def all_positions():
         ps = positions(s["inst"])
         if ps is None:
             return None  # 任一标的查仓位失败，整体按未知处理
+        for p in ps:
+            p["inst"] = s["inst"]   # r3.3：算总额度时要认是不是用户的手动仓
         out.extend(ps)
     return out
+
+
+def _system_used_margin(all_pos):
+    """系统占用的保证金（r3.3：用户的手动仓不占系统的总额度；认不出的按系统算）。"""
+    return sum(p["margin"] for p in all_pos if not (p.get("inst") and _owner(p["inst"], p) == "manual"))
 
 
 def beijing_today():
@@ -1073,7 +1080,7 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
     if all_pos is None:
         log(f"[{inst}] {tier}：查全部仓位失败（OKX 查询异常），为防超额，本轮跳过。")
         return
-    used_total = sum(p["margin"] for p in all_pos)
+    used_total = _system_used_margin(all_pos)   # r3.3：手动仓不算
     # r2.9：还没触发的条件触发单将来会占用保证金，一起算进总额度，几张同时成交也不会超额
     if used_total + reserved_margin + new_margin > MAX_TOTAL_MARGIN:
         log(f"[{inst}] {tier}：将超总额度 {MAX_TOTAL_MARGIN} 上限（全部已有 {used_total}"
@@ -2765,6 +2772,10 @@ def main():
                 s["tick_sz"])
         except Exception as e:
             log(f"[{s['inst']}] 裸仓检查异常：{e}")
+        try:   # r3.3：用户的手动仓完全没有止损时，挂一张只防爆仓的兜底止损（用户自己的单一张不碰）
+            trade_guard.protect_manual_positions(s["inst"], log, s["tick_sz"])
+        except Exception as e:
+            log(f"[{s['inst']}] 手动仓兜底止损异常：{e}")
     # 0a'. 股票不过夜（r2.7）：收盘前 15 分钟到收盘后 30 分钟，平掉当天开的股票仓（熔断检查之前做，熔断了也要平）
     try:
         flat_stocks_before_close()
