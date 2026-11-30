@@ -64,7 +64,7 @@ def test_lock_falls_back_to_breakeven_when_tp1_is_above_price(monkeypatch, tg): 
     _wire(monkeypatch, tg, ex)
     _rec(tg, ctime=1000)
     tg.protect_profits(INST, lambda m: None, 0.01)
-    assert ex.sls() == [(100.0, 1.0)]                                                 # TP1 101 在现价上方：先保本
+    assert ex.sls() == [(100.1, 1.0)]                                                 # TP1 101 在现价上方：先保本（r3.11 保本价加手续费 0.1%）
     rec = tg.load_state()["positions"][f"{INST}|long"]
     assert rec["breakeven"] and not rec.get("locked") and rec["tp_done"] == 2
 
@@ -99,7 +99,7 @@ def test_breakeven_price_is_on_tick_and_needs_all_extra_legs_cancelled(monkeypat
     monkeypatch.setattr(tg, "_okx", flaky)
     tg.protect_profits(INST, lambda m: None, 0.01)
     amend = [c for c in ex.calls if c[:3] == ("swap", "algo", "amend") and "--newSlTriggerPx" in c][0]
-    assert amend[amend.index("--newSlTriggerPx") + 1] == "100.17"                   # 按 tick 取整（多单往上）
+    assert amend[amend.index("--newSlTriggerPx") + 1] == "100.27"                   # 按 tick 取整（多单往上；r3.11 保本价加手续费 0.1%）
     assert not tg.load_state()["positions"][f"{INST}|long"].get("breakeven")         # 没撤干净：不记保本，下轮再撤
 
 
