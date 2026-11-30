@@ -56,7 +56,7 @@ def test_new_candidates_present_and_lists_clean():
 def test_profit_raises_quota_and_scales_limits(monkeypatch, tmp_path):
     out, led = _refresh(monkeypatch, tmp_path, pnl=200.0)
     assert out == cycle.total_margin() == 700.0            # 500 + 200
-    assert cycle.day_risk_limit() == 126.0                 # 700 × 0.18
+    assert cycle.day_risk_limit() == 110.0                 # r3.16：90 + (700-500)×0.10（超基础部分按 0.10）
     assert abs(cycle.risk_usdt_for(cycle.RISK_REF_FACTOR) - 700.0 * 0.04) < 1e-9   # 确认单能亏的随额度放大
     assert led == {"bjdate": cycle._bj_date_str(NOW1), "today_pnl": 200.0, "banked_pnl": 0.0}
 
@@ -72,7 +72,7 @@ def test_loss_lowers_quota_but_not_below_floor(monkeypatch, tmp_path):
 def test_profit_is_capped_at_1000(monkeypatch, tmp_path):
     _refresh(monkeypatch, tmp_path, pnl=800.0)
     assert cycle.total_margin() == 1000.0                  # 500+800=1300 → 封顶 1000
-    assert cycle.day_risk_limit() == 180.0
+    assert cycle.day_risk_limit() == 140.0                 # r3.16：90 + (1000-500)×0.10 = 140（14%，不再是 180/18%）
 
 
 def test_banks_previous_day_into_cumulative(monkeypatch, tmp_path):
@@ -95,7 +95,7 @@ def test_failsafe_uses_ledger_when_today_pnl_unavailable(monkeypatch, tmp_path):
 
 def test_syncs_breaker_daily_loss_limit(monkeypatch, tmp_path):
     _refresh(monkeypatch, tmp_path, pnl=200.0)
-    assert cycle.trade_guard.DAILY_LOSS_LIMIT == cycle.day_risk_limit() == 126.0
+    assert cycle.trade_guard.DAILY_LOSS_LIMIT == cycle.day_risk_limit() == 110.0   # r3.16：90 + (700-500)×0.10
 
 
 def test_system_pnl_today_reads_guard(monkeypatch, tmp_path):

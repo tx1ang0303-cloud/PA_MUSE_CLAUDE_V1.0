@@ -75,6 +75,7 @@ MAX_TOTAL_MARGIN = 500.0  # r3.3（用户 2026-11-30“我总共给你500的额�
 # 每轮更新 _DYN_*）；基础常量 MAX_TOTAL_MARGIN / MAX_DAY_RISK_USDT 保持锁定值不变。只算已平仓系统单、不含手动仓 / 浮盈。
 QUOTA_FLOOR = 250.0   # 动态额度地板：回撤后最低做到这个额度
 QUOTA_CAP = 1000.0    # 动态额度封顶
+QUOTA_EXCESS_RISK_RATIO = 0.10  # r3.16（用户 2026-12-01“标准收紧”）：额度超过基础 500 的部分，每日风险上限只按 0.10 增长（不再按 0.18 等比），封顶 1000 处日上限 ≈140（14%）而非 180（18%）；回撤（额度<500）仍按 0.18 等比降
 _DYN_TOTAL_MARGIN = MAX_TOTAL_MARGIN   # refresh_quota 每轮更新；没刷新过就是基础额度
 _DYN_DAY_RISK = MAX_DAY_RISK_USDT
 # 2026-11-29 审查：PA 信心改为统一标尺（最高 80，四项核心条件全满足的强信号 60–80）。
@@ -101,7 +102,7 @@ MIN_RISK_PCT = 0.003
 # 2026-11-29 审查新增的开关与记录：
 ALLOW_HEDGE = False  # False：已有反向仓位时 Tier 2a/2b 不开对冲仓，直接跳过（Tier 1 仍是先平反向仓再开）
 TIER2B_MODE = "shadow"  # "shadow" 只记录本来会下的单、不下单；回放验证期望为正后再改 "live"
-CONFIG_VERSION = "2026-11-30-r3.14"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计（r3.14：区间两侧同时挂单）
+CONFIG_VERSION = "2026-12-01-r3.16"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计（r3.16：保本/锁利门槛后移 + 日上限随额度递减 + 空单杠杆降档 + 窄区间退单边；r3.15 漏升此处，本版补上）
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 TIER2B_SHADOW_LOG = BASE / "tier2b_shadow.jsonl"  # Tier 2b 影子单记录
 
@@ -1194,7 +1195,11 @@ def refresh_quota(inst_ids, now=None):
     cumulative = banked + today_pnl
     quota = min(QUOTA_CAP, max(QUOTA_FLOOR, MAX_TOTAL_MARGIN + cumulative))
     _DYN_TOTAL_MARGIN = round(quota, 2)
-    _DYN_DAY_RISK = round(quota * MAX_DAY_RISK_USDT / MAX_TOTAL_MARGIN, 2)
+    if quota <= MAX_TOTAL_MARGIN:
+        day_risk = quota * MAX_DAY_RISK_USDT / MAX_TOTAL_MARGIN   # 回撤：等比例降（额度降、风险也降）
+    else:   # r3.16：盈利加额度，但日上限增速放缓——只有超过基础 500 的部分按 QUOTA_EXCESS_RISK_RATIO（0.10）增长
+        day_risk = MAX_DAY_RISK_USDT + (quota - MAX_TOTAL_MARGIN) * QUOTA_EXCESS_RISK_RATIO
+    _DYN_DAY_RISK = round(day_risk, 2)
     try:
         trade_guard.DAILY_LOSS_LIMIT = _DYN_DAY_RISK   # 熔断线按动态额度比例走（亏损天更严、盈利天更松）
     except Exception:

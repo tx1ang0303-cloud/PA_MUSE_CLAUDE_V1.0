@@ -441,6 +441,7 @@ RANGE_MIN_TOUCHES = 2        # 上沿、下沿各至少碰过 2 次（确认过�
 RANGE_EDGE_ZONE = 0.25       # 离边缘不超过区间高度的 1/4 算“碰到边”
 RANGE_TOUCH_GAP = 3          # 两次碰边至少隔 3 根 K 线才算两次
 RANGE_MIN_HEIGHT_ATR = 2.0   # 区间高度至少 2 个 ATR（再窄就是噪音，不是区间）
+RANGE_TWO_SIDED_MIN_ATR = 3.0   # r3.16（用户 2026-12-01“窄区间退单边”）：高度 >= 3 个 ATR 才两头都挂；2–3 ATR 的窄区间插针易把两腿都扫掉，只挂占优的一边
 RANGE_ENTRY_INSET = 0.15     # 入场挂在边缘往里 15% 处（不等极点也能成交）
 RANGE_STOP_BUFFER = 0.20     # 止损在边缘外 20% 处（区间的假突破常常刺出去一点再回来）
 RANGE_TF = "5m"
@@ -740,6 +741,19 @@ def decide_range(frame: Any, tick: float | None = None) -> dict:
     # 出来记进 side_pick 供分析，但不再据此丢边（不挂的一边由上面的强推/放量过滤决定）。
     vb = volume_balance(bars)
     score, bias_txt = range_side_bias(direction, vb)
+    # r3.16（用户 2026-12-01“窄区间退单边”）：区间够宽（>= RANGE_TWO_SIDED_MIN_ATR 个 ATR）才两头都挂；窄区间
+    # （RANGE_MIN_HEIGHT_ATR–RANGE_TWO_SIDED_MIN_ATR 之间）插针容易把两腿都扫掉，只挂占优的一边（range_side_bias 偏向；
+    # 没偏向就挂离现价近的一边），从源头避开窄震荡双杀。够宽时两头都挂、到对面边缘反手不变。
+    if len(plans) == 2 and height < RANGE_TWO_SIDED_MIN_ATR * atr:
+        if score > 0:
+            keep = "long"
+        elif score < 0:
+            keep = "short"
+        else:
+            c = float(k1.close)
+            keep = "long" if (c - plans["long"]["entry_price"]) <= (plans["short"]["entry_price"] - c) else "short"
+        why.append(f"区间偏窄（{height / atr:.1f} ATR < {RANGE_TWO_SIDED_MIN_ATR:g}），只挂{'多' if keep == 'long' else '空'}单（{bias_txt}）")
+        plans = {keep: plans[keep]}
     side_pick = {"score": score, "direction": direction, "bias": bias_txt,
                  "vol_ratio": None if vb["ratio"] is None else (999.0 if vb["ratio"] == math.inf else round(vb["ratio"], 3)),
                  "pick": "both" if len(plans) == 2 else next(iter(plans), None)}

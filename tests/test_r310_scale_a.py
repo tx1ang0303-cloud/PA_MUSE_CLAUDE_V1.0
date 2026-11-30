@@ -1,6 +1,6 @@
 """2026-11-30 r3.10（A 档）。用户原话：“靠到我的量级大概要怎么调整，收益快，风险可控”“那就按A来先，师傅可以稍微再放大一些？4%？”。
 每单打到止损（含成本）最多亏总额度的 4%（确认单 20 USDT）；每日熔断 60 → 90；当天已亏 + 所有在做的单打止损会亏的 + 新单
-不超过 90（超了新单缩小，剩太少不做）；空单杠杆档位和多单一样。所有交易所调用都打桩。"""
+不超过 90（超了新单缩小，剩太少不做）；空单杠杆档位比多单低一档（r3.16）。所有交易所调用都打桩。"""
 from __future__ import annotations
 
 import importlib.util
@@ -30,11 +30,14 @@ def test_a_tier_numbers():
     assert cycle.MAX_TOTAL_MARGIN == 500.0 and cycle.MAX_TRADE_MARGIN == 200.0
 
 
-def test_short_leverage_matches_long():
+def test_short_leverage_is_one_notch_below_long():
+    # r3.16（用户 2026-12-01“空单杠杆降一档”）：空单档位整体比多单低一档（逼空尾部风险无上限），LONG 不变
+    assert bridge.SHORT_LEV_TIERS == ((0.003, 25), (0.01, 15), (0.02, 10), (0.035, 5), (1.0, 3))
     for d in (0.0025, 0.005, 0.015, 0.03):
-        assert bridge.dynamic_leverage(False, 100.0, 100.0 * (1 + d), 60) == \
-            bridge.dynamic_leverage(True, 100.0, 100.0 * (1 - d), 60)
-    # 强平距离照样封顶：止损 1% 时杠杆不超过 1 / (3 × 1% + 1%) = 25 倍
+        short = int(bridge.dynamic_leverage(False, 100.0, 100.0 * (1 + d), 60))
+        long = int(bridge.dynamic_leverage(True, 100.0, 100.0 * (1 - d), 60))
+        assert short < long, (d, short, long)
+    # 强平距离照样封顶：止损 1% 时空单不超过 1 / (3 × 1% + 1%) = 25 倍
     assert int(bridge.dynamic_leverage(False, 100.0, 101.0, 60, mult=1.44)) <= 25
 
 

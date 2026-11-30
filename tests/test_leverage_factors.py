@@ -89,7 +89,7 @@ def test_dynamic_leverage_mult_confidence():
 def test_dynamic_leverage_mult_default():
     # 不传 mult 默认 1.0，与旧行为一致
     assert dynamic_leverage(True, 100.0, 99.5, 80) == "25"   # r3.2
-    assert dynamic_leverage(False, 100.0, 99.5, 80) == "25"   # r3.10：空单档位同多单
+    assert dynamic_leverage(False, 100.0, 99.5, 80) == "15"   # r3.16：空单降一档（0.5% 止损 25→15）
 
 
 def test_validation_period_keeps_reduced_leverage():
@@ -97,7 +97,7 @@ def test_validation_period_keeps_reduced_leverage():
     assert bridge.FULL_LEVERAGE_MIN_CONFIDENCE > 100
     assert bridge.dynamic_leverage(True, 100.0, 99.5, 80) == "17"   # r3.2：25 × 0.7
     assert bridge.dynamic_leverage(True, 100.0, 99.5, 60) == "17"
-    assert bridge.dynamic_leverage(False, 100.0, 99.5, 80) == "17"   # r3.10：空单档位同多单，25 × 0.7
+    assert bridge.dynamic_leverage(False, 100.0, 99.5, 80) == "10"   # r3.16：空单降一档，15 × 0.7
     # 极紧止损仍封顶 50
     assert bridge.dynamic_leverage(True, 100.0, 99.8, 80, mult=1.44) == "50"
 
@@ -121,7 +121,7 @@ if __name__ == "__main__":
 
 def test_r32_tiers_and_liquidation_buffer():
     assert bridge.LONG_LEV_TIERS == ((0.003, 50), (0.01, 25), (0.02, 15), (0.035, 10), (1.0, 5))
-    assert bridge.SHORT_LEV_TIERS == ((0.003, 50), (0.01, 25), (0.02, 15), (0.035, 10), (1.0, 5))   # r3.10：同多单
+    assert bridge.SHORT_LEV_TIERS == ((0.003, 25), (0.01, 15), (0.02, 10), (0.035, 5), (1.0, 3))   # r3.16：空单降一档
     for long in (True, False):
         for stop in (0.002, 0.003, 0.005, 0.01, 0.015, 0.02, 0.03, 0.035, 0.05):
             for mult in (0.64, 1.0, 1.44):
