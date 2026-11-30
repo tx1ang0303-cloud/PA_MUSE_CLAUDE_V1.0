@@ -81,7 +81,7 @@ MIN_RISK_PCT = 0.003
 # 2026-11-29 审查新增的开关与记录：
 ALLOW_HEDGE = False  # False：已有反向仓位时 Tier 2a/2b 不开对冲仓，直接跳过（Tier 1 仍是先平反向仓再开）
 TIER2B_MODE = "shadow"  # "shadow" 只记录本来会下的单、不下单；回放验证期望为正后再改 "live"
-CONFIG_VERSION = "2026-11-30-r3.4.2"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
+CONFIG_VERSION = "2026-11-30-r3.5"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 TIER2B_SHADOW_LOG = BASE / "tier2b_shadow.jsonl"  # Tier 2b 影子单记录
 
@@ -121,6 +121,7 @@ RULES_TIMEOUT_SEC = 240
 RULES_MARGIN_FACTOR = 0.5     # 确认单半仓起步（多 50 / 空 25）；实盘攒够样本、扣费后为正再加（需用户批准，测试锁着）
 RULES_EARLY_MARGIN_FACTOR = 0.25   # 提前单（r2.7）：确认单的一半（多 25 / 空 12.5）
 RULES_FAST_MARGIN_FACTOR = 0.25    # 币 15m 独立单（r2.8）：止损窄、手续费占比高，仓位同提前单
+RULES_TRIAL_MARGIN_FACTOR = 0.125  # r3.5 试仓（用户 2026-11-30“有允许小幅度试仓吗”“做成3.5”）：确认单的四分之一
 RULES_TRIGGER_MINUTES = 30    # 15m 信号棒（币的提前单、股票的确认单）的有效期：两根 15m K 线
 RULES_MAX_CHASE_R = 0.3       # 触发后价格已超出入场价 0.3 倍风险就不追
 RULES_PENDING_FILE = BASE / "rules_pending.json"
@@ -1499,9 +1500,10 @@ def _rule_order_context(sym, st, order_type):
     except Exception as e:
         log(f"[{inst}] {tier_label}：写决策文件失败 {e}，不开仓。")
         return None
-    factor = {"提前": RULES_EARLY_MARGIN_FACTOR, "15m": RULES_FAST_MARGIN_FACTOR}.get(tier, RULES_MARGIN_FACTOR)
+    factor = {"提前": RULES_EARLY_MARGIN_FACTOR, "15m": RULES_FAST_MARGIN_FACTOR,
+              "试仓": RULES_TRIAL_MARGIN_FACTOR}.get(tier, RULES_MARGIN_FACTOR)
     if MARKET_RULES.get(system, {}).get("closed"):
-        factor = STOCK_CLOSED_MARGIN_FACTOR   # r3.2：休市时段的股票顺势单四分之一仓
+        factor = min(factor, STOCK_CLOSED_MARGIN_FACTOR)   # r3.2：休市时段的股票顺势单最多四分之一仓（试仓照样八分之一）
     # r3.2 周线参考（用户“以日线为主要，周线来参考”“历史数据也要考虑的”）：周线 520 反向、顶着 52 周高 / 低点做，
     # 仓位各减半（最低四分之一）；只减不加。用三年的日线 / 周线（股票用正股的），拿不到就不调
     try:
@@ -1609,7 +1611,7 @@ def register_rule_setups(results, now=None):
             continue
         prof = MARKET_RULES[system]
         tier = plan.get("tier") or "确认"
-        minutes = prof["early_minutes"] if tier == "提前" else prof["confirm_minutes"]
+        minutes = prof["early_minutes"] if tier in ("提前", "试仓") else prof["confirm_minutes"]   # r3.5：试仓有效期同提前单
         same = (old.get("entry") == plan.get("entry_price") and old.get("stop") == plan.get("stop_loss_price")
                 and old.get("tier") == tier and not old.get("cancel_reason"))
         if same:
@@ -1820,7 +1822,7 @@ def _run_rules_market(market, todo):
         res["market"] = "stocks" if market.startswith("stocks") else "crypto"   # r3.2：stocks1h / stocks15 也是股票
         sym = POOL_BY_SYMBOL.get(res.get("symbol")) or {}
         plan = res.get("plan") or {}
-        if plan and prof.get("tier"):
+        if plan and prof.get("tier") and plan.get("tier") != "试仓":   # r3.5：试仓单保持“试仓”（仓位最小）
             plan["tier"] = prof["tier"]
         if res.get("outcome") == "trade":
             log(f"[{sym.get('inst', res.get('symbol'))}] [规则] {prof['label']}-{plan.get('tier', '确认')} "

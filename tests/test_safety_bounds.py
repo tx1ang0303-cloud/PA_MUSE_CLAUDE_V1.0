@@ -157,9 +157,11 @@ LOCKED_R30_ENGINE = {"RANGE_LOOKBACK": 100, "RANGE_MIN_TOUCHES": 2, "RANGE_EDGE_
 
 # r3.2（用户 2026-11-30：“保留三段碰价就平，但是这三段应该是根据实际情况动态的”“止盈也是分段的吧”“每个标的每次
 # 都只做一个方向”“以日线为主要，周线来参考”“k线都可以包含历史数据，所以都去拉到三年前”）
-LOCKED_R32_CYCLE = {"STOCK_CLOSED_MARGIN_FACTOR": 0.25}
+LOCKED_R32_CYCLE = {"STOCK_CLOSED_MARGIN_FACTOR": 0.25,
+                    "RULES_TRIAL_MARGIN_FACTOR": 0.125}   # r3.5（用户 2026-11-30“有允许小幅度试仓吗”“做成3.5”）
 LOCKED_R32_ENGINE = {"STAGE_NOISE_ATR": 1.0, "STAGE_GAP_ATR": 0.25, "STAGE_SNAP_ATR": 0.25, "STAGE_FIRST_FRAC": 0.5,
-                     "RANGE_TP2_FRAC": 0.75, "RANGE_SIDE_VOLUME_RATIO": 1.2}
+                     "RANGE_TP2_FRAC": 0.75, "RANGE_SIDE_VOLUME_RATIO": 1.2,
+                     "TRIAL_MIN_VOLUME_RATIO": 1.0}   # r3.5 试仓看成交量
 LOCKED_R32_HISTORY = {"HISTORY_YEARS": 3, "HTF_AGAINST_WEEKLY": 0.5, "HTF_EXTREME_PCT": 0.10,
                       "HTF_EXTREME_FACTOR": 0.5, "HTF_MIN_FACTOR": 0.25}
 

@@ -105,6 +105,11 @@ STAGE_GAP_ATR = 0.25      # 相邻两段（含结构止损）至少隔 0.25 个 
 STAGE_SNAP_ATR = 0.25     # 默认位置 0.25 个 ATR 以内有结构位，就挪到结构位外一跳
 STAGE_FIRST_FRAC = 0.5    # 第一段至少在止损距离的一半处（再近就太容易被扫）
 RANGE_TP2_FRAC = 0.75     # 区间单 TP2：走到对面挂单价的四分之三
+# r3.5 试仓档（用户 2026-11-30“现在门槛会过严吗，有允许小幅度试仓吗”“做成3.5”）：均衡档里只差 520 均线方向（股票是日线 520）
+# 或 H1 要求的强趋势加强惯性这两条档位层面的过滤时，不再观望，按“试仓”做（周期按八分之一仓）。Always In、信号棒（§9）、
+# 结构止损 0.3%–3%、盈亏比 >= 1、扣成本期望为正（交易者方程）一条不松。记录里 Tier 为“币-试仓”等，单独统计。
+TRIAL_ENABLED = True
+TRIAL_MIN_VOLUME_RATIO = 1.0   # 试仓的信号棒成交量不低于前 20 根的中位数（用户“其实还是要看k线和成交量”；1.0 只挡掉量偏弱的一半）
 RANGE_STAGE_EDGE_GAP = 0.10   # 区间单前两段止损至少在边缘外 10% 区间高度（r3.2 审查修正：边缘外一两跳正是假突破刺出去的地方）
 
 
@@ -242,6 +247,7 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
     else:
         return done("wait", f"不在 Always In 状态（§2.4 无，§2.3 {direction}）：只顺势，观望")
 
+    trial: list = []   # r3.5：这一单靠试仓档放宽了哪几条
     # ── 1b. 均线确认（按档位）─────────────────────────────────────────────────
     if stance in ("均衡", "保守"):
         ma = trend_ma or ma_state([b.close for b in bars])
@@ -249,8 +255,12 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
             return done("wait", f"{stance}档：均线数据不足，无法确认方向")
         note("MA", "是", f"MA5 {ma['ma5']:.6g} / MA10 {ma['ma10']:.6g} / MA20 {ma['ma20']:.6g}")
         if (long and not ma["above"]) or (not long and not ma["below"]):
-            return done("wait", f"{stance}档：520 状态不符（MA5 {ma['ma5']:.6g} {'≤' if long else '≥'} "
-                                f"MA20 {ma['ma20']:.6g}），不做{'多' if long else '空'}")
+            msg = (f"{stance}档：520 状态不符（MA5 {ma['ma5']:.6g} {'≤' if long else '≥'} "
+                   f"MA20 {ma['ma20']:.6g}），不做{'多' if long else '空'}")
+            if stance != "均衡" or not TRIAL_ENABLED:
+                return done("wait", msg)
+            trial.append("520 均线方向不符")
+            note("TRIAL", "是", msg + "——试仓档放行")
         if stance == "保守":
             if not (ma["align_bull"] if long else ma["align_bear"]):
                 return done("wait", f"保守档：不是{'多' if long else '空'}头排列（MA5、MA10、MA20 顺序或 MA20 方向不符）")
@@ -275,8 +285,12 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
             return done("wait", f"保守档不做 {tag}，等第二次入场")
         need_strong = stance != "极度激进"
         if (need_strong and strength != "强") or f25.answer != "是":
-            return done("wait", f"{tag} 只在{'强 Always In 且' if need_strong else ''}惯性强时做"
-                                f"（§2.4 {strength}、§2.5 {f25.answer}），等第二次入场")
+            msg = (f"{tag} 只在{'强 Always In 且' if need_strong else ''}惯性强时做"
+                   f"（§2.4 {strength}、§2.5 {f25.answer}），等第二次入场")
+            if stance != "均衡" or not TRIAL_ENABLED:
+                return done("wait", msg)
+            trial.append(f"{tag} 趋势不够强（§2.4 {strength}、§2.5 {f25.answer}）")
+            note("TRIAL", "是", msg + "——试仓档放行")
     note("9.4", "是", f"下一次触发是 {tag}（回撤起点 K{leg_start}）")
 
     leg_bars = [b for b in bars if b.seq <= leg_start]
@@ -296,8 +310,15 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
     min_rr = CONSERVATIVE_MIN_RR if stance == "保守" else MIN_RR
     origin = bars[leg_start - 1] if 0 < leg_start <= len(bars) else None
 
-    def price(signal_bar, tier: str, signal_tf: str) -> dict:
+    def price(signal_bar, tier: str, signal_tf: str, vbars=None) -> dict:
         """§10 定价（止损、目标都按主周期结构），过交易者方程和 trade_metrics 校验。"""
+        if trial:
+            # r3.5：放宽过档位过滤的单要看成交量——信号棒的量不低于前 20 根的中位数；量查不到也不试
+            vr = volume_state(vbars or bars).get("ratio")
+            if vr is None or vr < TRIAL_MIN_VOLUME_RATIO:
+                return done("wait", f"试仓要信号棒的成交量不低于前 20 根的中位数（量比 "
+                                    f"{'—' if vr is None else f'{vr:.2f}'}），等放量（{'；'.join(trial)}）", setup=tag)
+            tier = "试仓"   # 放宽过档位过滤的单一律按试仓做（仓位最小）
         if long:
             entry = round_to_tick(signal_bar.high + tick, tick, up=True)
             cands = sorted({min(b.low for b in leg_bars) - tick}
@@ -356,6 +377,7 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
                 "estimated_win_rate": round(p * 100),
                 "trade_confidence": RULE_CONFIDENCE, "rr": round(rr, 3), "stop_pct": round(stop_pct, 5),
                 "expectancy_r": round(e, 3), "expectancy_model": "一张结构止损 + TP1（分段出场未计入）",
+                "trial_reasons": list(trial),
                 "tier": tier, "signal_tf": signal_tf, "stance": stance,
                 # 周期触发后按现价重算期望要用（r2.6.1）：突破单吃单入场的两侧成本
                 "cost_win_pct": round(cw, 6), "cost_loss_pct": round(cl, 6)}
@@ -370,7 +392,8 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
         if errs:
             return done("reject", "价位校验不通过：" + "；".join(errs)[:300], setup=tag, plan=plan)
         return done("trade", f"{tag} {'做多' if long else '做空'}（{tier}单，{signal_tf} 信号棒）：突破单 {entry}，"
-                             f"止损 {stop}，TP1 {tp1}（{rr:.2f}R）", setup=tag, plan=plan)
+                             f"止损 {stop}，TP1 {tp1}（{rr:.2f}R）" + (f"（试仓：{'；'.join(trial)}）" if trial else ""),
+                    setup=tag, plan=plan)
 
     side_cn = "做多" if long else "做空"
     geo = {f.seq: f for f in compute_kline_geometry_features(frame)}
@@ -381,7 +404,7 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
         note("9.3", f93.answer, f93.reason)
     main_tf = getattr(frame, "timeframe", "") or "主周期"
     if f92.answer == "是" and f93.answer != "是":
-        return price(bars[0], "确认", main_tf)
+        return price(bars[0], "确认", main_tf, bars)
     main_why = (f"K1 不是合格的{'阳' if long else '阴'}线信号棒（§9.2）" if f92.answer != "是"
                 else "信号棒过长（§9.3），止损太远")
     if early_frame is None or stance == "保守":
@@ -398,7 +421,7 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
     note("9.3E", e93.answer, f"{early_tf}：{e93.reason}")
     if e93.answer == "是":
         return done("wait", f"{main_why}；{early_tf} 信号棒过长", setup=tag)
-    return price(early_frame.bars[0], "提前", early_tf)
+    return price(early_frame.bars[0], "提前", early_tf, early_frame.bars)
 
 
 # ── 区间系统（2026-11-30 r3.0：股票合约，正股不交易的时段）──────────────────────────────────────

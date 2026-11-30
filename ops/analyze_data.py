@@ -885,10 +885,11 @@ def triggers(m: dict, consts: dict, cur: str) -> list:
     # T10（r2.6.1；r2.7 起币、股票分开算）规则单实盘止损线：按执行记录对上的平仓，Tier「币-*」「股-*」
     tiers = m["positions_all"].get("by_tier") or {}
     # r3.0：股票区间系统（Tier「股-区间」）单独算，不和股票顺势系统混在一起
-    groups = (("币系统", lambda k: (k.startswith("币-") and k != "币-区间") or k == "规则"),
-              ("股票系统", lambda k: k.startswith("股-") and k != "股-区间"),
+    groups = (("币系统", lambda k: (k.startswith("币-") and k != "币-区间" and k != "币-试仓") or k == "规则"),
+              ("股票系统", lambda k: k.startswith("股-") and k != "股-区间" and k != "股-试仓"),
               ("股票区间系统", lambda k: k == "股-区间"),
-              ("股票休市系统", lambda k: k.startswith("股休-")),   # r3.2：正股休市时段的股票顺势单
+              ("股票休市系统", lambda k: k.startswith("股休-") and k != "股休-试仓"),   # r3.2：正股休市时段的股票顺势单
+              ("试仓", lambda k: k.endswith("-试仓")),   # r3.5：试仓单单独算，攒够样本看赚亏
               ("币区间系统", lambda k: k == "币-区间"))   # r3.1
     for name, match in groups:
         parts = [v for k, v in tiers.items() if match(k)]
