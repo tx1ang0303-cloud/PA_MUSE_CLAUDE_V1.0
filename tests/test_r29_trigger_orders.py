@@ -49,8 +49,19 @@ def sandbox(monkeypatch, tmp_path):
     monkeypatch.setattr(cycle, "LOG", tmp_path / "auto_trade.log")
     monkeypatch.setattr(cycle, "TRADE_JOURNAL", tmp_path / "trade_journal.jsonl")
     monkeypatch.setattr(cycle, "RULES_PENDING_FILE", tmp_path / "rules_pending.json")
+    # 2026-11-30 r3.13 部署踩坑：漏了 RANGE_STATE_FILE，VM 上 _load_range() 读到真实的 range_state.json
+    # （实盘 WLD 区间空单），_range_reserved_margin() 把它算进预留保证金，预留从 50 变 136.42，部署测试挂、自动回滚。
+    monkeypatch.setattr(cycle, "RANGE_STATE_FILE", tmp_path / "range_state.json")
     monkeypatch.setattr(cycle, "RULES_USE_TRIGGER_ORDERS", True)
     return tmp_path
+
+
+def test_sandbox_isolates_all_cycle_state_files(sandbox):
+    # 回归：sandbox 必须把所有从 BASE 派生的状态文件都指到临时目录，否则 VM 上部署测试会读到真实的区间 / pending
+    # 状态、随实盘挂单时挂时过（2026-11-30 r3.13：漏了 RANGE_STATE_FILE，WLD 区间单让预留从 50 变 136.42、部署回滚）。
+    assert cycle.RANGE_STATE_FILE == sandbox / "range_state.json"
+    assert cycle.RULES_PENDING_FILE == sandbox / "rules_pending.json"
+    assert cycle._range_reserved_margin() == 0.0 and cycle._trigger_reserved_margin() == 0.0
 
 
 def _log(tmp_path):
