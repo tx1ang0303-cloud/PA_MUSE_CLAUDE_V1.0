@@ -246,3 +246,25 @@ def test_cost_trigger_keeps_assumption_when_fees_match_and_capture_ratio(tmp_pat
     assert pa["fee_rate_maker_share"] == 1.0
     assert pa["capture"]["n"] == 20 and pa["capture"]["p50"] == pytest.approx(0.2)
     assert "浮盈保住比例" in an.render(m)
+
+
+def test_manual_trades_are_split_out(tmp_path):
+    # 2026-11-30 自动审查：系统单对得上执行记录；执行记录开始之后开的、对不上的是用户的手动单，单独列、不进触发器
+    def pos(inst, ct, realized, fee="-0.1", liq="0"):
+        return {"instId": inst, "direction": "long", "posSide": "long", "lever": "10", "openAvgPx": "100",
+                "closeAvgPx": "101", "closeTotalPos": "1", "pnl": str(realized), "fee": fee, "realizedPnl": str(realized),
+                "pnlRatio": "0.01", "fundingFee": "0", "liqPenalty": liq, "cTime": str(int(ct * 1000)),
+                "uTime": str(int(ct * 1000 + 600000))}
+    journal = [{"ts": "x", "epoch": T0, "config_version": "2026-11-29-r2.3", "tier": "Tier 2a",
+                "inst": "SOL-USDT-SWAP", "side": "long", "entry": 100, "stop": 99, "bridge_rc": 0}]
+    positions = [pos("SOL-USDT-SWAP", T0 + 60, 1.0),                         # 系统单（对上执行记录）
+                 pos("SOXL-USDT-SWAP", T0 + 3600, -50.0, fee="-3", liq="-20"),  # 手动单
+                 pos("BTC-USDT-SWAP", T0 - 86400, 2.0)]                       # 执行记录开始前：分不清，照旧算
+    _export(tmp_path, "2026-11-30_060000", positions=positions, journal=journal, decisions=[_dec("a", "t", epoch=T0)],
+            manifest={"config_version": "2026-11-29-r2.3", "exported_at_epoch": T0 + 86400})
+    m = an.analyze(tmp_path, repo=None, now=T0 + 86400)
+    assert m["positions_all"]["n"] == 2 and m["positions_all"]["realized"] == pytest.approx(3.0)
+    mn = m["positions_manual"]
+    assert mn["n"] == 1 and mn["realized"] == pytest.approx(-50.0) and mn["liq"] == pytest.approx(-20.0)
+    text = an.render(m)
+    assert "手动单" in text and "SOXL 1 笔 -50.00" in text and "强平罚金 -20.00" in text
