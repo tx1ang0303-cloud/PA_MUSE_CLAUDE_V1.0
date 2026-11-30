@@ -1111,7 +1111,9 @@ _LAST_MANUAL_PNL = [0.0]
 def _closed_owner(row: dict, state: dict) -> str:
     """一笔已平仓位是谁开的（r3.2.2 熔断只算系统的单）：系统仓日志 / owned 按开仓时间对上 → system；
     开仓成交带 tag=CLI → system；开仓成交都是别的 tag（用户在 App 里下的）或记成混合仓 → manual；
-    认不出（成交记录查不到、太久远）→ 按下单计划认，再认不出按 system（熔断宁可严一点，不漏算系统的亏损）。"""
+    r3.4.2（用户 2026-11-30 提醒“成交记录只拉 100 条，手动单被算成系统”）：成交记录里找不到（CLI 只拉得到每个标的最近
+    100 条，手动单多时开仓成交会被挤出去）→ 再看系统的保护记录（开仓时间）和下单计划（入场价），都对不上按 manual。
+    系统自己的开仓路径（触发单、区间单、市价补单）都会写系统仓日志，所以系统的仓不会因此漏算。"""
     inst, side, c = row.get("instId"), row.get("posSide"), _f(row.get("cTime"))
     key = f"{inst}|{side}"
     mix = (state.get("mixed") or {}).get(key) or {}
@@ -1131,7 +1133,16 @@ def _closed_owner(row: dict, state: dict) -> str:
             return "system"
         if opening and all(isinstance(f.get("tag"), str) for f in opening):
             return "manual"
-    return "system"   # 认不出：按系统的算（熔断宁可严一点，不漏算系统的亏损）
+    prot = (state.get("positions") or {}).get(key) or {}
+    if c and _f(prot.get("ctime")) and abs(_f(prot.get("ctime")) - c) <= 5000:
+        return "system"   # 系统的保护记录（防护按系统仓管过这笔）
+    op = _f(row.get("openAvgPx"))
+    for pv in (state.get("plans") or {}).values():
+        e = _f((pv or {}).get("entry")) if isinstance(pv, dict) else None
+        if isinstance(pv, dict) and pv.get("instId") == inst and pv.get("posSide") == side and e and op \
+                and abs(e - op) / op <= 0.005:
+            return "system"   # 对得上系统的下单计划
+    return "manual"   # 都对不上：按手动单算（r3.4.2，原来按系统算，手动单多时会把用户的亏损算进熔断）
 
 
 # ── 手动仓兜底止损（r3.3，用户 2026-11-30“我自己操作会存在保护来不及挂的情况”“多空双爆”，选“只防爆仓”）──────────

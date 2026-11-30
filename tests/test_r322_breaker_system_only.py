@@ -44,10 +44,10 @@ def test_breaker_counts_only_system_positions(monkeypatch, tg):
     tg.mark_owned(INST, "long", t_sys, "trigger")                                   # 系统认领过的仓
     tg.mark_owned(INST, "long", now - 10e3, "range")                                # 同方向又一笔：日志不覆盖
     pnl = tg.daily_realized_pnl([INST, "TSLA-USDT-SWAP"])
-    assert pnl == -40.0 and tg._LAST_MANUAL_PNL[0] == -80.0                         # 认不出的 TSLA 按系统算
+    assert pnl == -35.0 and tg._LAST_MANUAL_PNL[0] == -85.0                         # r3.4.2：认不出的 TSLA 按手动算
     logs = []
     assert tg.breaker_status([INST, "TSLA-USDT-SWAP"], logs.append) == "ok"        # 手动亏 80 不触发熔断
-    assert "手动单 -80.00 不算" in logs[0]
+    assert "手动单 -85.00 不算" in logs[0]
     rows[0]["realizedPnl"] = "-50"
     assert tg.breaker_status([INST, "TSLA-USDT-SWAP"], logs.append) == "tripped"   # 系统自己亏到 70：熔断
     assert len(tg.load_state()["owned_log"]) == 2
@@ -59,3 +59,20 @@ def test_mixed_positions_do_not_count(monkeypatch, tg):
     _wire(monkeypatch, tg, rows, [])
     tg.mark_mixed(INST, "long", now - 100e3)
     assert tg.daily_realized_pnl([INST]) == 0.0 and tg._LAST_MANUAL_PNL[0] == -70.0
+
+
+# ── r3.4.2：成交记录被挤出 100 条时，按系统的保护记录 / 下单计划认，都对不上按手动 ─────────────────────
+
+def test_fills_window_exhausted_falls_back_to_protection_records_and_plans(monkeypatch, tg):
+    now = time.time() * 1000
+    t1, t2, t3 = now - 9000e3, now - 8000e3, now - 7000e3
+    rows = [{"instId": INST, "posSide": "long", "cTime": str(t1), "uTime": str(now - 60e3), "realizedPnl": "-10",
+             "openAvgPx": "38.0"},                                                  # 保护记录对得上：系统
+            {"instId": INST, "posSide": "short", "cTime": str(t2), "uTime": str(now - 50e3), "realizedPnl": "-20",
+             "openAvgPx": "39.0"},                                                  # 计划对得上：系统
+            {"instId": INST, "posSide": "long", "cTime": str(t3), "uTime": str(now - 40e3), "realizedPnl": "-90",
+             "openAvgPx": "40.0"}]                                                  # 什么都对不上：手动
+    _wire(monkeypatch, tg, rows, [{"posSide": "long", "side": "buy", "tag": "", "ts": str(now - 10e3)}] * 100)   # 100 条都是更新的手动成交：开仓成交被挤出去了
+    tg.save_state({"positions": {f"{INST}|long": {"ctime": t1}},
+                   "plans": {"p": {"instId": INST, "posSide": "short", "entry": 39.05}}})
+    assert tg.daily_realized_pnl([INST]) == -30.0 and tg._LAST_MANUAL_PNL[0] == -90.0
