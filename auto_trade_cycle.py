@@ -438,6 +438,7 @@ def all_positions():
                 continue
             out.append({"inst": inst, "posSide": e.get("posSide"), "pos": _pos,   # r3.3：算总额度时要认是不是手动仓
                         "margin": float(e.get("margin") or 0),
+                        "realized": float(e.get("realizedPnl") or 0),   # r3.10：这笔仓已实现的盈亏（分段平掉的部分）
                         "cTime": float(e.get("cTime") or 0) or None,
                         "avgPx": float(e.get("avgPx") or 0) or None})
         except (TypeError, ValueError, AttributeError):
@@ -1156,12 +1157,17 @@ def _num(x):
 
 
 def _today_loss():
-    """今天系统单已经亏了多少（USDT，正数；赚了算 0）。查不到按 0（查不到时熔断检查本轮已经不开新仓）。"""
+    """今天系统单已经亏了多少（USDT，正数；赚了算 0）。优先用本轮熔断检查刚查到的（10 分钟内），没有再查一次。
+    r3.10 审查修正：查不到返回 None——调用方这单不做（不按 0 算，否则“每天上限”会忘掉已经亏的）。"""
     try:
-        pnl = trade_guard.daily_realized_pnl([s["inst"] for s in POOL])
+        last = getattr(trade_guard, "_LAST_SYSTEM_PNL", None)
+        if last and last[0] is not None and time.time() - float(last[1]) < 600:
+            pnl = last[0]
+        else:
+            pnl = trade_guard.daily_realized_pnl([s["inst"] for s in POOL])
     except Exception:
-        return 0.0
-    return max(0.0, -float(pnl)) if pnl is not None else 0.0
+        return None
+    return None if pnl is None else max(0.0, -float(pnl))
 
 
 def _open_risk_usdt(all_pos):
@@ -1183,6 +1189,14 @@ def _open_risk_usdt(all_pos):
             continue
         sym = next((s for s in POOL if s["inst"] == inst), None)
         rec = recs.get(f"{inst}|{p.get('posSide')}") or {}
+        # 审查修正：记录要是这笔仓的（同 trade_guard._rec_for：记了开仓时间按开仓时间认，没记的按入场价 2% 内认），
+        # 上一笔仓保本 / 锁利后留下的记录不能套到新仓上
+        rc, pc = _num(rec.get("ctime")), _num(p.get("cTime"))
+        e0, avg = _num(rec.get("entry")), _num(p.get("avgPx"))
+        if (rc and pc and abs(rc - pc) > 5000) or (not (rc and pc) and e0 and avg and abs(e0 - avg) / avg > 0.02):
+            rec = {}
+        # 审查修正：这笔仓已经由内段止损实现的亏损（仓还没平完，平仓记录里不一定有）也算上
+        total += max(0.0, -(_num(p.get("realized")) or 0.0))
         ct, sl = _num((sym or {}).get("ct_val")), _num(rec.get("sl"))
         entry = _num(p.get("avgPx")) or _num(rec.get("entry"))
         if not (ct and sl and entry and p.get("pos")):
@@ -1320,7 +1334,11 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
     max_margin = None
     risk_send = rm[2] if rm else None
     if rm:   # r3.10：当天已亏 + 所有在做的单打止损会亏的 + 这单，不超过 MAX_DAY_RISK_USDT（超了这单缩小）
-        lost, open_r = _today_loss(), _open_risk_usdt(all_pos)
+        lost = _today_loss()
+        if lost is None:
+            log(f"[{inst}] {tier}：查不到今天系统单的盈亏，算不了每天上限，这单不做。")
+            return
+        open_r = _open_risk_usdt(all_pos)
         day_room = MAX_DAY_RISK_USDT - lost - open_r
         if day_room < min(rm[2], 1.0):
             log(f"[{inst}] {tier}：今天已亏 {lost:.2f} + 在做的单打止损会亏 {open_r:.2f}，已到每天上限 "
@@ -1930,6 +1948,7 @@ def register_rule_setups(results, now=None):
             else:
                 log(f"[{inst}] [规则] 没挂上触发单，改为每轮检查、触发后市价执行")
         pend[inst] = st
+        _save_pending(pend)   # r3.10 审查修正：每挂一张就存，同一轮后面的单算“在做的单”的风险时看得见它
     _save_pending(pend)
     return pend
 

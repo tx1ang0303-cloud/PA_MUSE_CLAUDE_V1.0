@@ -83,3 +83,51 @@ def test_resting_orders_remember_their_risk(monkeypatch, tmp_path):
     plan = {"order_direction": "做多"}
     assert cycle.place_range_order(sol, plan) == ("R1", 12.5) and plan["risk_usdt"] == 9.5
     assert '"risk": plan.get("risk_usdt")' in Path(cycle.__file__).read_text(encoding="utf-8")
+
+
+# ── r3.10 审查修正 ───────────────────────────────────────────────────────────────────
+
+from test_r32_history_closed import SUNDAY, _trade, rsb  # noqa: E402,F401  （rsb 是 fixture）
+
+
+def test_each_trigger_is_saved_before_the_next(monkeypatch, rsb):  # noqa: F811
+    # 审查发现：同一轮挂的几张触发单只在最后才存，后面的单算“在做的单”的风险时看不见前面的，合计会超过每天上限
+    seen = []
+
+    def fake(sym, st, reserved=0.0):
+        seen.append(set(cycle._load_pending()))
+        return "A%d" % len(seen), 12.5
+
+    monkeypatch.setattr(cycle, "place_rule_trigger", fake)
+    cycle.register_rule_setups([_trade("stocks1h", symbol=s) for s in ("SOXL", "TSLA", "PLTR")], now=SUNDAY.timestamp())
+    assert len(seen) == 3 and "SOXL-USDT-SWAP" in seen[1] and {"SOXL-USDT-SWAP", "TSLA-USDT-SWAP"} <= seen[2]
+
+
+def test_today_loss_uses_the_breaker_value_and_fails_closed(monkeypatch, tmp_path):
+    import time as _t
+    monkeypatch.setattr(cycle.trade_guard, "_LAST_SYSTEM_PNL", [-30.0, _t.time()], raising=False)
+    monkeypatch.setattr(cycle.trade_guard, "daily_realized_pnl", lambda insts: pytest.fail("不该再查"))
+    assert cycle._today_loss() == pytest.approx(30.0)                                       # 用熔断检查刚查到的
+    monkeypatch.setattr(cycle.trade_guard, "_LAST_SYSTEM_PNL", [None, 0.0], raising=False)
+    monkeypatch.setattr(cycle.trade_guard, "daily_realized_pnl", lambda insts: None)
+    assert cycle._today_loss() is None
+    calls = _wire_guards(monkeypatch, tmp_path, "TRIGGER_ALGO_ID=A1\n")
+    sol = cycle.POOL_BY_SYMBOL["SOL"]
+    assert cycle.guards_and_execute(sol, DEC, tmp_path / "d.json", 50.0, 25.0, "币-确认", trigger_entry=True,
+                                    risk_factor=0.5) is None and not calls                 # 查不到：不做
+    assert "查不到今天系统单的盈亏" in (tmp_path / "auto_trade.log").read_text(encoding="utf-8")
+
+
+def test_open_risk_needs_the_matching_record_and_counts_realized_losses(monkeypatch, tmp_path):
+    state = tmp_path / "trade_state.json"
+    state.write_text(json.dumps({"positions": {
+        "SOL-USDT-SWAP|long": {"entry": 100.0, "sl": 100.0, "ctime": 1000}}}), encoding="utf-8")   # 上一笔仓的保本记录
+    monkeypatch.setattr(cycle.trade_guard, "STATE_FILE", state, raising=False)
+    monkeypatch.setattr(cycle, "_owner", lambda inst, p: "system")
+    monkeypatch.setattr(cycle, "_load_pending", lambda: {})
+    monkeypatch.setattr(cycle, "_load_range", lambda: {})
+    new_pos = [{"inst": "SOL-USDT-SWAP", "posSide": "long", "pos": 1.0, "avgPx": 100.0, "cTime": 999_000}]
+    assert cycle._open_risk_usdt(new_pos) == pytest.approx(R)                               # 记录对不上：按满风险
+    same = [{"inst": "SOL-USDT-SWAP", "posSide": "long", "pos": 1.0, "avgPx": 100.0, "cTime": 1000,
+             "realized": -3.0}]                                                             # 内段止损已经亏了 3
+    assert cycle._open_risk_usdt(same) == pytest.approx(3.0 + 0.0012 * 100)

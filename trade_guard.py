@@ -1168,6 +1168,7 @@ def close_stale_positions(inst_id: str, log):
 
 
 _LAST_MANUAL_PNL = [0.0]
+_LAST_SYSTEM_PNL = [None, 0.0]   # r3.10：最近一次查到的今天系统单已实现盈亏和查询时间（周期的“每天上限”复用，不再查一次）
 
 
 def _closed_owner(row: dict, state: dict) -> str:
@@ -1423,6 +1424,7 @@ def daily_realized_pnl(inst_ids: list[str]) -> float | None:
             else:
                 total += pnl
     _LAST_MANUAL_PNL[0] = manual
+    _LAST_SYSTEM_PNL[:] = [total, time.time()]
     return total
 
 
