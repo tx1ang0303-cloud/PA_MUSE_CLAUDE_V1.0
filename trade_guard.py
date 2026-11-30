@@ -1490,7 +1490,8 @@ def protect_manual_positions(inst_id: str, log, tick_sz: float | None = None):
         save_state(state)
 
 def daily_realized_pnl(inst_ids: list[str]) -> float | None:
-    """今天（北京时间 00:00 起）系统自己开的已平仓位的已实现盈亏之和（USDT，不含手续费）。
+    """今天（北京时间 00:00 起）系统自己开的已平仓位的已实现盈亏之和（USDT）。OKX positions-history 的 realizedPnl
+    = pnl + fee + fundingFee + liqPenalty + settledPnl，即净额（手续费 / 资金费 / 强平罚金都已扣）——别再另外减一次 fee。
     r3.2.2（用户 2026-11-30“熔断只算系统的”）：用户手动开的仓不算（另记在 _LAST_MANUAL_PNL，日志里写出来）。
     查询失败返回 None（绝不可当成 0，否则熔断会在查不到记录时失明——
     2026-11-28 复查发现的同类缺陷）。"""

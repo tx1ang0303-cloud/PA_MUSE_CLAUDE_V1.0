@@ -21,6 +21,8 @@ import tempfile  # noqa: E402
 os.environ["PA_GUARD_BASE"] = tempfile.mkdtemp(prefix="pa_guard_test_")
 # r3.8：候选池缓存也指到临时目录（VM 上的 instruments_meta.json 会让标的池多出候选，按核心池写的测试就挂了）
 os.environ["PA_UNIVERSE_FILE"] = os.path.join(os.environ["PA_GUARD_BASE"], "instruments_meta.json")
+# r3.13：动态额度账本也指到临时目录（测试不读 / 不写 VM 的真实 quota_ledger.json）
+os.environ["PA_QUOTA_FILE"] = os.path.join(os.environ["PA_GUARD_BASE"], "quota_ledger.json")
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
@@ -68,3 +70,19 @@ def _no_history_network(monkeypatch, tmp_path):
     monkeypatch.setattr(market_history, "_get_json", _offline)
     monkeypatch.setattr(market_history, "HISTORY_DIR", tmp_path / "history")
     monkeypatch.setattr(market_history, "_MEM", {})
+
+
+@pytest.fixture(autouse=True)
+def _reset_dynamic_quota():
+    """r3.13：每个测试前把动态总额度 _DYN_* 重置回基础值，避免某个测试调了 refresh_quota 后污染别的测试
+    （定仓测试按基础 500 算，安全锁读的是基础常量——这俩不受影响；受影响的是 total_margin()/day_risk_limit()）。"""
+    import sys as _sys
+    c = _sys.modules.get("auto_trade_cycle")
+    if c is not None:
+        c._DYN_TOTAL_MARGIN = c.MAX_TOTAL_MARGIN
+        c._DYN_DAY_RISK = c.MAX_DAY_RISK_USDT
+        try:   # refresh_quota 还会改 trade_guard（空壳）的熔断线，一并还原，免得污染后续读它的测试
+            c.trade_guard.DAILY_LOSS_LIMIT = c.MAX_DAY_RISK_USDT
+        except Exception:
+            pass
+    yield

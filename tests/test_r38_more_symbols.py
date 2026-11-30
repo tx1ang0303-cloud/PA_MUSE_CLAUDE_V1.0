@@ -139,7 +139,7 @@ def test_candidate_lists_are_clean():
     assert not set(cycle.EXTRA_STOCKS) & {s["symbol"] for s in cycle._CORE_CRYPTO}
     assert not set(cycle.EXTRA_CRYPTO) & {s["symbol"] for s in cycle._CORE_STOCKS}
     assert len(set(cycle.EXTRA_STOCKS)) == len(cycle.EXTRA_STOCKS) and len(set(cycle.EXTRA_CRYPTO)) == len(cycle.EXTRA_CRYPTO)
-    assert cycle.POOL_MAX_PER_MARKET == 16
+    assert cycle.POOL_MAX_PER_MARKET == 24   # r3.13：16 → 24
 
 
 # ── r3.8 审查修正 ───────────────────────────────────────────────────────────────────
