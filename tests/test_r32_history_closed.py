@@ -93,7 +93,7 @@ def test_htf_factor_only_reduces():
     assert f == 0.5 and "52 周区间的 4%" in why
     assert mh.htf_factor({"weekly": bear_week, "pos52": 0.95}, True)[0] == 0.25       # 两条都中：四分之一
     assert mh.htf_factor({"weekly": None, "pos52": None}, True) == (1.0, "")
-    assert mh.STOCK_SYMBOLS == {x["symbol"] for x in cycle.POOL_STOCKS}
+    assert mh.STOCK_SYMBOLS == {x["symbol"] for x in cycle._CORE_STOCKS} | set(cycle.EXTRA_STOCKS)   # r3.8 含候选
 
 
 def test_stock_daily_trend_uses_underlying_history(monkeypatch):

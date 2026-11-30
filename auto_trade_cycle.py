@@ -18,12 +18,12 @@
     stocks：美股常规时段（美东 09:30–16:00；休市日不做、提前收盘日到 13:00，见 US_MARKET_HOLIDAYS），股票/ETF 永续
     crypto：全天 24 小时（CRYPTO_ALL_DAY=True）；r2.4 起每个 PA 轮次从币池按 15m 波动取前 3 个分析
             （CRYPTO_ROTATE），防护的基础集合仍是 BTC/ETH/SOL
-    美股时段两个模式同时生效（最多 3 股票 + 3 币）；PA 周期统一 15m，只在每个 15 分钟块的前 5 分钟跑一次，
+    美股时段两个模式同时生效（r3.8 起最多 5 股票 + 5 币）；PA 周期统一 15m，只在每个 15 分钟块的前 5 分钟跑一次，
     其余轮次只做防护
     跑 PA 前预筛：连续亏损暂停的、15m ATR 低于 PA_SKIP_ATR_PCT 的跳过（省 token）；
     PA 并行跑，每批最多 MAX_PARALLEL_PA 个，避免长时间占锁耽误防护
-  选标：股票池 SOXL/TQQQ/NVDA/TSLA/PLTR/MSTR/COIN/QQQ，按 24h 振幅取前 MAX_SLOTS 个，
-    同一相关组（CORRELATION_GROUPS）最多 1 个；每个美股交易日开盘后首轮重排，整个时段内不换
+  选标：股票池 SOXL/TQQQ/NVDA/TSLA/PLTR/MSTR/COIN/QQQ（r3.8 起加上按交易所成交额挑的候选，见 universe.py），
+    按 24h 振幅取前 MAX_SLOTS 个，同一相关组（CORRELATION_GROUPS）先只取 1 个、不够再补；每个美股交易日开盘后首轮重排，整个时段内不换
     （r2.3 起按美东日期缓存；原来按北京日期，北京 0 点正好在美股盘中，会盘中换票），selection.json 缓存。
     落选但有持仓/挂单/算法单的池内标的，防护照常管。
   Tier 分流（信心为 PA 统一标尺，最高 80，强信号 60–80）：
@@ -35,7 +35,7 @@
   执行：限价单等回踩（市价单曾因成交价偏离计划价毁掉盈亏比而撤回）；
     桥接下单前核对实时价偏离 <= 2%，主单未成交不挂 OCO；杠杆由桥接 dynamic_leverage 按止损距离、
     信心与本脚本的趋势×波动倍数决定
-  风控：每单保证金见 POOL（多/空），单标的上限 cap，总额度 MAX_TOTAL_MARGIN；
+  风控：r3.7 起规则单 / 区间单按风险定仓（RISK_PER_TRADE_PCT，单笔 MAX_TRADE_MARGIN），总额度 MAX_TOTAL_MARGIN；
     入场到止损 < MIN_RISK_PCT 不做；2 小时内 2 次亏损平仓暂停该标的；每日熔断阈值见 trade_guard
   防护（每轮先跑，见 trade_guard）：撤过期/偏离挂单、保护单对账、保本、时间止损、裸仓补保护单
   记录：每次调用桥接下单写 trade_journal.jsonl（带 CONFIG_VERSION 与 Tier；r2.3 起带 epoch，
@@ -43,6 +43,7 @@
 本脚本不打印、不保存任何 API Key / Secret / Passphrase。
 """
 import json
+import math
 import os
 import re
 import shutil
@@ -56,6 +57,12 @@ from pathlib import Path
 BASE = Path("/home/hatch/workspace/okx-demo-setup")
 VENV_PY = BASE / ".venv-pa" / "bin" / "python"
 LOG = BASE / "auto_trade.log"
+RISK_PER_TRADE_PCT = 0.01   # r3.7（用户 2026-11-30“总仓位不变的情况下，你可以动态调整每个标的的购买量，不再限制”，选 1%）：
+#   确认单每单打到结构止损最多亏总额度的 1%（5 USDT）；提前 / 15m / 区间 / 休市股票按档位系数折半，试仓四分之一，周线参考再减
+MAX_TRADE_MARGIN = 200.0    # r3.7：单笔保证金上限（防极窄止损算出过大的仓位）；每标的 150、每单固定 100/50 不再限制
+RISK_REF_FACTOR = 0.5       # r3.7：档位系数 0.5（确认单）对应 RISK_PER_TRADE_PCT，其他档位按系数比例折算（审查修正：不跟着
+                            #   RULES_MARGIN_FACTOR 变）
+RISK_MIN_MARGIN = 5.0       # r3.7：额度只剩一点时，剩余可用的保证金低于它（也低于这单本来要的）就不做
 MAX_TOTAL_MARGIN = 500.0  # r3.3（用户 2026-11-30“我总共给你500的额度”，选“交易总额度 500 USDT”，单笔大小不变）：300→500；用户的手动仓不占这个额度（原 2026-11-29 定 200→300）
 # 2026-11-29 审查：PA 信心改为统一标尺（最高 80，四项核心条件全满足的强信号 60–80）。
 # 旧标尺被提示词锚在 25–59，所以 11-28 10:11 从 60 降到 50；新标尺下 50–59 是「合格但有瑕疵」，
@@ -81,7 +88,7 @@ MIN_RISK_PCT = 0.003
 # 2026-11-29 审查新增的开关与记录：
 ALLOW_HEDGE = False  # False：已有反向仓位时 Tier 2a/2b 不开对冲仓，直接跳过（Tier 1 仍是先平反向仓再开）
 TIER2B_MODE = "shadow"  # "shadow" 只记录本来会下的单、不下单；回放验证期望为正后再改 "live"
-CONFIG_VERSION = "2026-11-30-r3.6"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
+CONFIG_VERSION = "2026-11-30-r3.8"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 TIER2B_SHADOW_LOG = BASE / "tier2b_shadow.jsonl"  # Tier 2b 影子单记录
 
@@ -104,7 +111,7 @@ PA_TIMEOUT_SEC = 300
 # 每轮最多 3 个币，token 上限不变（原来被跳过的名额现在会被顶上，平均会略多）。
 # 防护的基础集合仍是 BTC/ETH/SOL；轮换到的其他币有挂单/持仓时，防护照常管（live_pool_insts）。
 CRYPTO_ROTATE = True
-CRYPTO_SLOTS = 3
+CRYPTO_SLOTS = 5   # r3.8（用户 2026-11-30“现在不再消耗token的情况下，币和票都可以放到5个吧，加大资金利用率”“标的的候选池也应该大一些”“你自行审查优化，按最优版本调整”“调整完之后直接上线”）
 # 信号来源（2026-11-29 r2.5，用户定“直接去掉 LLM，你来优化 PA 的策略”）：
 # 回放显示 LLM 的方向判断 ≈ EMA20 趋势、信心分与结果无关、胜率高估约 6 个百分点，
 # 每天却要几千万 token。"off" = 不调用 LLM、不开新仓，只做防护；规则策略回测通过、
@@ -118,8 +125,8 @@ RULES_TIMEOUT_SEC = 240
 # 规则单上线（r2.6）：突破单 = 价格突破 K1 高点 + 1 跳（做空：跌破 K1 低点 − 1 跳）才进场。
 # 交易所的条件触发单还没接入，由周期每 5 分钟检查：已触发、且离入场价不超过 RULES_MAX_CHASE_R 倍风险，
 # 就按市价进场（桥接 --force-market，止损/止盈按规则价位挂）；超过有效期没触发、或先打到止损位 → 作废。
-RULES_MARGIN_FACTOR = 0.5     # 确认单半仓起步（多 50 / 空 25）；实盘攒够样本、扣费后为正再加（需用户批准，测试锁着）
-RULES_EARLY_MARGIN_FACTOR = 0.25   # 提前单（r2.7）：确认单的一半（多 25 / 空 12.5）
+RULES_MARGIN_FACTOR = 0.5     # 确认单（r3.7 起按风险定仓：系数 RISK_REF_FACTOR 对应 RISK_PER_TRADE_PCT，其他档按系数比例）
+RULES_EARLY_MARGIN_FACTOR = 0.25   # 提前单（r2.7）：确认单的一半
 RULES_FAST_MARGIN_FACTOR = 0.25    # 币 15m 独立单（r2.8）：止损窄、手续费占比高，仓位同提前单
 RULES_TRIAL_MARGIN_FACTOR = 0.125  # r3.5 试仓（用户 2026-11-30“有允许小幅度试仓吗”“做成3.5”）：确认单的四分之一
 RULES_TRIGGER_MINUTES = 30    # 15m 信号棒（币的提前单、股票的确认单）的有效期：两根 15m K 线
@@ -137,7 +144,7 @@ RULES_USE_TRIGGER_ORDERS = True
 # 多单止盈和空单开仓一起成交，就是用户的“空单成交就平掉多单”，往复。离正股盘前开始 60 分钟起不挂新单、
 # 撤掉没成交的；最后 15 分钟平掉区间仓。美股正式时段照旧只跑股票顺势系统。
 RANGE_ENABLED = True
-RANGE_MARGIN_FACTOR = 0.25          # 四分之一仓起步（多 25 / 空 12.5），同提前单
+RANGE_MARGIN_FACTOR = 0.25          # 确认单的一半，同提前单
 RANGE_MAX_SYMBOLS = 3               # 同时最多 3 个标的在做区间
 RANGE_NO_NEW_BEFORE_MIN = 60        # 离正股开始交易（盘前 04:00）不到 60 分钟：不挂新单，撤掉没成交的
 RANGE_FLAT_BEFORE_MIN = 15          # 不到 15 分钟：平掉区间仓（正股一开始交易，价格会向正股靠拢）
@@ -155,7 +162,7 @@ RANGE_TIER_LABEL = "股-区间"
 MANUAL_COOLDOWN_MIN = 30
 # r3.2（用户 2026-11-30 定“币也是上限3个”，股票同样）：每个市场同一时间最多 MAX_SYMBOLS_PER_MARKET 个标的在做
 # （顺势系统的待触发单 / 仓位 + 区间系统的挂单 / 仓位合计）；已经在做的不受影响，新标的要等有空位。
-MAX_SYMBOLS_PER_MARKET = 3
+MAX_SYMBOLS_PER_MARKET = 5   # r3.8：3 → 5（同上）
 SYSTEM_POS_INSTS = set()   # 本轮有系统仓的标的（manual_busy_insts 顺带算出来）
 MANUAL_BUSY_FILE = BASE / "manual_busy.json"
 MANUAL_BUSY = set()   # 本轮用户在手动操作的标的（main 在跑规则前算一次）
@@ -208,73 +215,128 @@ STOCK_FLAT_RETRY_AFTER_CLOSE_MIN = 30  # 收盘后 30 分钟内继续重试（�
 # 池子分股票组 / 币组，固定，每周复核一次。每天按 24h 振幅在股票组内排，取前 2。
 # 币组只留防护/熔断口径：已有币持仓/挂单继续防护到平仓，不再入选开新仓。
 # 每个名额额度 75，总额 200，每单多 40 / 空 20（对冲 60 ≤ 75 还能开）。
+# r3.7 起：每标的上限取消，规则单 / 区间单按风险定仓位（RISK_PER_TRADE_PCT、MAX_TRADE_MARGIN），总额度 MAX_TOTAL_MARGIN 不变；
+# 下面的 long_margin / short_margin 只给旧的模型信号路径（SIGNAL_SOURCE = "llm"，现已不用）和兜底用。
 # 选上才开新仓；落选但有持仓/挂单的标的，防护（撤过期单、保护单对账、裸仓补保护）照常管。
 POOL_STOCKS = [
-    {"symbol": "SOXL", "inst": "SOXL-USDT-SWAP", "cap": 150.0,
+    {"symbol": "SOXL", "inst": "SOXL-USDT-SWAP",
      "long_margin": 100.0, "short_margin": 50.0,
      "ct_val": 1.0, "lot_sz": 0.01, "tick_sz": 0.01},
-    {"symbol": "TQQQ", "inst": "TQQQ-USDT-SWAP", "cap": 150.0,
+    {"symbol": "TQQQ", "inst": "TQQQ-USDT-SWAP",
      "long_margin": 100.0, "short_margin": 50.0,
      "ct_val": 1.0, "lot_sz": 0.1, "tick_sz": 0.01},
-    {"symbol": "NVDA", "inst": "NVDA-USDT-SWAP", "cap": 150.0,
+    {"symbol": "NVDA", "inst": "NVDA-USDT-SWAP",
      "long_margin": 100.0, "short_margin": 50.0,
      "ct_val": 1.0, "lot_sz": 0.01, "tick_sz": 0.01},
-    {"symbol": "TSLA", "inst": "TSLA-USDT-SWAP", "cap": 150.0,
+    {"symbol": "TSLA", "inst": "TSLA-USDT-SWAP",
      "long_margin": 100.0, "short_margin": 50.0,
      "ct_val": 1.0, "lot_sz": 0.01, "tick_sz": 0.01},
-    {"symbol": "PLTR", "inst": "PLTR-USDT-SWAP", "cap": 150.0,
+    {"symbol": "PLTR", "inst": "PLTR-USDT-SWAP",
      "long_margin": 100.0, "short_margin": 50.0,
      "ct_val": 1.0, "lot_sz": 0.01, "tick_sz": 0.01},
-    {"symbol": "MSTR", "inst": "MSTR-USDT-SWAP", "cap": 150.0,
+    {"symbol": "MSTR", "inst": "MSTR-USDT-SWAP",
      "long_margin": 100.0, "short_margin": 50.0,
      "ct_val": 1.0, "lot_sz": 0.01, "tick_sz": 0.01},
-    {"symbol": "COIN", "inst": "COIN-USDT-SWAP", "cap": 150.0,
+    {"symbol": "COIN", "inst": "COIN-USDT-SWAP",
      "long_margin": 100.0, "short_margin": 50.0,
      "ct_val": 1.0, "lot_sz": 0.01, "tick_sz": 0.01},
-    {"symbol": "QQQ", "inst": "QQQ-USDT-SWAP", "cap": 150.0,
+    {"symbol": "QQQ", "inst": "QQQ-USDT-SWAP",
      "long_margin": 100.0, "short_margin": 50.0,
      "ct_val": 1.0, "lot_sz": 0.01, "tick_sz": 0.01},
 ]
 POOL_CRYPTO = [
-    {"symbol": "ETH", "inst": "ETH-USDT-SWAP", "cap": 150.0,
+    {"symbol": "ETH", "inst": "ETH-USDT-SWAP",
      "long_margin": 100.0, "short_margin": 50.0,
      "ct_val": 0.1, "lot_sz": 0.01, "tick_sz": 0.01},
-    {"symbol": "LINK", "inst": "LINK-USDT-SWAP", "cap": 150.0,
+    {"symbol": "LINK", "inst": "LINK-USDT-SWAP",
      "long_margin": 100.0, "short_margin": 50.0,
      "ct_val": 1.0, "lot_sz": 0.1, "tick_sz": 0.001},
-    {"symbol": "BTC", "inst": "BTC-USDT-SWAP", "cap": 150.0,
+    {"symbol": "BTC", "inst": "BTC-USDT-SWAP",
      "long_margin": 100.0, "short_margin": 50.0,
      "ct_val": 0.01, "lot_sz": 0.01, "tick_sz": 0.1},
-    {"symbol": "SOL", "inst": "SOL-USDT-SWAP", "cap": 150.0,
+    {"symbol": "SOL", "inst": "SOL-USDT-SWAP",
      "long_margin": 100.0, "short_margin": 50.0,
      "ct_val": 1.0, "lot_sz": 0.01, "tick_sz": 0.01},
-    {"symbol": "XRP", "inst": "XRP-USDT-SWAP", "cap": 150.0,
+    {"symbol": "XRP", "inst": "XRP-USDT-SWAP",
      "long_margin": 100.0, "short_margin": 50.0,
      "ct_val": 100.0, "lot_sz": 0.01, "tick_sz": 0.0001},
-    {"symbol": "AVAX", "inst": "AVAX-USDT-SWAP", "cap": 150.0,
+    {"symbol": "AVAX", "inst": "AVAX-USDT-SWAP",
      "long_margin": 100.0, "short_margin": 50.0,
      "ct_val": 1.0, "lot_sz": 0.1, "tick_sz": 0.001},
-    {"symbol": "DOGE", "inst": "DOGE-USDT-SWAP", "cap": 150.0,
+    {"symbol": "DOGE", "inst": "DOGE-USDT-SWAP",
      "long_margin": 100.0, "short_margin": 50.0,
      "ct_val": 1000.0, "lot_sz": 0.01, "tick_sz": 0.00001},
-    {"symbol": "BNB", "inst": "BNB-USDT-SWAP", "cap": 150.0,
+    {"symbol": "BNB", "inst": "BNB-USDT-SWAP",
      "long_margin": 100.0, "short_margin": 50.0,
      "ct_val": 0.01, "lot_sz": 1.0, "tick_sz": 0.01},
 ]
 POOL = POOL_STOCKS + POOL_CRYPTO
 POOL_BY_SYMBOL = {s["symbol"]: s for s in POOL}
+# r3.8 候选池（用户 2026-11-30“现在不再消耗token的情况下，币和票都可以放到5个吧，加大资金利用率”“标的的候选池也应该大一些”“你自行审查优化，按最优版本调整”“调整完之后直接上线”）：
+# 上面的核心池之外，从下面的候选里按交易所的合约信息和 24 小时成交额挑（universe.py；每 UNIVERSE_REFRESH_HOURS 小时刷新），
+# 每个市场最多 POOL_MAX_PER_MARKET 个能开新仓。合约信息（面值、张数单位、价格精度、最大杠杆）用交易所的，不手写。
+# 挑上过又被挑掉的标的留在池子里只防护、不开新仓（条目 active=False）。
+EXTRA_STOCKS = ["AAPL", "MSFT", "AMZN", "GOOGL", "META", "AMD", "AVGO", "NFLX", "ORCL", "MU", "INTC", "TSM",
+                "ARM", "SMCI", "SPY", "IWM", "HOOD", "CRCL", "MARA", "RIOT", "IREN", "GLXY", "BMNR", "SBET",
+                "BABA", "UBER", "SHOP", "APP", "RDDT", "IONQ", "RKLB", "OKLO", "GME"]
+EXTRA_CRYPTO = ["ADA", "LTC", "TRX", "SUI", "TON", "DOT", "BCH", "HYPE", "APT", "NEAR", "ARB", "OP",
+                "UNI", "AAVE", "ENA", "ETC", "FIL", "WLD", "ONDO", "TRUMP", "WIF", "INJ", "TIA", "SEI",
+                "LDO", "CRV", "TAO", "ICP", "ATOM", "HBAR", "XLM", "ZEC", "PENGU", "FARTCOIN", "VIRTUAL", "PUMP"]
+POOL_MAX_PER_MARKET = 16
+UNIVERSE_PARAMS = {   # 候选的门槛：24 小时成交额（USDT）、上线天数、最低价格、交易所最大杠杆
+    "stocks": {"max_pool": POOL_MAX_PER_MARKET, "min_turnover": 1_000_000.0, "min_days": 7, "min_price": 1.0, "min_lever": 10},
+    "crypto": {"max_pool": POOL_MAX_PER_MARKET, "min_turnover": 20_000_000.0, "min_days": 30, "min_price": 0.01,
+               "min_lever": 10},
+}
+UNIVERSE_REFRESH_HOURS = 6
+UNIVERSE_RETRY_MIN = 30   # 拉取失败后 30 分钟内不再重拉
+# 审查修正：路径可由环境变量 PA_UNIVERSE_FILE 指定——测试指到临时目录（在 VM 上跑测试时绝不能读到真实的缓存，否则
+# 池子里多出候选、按核心池写的测试会挂，之后每次部署都过不了测试被回滚）
+INSTRUMENTS_FILE = Path(os.environ.get("PA_UNIVERSE_FILE") or (BASE / "instruments_meta.json"))
+_CORE_STOCKS = [dict(s) for s in POOL_STOCKS]
+_CORE_CRYPTO = [dict(s) for s in POOL_CRYPTO]
+
+
+def _apply_universe(cache):
+    """把候选池缓存用到标的池：原地换内容（别的模块拿着的引用跟着变）。没有缓存时就是核心池。"""
+    import universe
+    st, cr = universe.pools(cache, _CORE_STOCKS, _CORE_CRYPTO, {"stocks": EXTRA_STOCKS, "crypto": EXTRA_CRYPTO})
+    POOL_STOCKS[:] = st
+    POOL_CRYPTO[:] = cr
+    POOL[:] = POOL_STOCKS + POOL_CRYPTO
+    POOL_BY_SYMBOL.clear()
+    POOL_BY_SYMBOL.update({s["symbol"]: s for s in POOL})
+
+
+def _active(pool):
+    """这一轮能开新仓的标的（r3.8：候选池里被挑掉的只防护、不开新仓）。"""
+    return [s for s in pool if s.get("active", True)]
 SELECTION_FILE = BASE / "selection.json"
-MAX_SLOTS = 3  # 用户 2026-11-29 01:05 定加标的到 3 个（为增加成交量，原 2 个）
-# 相关组（2026-11-29 审查）：同组标的走势高度相关，每组最多入选 1 个，避免 3 个名额实际押在同一方向上。
-# SOXL/TQQQ/NVDA/QQQ 同属半导体与纳指，MSTR/COIN 跟 BTC 走；不在表里的标的各自成组。
+MAX_SLOTS = 5  # r3.8：3 → 5（用户 2026-11-30“币和票都可以放到5个吧”；2026-11-29 01:05 定的 3 个，原 2 个）
+# 相关组（2026-11-29 审查）：同组标的走势高度相关，选标时每组先只取 1 个（r3.8：不够名额再按振幅补同组的），
+# 同一时间同组只做一个（_correlated_busy）。SOXL/TQQQ/NVDA/QQQ 等半导体与纳指、大盘指数一组，大型科技股一组，
+# MSTR/COIN 等跟 BTC 走的一组；不在表里的标的各自成组。
 CORRELATION_GROUPS = {
     "SOXL": "semis_nasdaq", "TQQQ": "semis_nasdaq", "NVDA": "semis_nasdaq", "QQQ": "semis_nasdaq",
     "MSTR": "btc_proxy", "COIN": "btc_proxy",
+    # r3.8 候选
+    "AMD": "semis_nasdaq", "AVGO": "semis_nasdaq", "MU": "semis_nasdaq", "INTC": "semis_nasdaq", "TSM": "semis_nasdaq",
+    "ARM": "semis_nasdaq", "SMCI": "semis_nasdaq", "SPY": "semis_nasdaq",
+    "AAPL": "big_tech", "MSFT": "big_tech", "AMZN": "big_tech", "GOOGL": "big_tech", "META": "big_tech",
+    "NFLX": "big_tech", "ORCL": "big_tech",
+    "HOOD": "btc_proxy", "CRCL": "btc_proxy", "MARA": "btc_proxy", "RIOT": "btc_proxy", "IREN": "btc_proxy",
+    "GLXY": "btc_proxy", "BMNR": "btc_proxy", "SBET": "btc_proxy",
 }
-DEFAULT_STOCK_PICKS = ["SOXL", "MSTR", "TSLA"]  # 拿不到行情时的兜底，三个分属不同组（原 SOXL/MSTR/TQQQ）
+DEFAULT_STOCK_PICKS = ["SOXL", "MSTR", "TSLA", "PLTR", "NVDA"]  # 拿不到行情时的兜底（前四个分属不同组；r3.8 加到 5 个）
 
 sys.path.insert(0, str(BASE))
 import trade_guard  # noqa: E402
+
+try:   # r3.8：上次存下的候选池（没有就是核心池）
+    import universe as _universe  # noqa: E402
+    _apply_universe(_universe.load(INSTRUMENTS_FILE))
+except Exception:
+    pass
 
 
 def log(msg):
@@ -355,14 +417,27 @@ def positions(inst_id):
 
 
 def all_positions():
+    """池内全部标的的持仓（每条带 inst）。r3.8 审查修正：一次查全账户再按池内标的过滤——原来每个标的查一次，
+    候选池加大后每下一单要查几十次。查询失败返回 None（整体按未知处理）。"""
+    data = okx_json("account", "positions")
+    if data is None or data == {}:
+        return None
+    if isinstance(data, dict) and data.get("code") not in (None, "0"):
+        return None
+    rows = data if isinstance(data, list) else (data.get("data") or [] if isinstance(data, dict) else [])
+    pool = {s["inst"] for s in POOL}
     out = []
-    for s in POOL:
-        ps = positions(s["inst"])
-        if ps is None:
-            return None  # 任一标的查仓位失败，整体按未知处理
-        for p in ps:
-            p["inst"] = s["inst"]   # r3.3：算总额度时要认是不是用户的手动仓
-        out.extend(ps)
+    for e in rows:
+        try:
+            inst, _pos = e.get("instId"), float(e.get("pos") or 0)
+            if inst not in pool or _pos <= 0:
+                continue
+            out.append({"inst": inst, "posSide": e.get("posSide"), "pos": _pos,   # r3.3：算总额度时要认是不是手动仓
+                        "margin": float(e.get("margin") or 0),
+                        "cTime": float(e.get("cTime") or 0) or None,
+                        "avgPx": float(e.get("avgPx") or 0) or None})
+        except (TypeError, ValueError, AttributeError):
+            continue
     return out
 
 
@@ -517,7 +592,8 @@ def rank_group(entries):
 
 
 def pick_uncorrelated(ranked, n):
-    """按振幅从高到低取 n 个，同一相关组（CORRELATION_GROUPS）只取排名最前的一个。"""
+    """按振幅从高到低取 n 个，同一相关组（CORRELATION_GROUPS）先只取排名最前的一个；不够 n 个时再按排名补同组的
+    （r3.8：名额 5 个；同组同一时间仍只做一个，见 _correlated_busy）。"""
     picked, used = [], set()
     for name, _amp in ranked:
         if name not in POOL_BY_SYMBOL:
@@ -529,7 +605,57 @@ def pick_uncorrelated(ranked, n):
         used.add(grp)
         if len(picked) >= n:
             break
+    for name, _amp in ranked:
+        if len(picked) >= n:
+            break
+        if name in POOL_BY_SYMBOL and name not in picked:
+            picked.append(name)
     return picked
+
+
+def refresh_universe(now=None):
+    """r3.8：每 UNIVERSE_REFRESH_HOURS 小时从交易所拉一次合约列表和 24 小时行情（两次查询，公开数据），重挑候选池
+    （universe.build），存 INSTRUMENTS_FILE 并用到标的池。拉不到或数据不对就沿用上次的（UNIVERSE_RETRY_MIN 分钟后再试）。
+    返回这次有没有刷新。"""
+    import universe
+    now = time.time() if now is None else now
+    old = universe.load(INSTRUMENTS_FILE)
+    if old.get("ts_ms") and now * 1000 - float(old["ts_ms"]) < UNIVERSE_REFRESH_HOURS * 3600_000:
+        return False
+    if old.get("try_ms") and now * 1000 - float(old["try_ms"]) < UNIVERSE_RETRY_MIN * 60_000:
+        return False
+
+    def _rows(d):
+        return d if isinstance(d, list) else ((d.get("data") or []) if isinstance(d, dict) else [])
+
+    rows = _rows(okx_json("market", "instruments", "--instType", "SWAP"))
+    ticks = _rows(okx_json("market", "tickers", "SWAP"))
+    core = {"stocks": [s["symbol"] for s in _CORE_STOCKS], "crypto": [s["symbol"] for s in _CORE_CRYPTO]}
+    new, why = universe.build(rows, ticks, core, {"stocks": EXTRA_STOCKS, "crypto": EXTRA_CRYPTO},
+                              UNIVERSE_PARAMS, now * 1000, old)
+    if new is None:
+        log(f"[候选池] {why}")
+        try:
+            universe.save(INSTRUMENTS_FILE, dict(old, try_ms=now * 1000))
+        except Exception as e:
+            log(f"[候选池] 写缓存失败：{e}")
+        return False
+    for s in _CORE_STOCKS + _CORE_CRYPTO:   # 核心池写死的合约信息和交易所的不一样：以交易所为准，记一笔
+        m = new["meta"].get(s["inst"]) or {}
+        diff = [f"{k} {s[k]} → {m[k]}" for k in ("ct_val", "lot_sz", "tick_sz")
+                if m.get(k) and abs(float(m[k]) - float(s[k])) > 1e-12]
+        if diff:
+            log(f"[候选池] {s['symbol']} 交易所的合约信息和写死的不一样（以交易所为准）：{'，'.join(diff)}")
+    universe.save(INSTRUMENTS_FILE, new)
+    _apply_universe(new)
+    for market, name in (("stocks", "股票"), ("crypto", "币")):
+        act = new["active"][market]
+        added = [x for x in act if x not in core[market]]
+        log(f"[候选池] {name}能开新仓 {len(act)} 个；核心池之外按成交额加了：{added or '无'}")
+    skipped = [f"{k}（{v}）" for k, v in new["why"].items()]
+    if skipped:
+        log("[候选池] 没挑上：" + "；".join(skipped[:40]))
+    return True
 
 
 def get_selection(mode="stocks"):
@@ -553,7 +679,7 @@ def get_selection(mode="stocks"):
         try:
             cached = json.loads(SELECTION_FILE.read_text(encoding="utf-8"))
             names = [n for n in cached.get("selected", []) if n in POOL_BY_SYMBOL]
-            names = [n for n in names if n in {s["symbol"] for s in POOL_STOCKS}]
+            names = [n for n in names if n in {s["symbol"] for s in _active(POOL_STOCKS)}]   # r3.8
             if len(names) == MAX_SLOTS:
                 log(f"[选标] 美股休市，沿用缓存：{names}")
                 return [POOL_BY_SYMBOL[n] for n in names]
@@ -565,19 +691,19 @@ def get_selection(mode="stocks"):
         cached = json.loads(SELECTION_FILE.read_text(encoding="utf-8"))
         if cached.get("session") == session:
             names = [n for n in cached.get("selected", []) if n in POOL_BY_SYMBOL]
-            names = [n for n in names if n in {s["symbol"] for s in POOL_STOCKS}]
+            names = [n for n in names if n in {s["symbol"] for s in _active(POOL_STOCKS)}]   # r3.8
             if len(names) == MAX_SLOTS:
                 log(f"[选标] 沿用本交易时段已选：{names}（美东 {session}）")
                 return [POOL_BY_SYMBOL[n] for n in names]
     except Exception:
         pass
-    stock_rank = rank_group(POOL_STOCKS)
+    stock_rank = rank_group(_active(POOL_STOCKS))   # r3.8：只排能开新仓的
     picked = pick_uncorrelated(stock_rank, MAX_SLOTS)
     if len(picked) < MAX_SLOTS:
         try:
             cached = json.loads(SELECTION_FILE.read_text(encoding="utf-8"))
             picked = [n for n in cached.get("selected", [])
-                      if n in {s["symbol"] for s in POOL_STOCKS}][:MAX_SLOTS]
+                      if n in {s["symbol"] for s in _active(POOL_STOCKS)}][:MAX_SLOTS]
         except Exception:
             picked = []
         if len(picked) < MAX_SLOTS:
@@ -593,6 +719,25 @@ def get_selection(mode="stocks"):
     except Exception as e:
         log(f"[选标] 写缓存失败 {e}")
     return [POOL_BY_SYMBOL[n] for n in picked]
+
+
+def _fallback_guard_insts():
+    """查询失败时要防护的池内标的。r3.8 审查修正：候选池大了，不再整池——核心池、能开新仓的、系统记着仓 / 单的
+    （被挑掉的候选只要系统在上面有记录也算）。"""
+    insts = {s["inst"] for s in POOL if not s.get("extra") or s.get("active", True)}
+    try:
+        st = json.loads(Path(getattr(trade_guard, "STATE_FILE", BASE / "trade_state.json")).read_text(encoding="utf-8"))
+        for sec in ("positions", "owned", "mixed", "plans", "manual_guard"):
+            v = st.get(sec) if isinstance(st, dict) else None
+            for k in (v if isinstance(v, (dict, list)) else []):
+                insts.add(str(k.get("instId") if isinstance(k, dict) else k).split("|")[0])
+    except Exception:
+        pass
+    try:
+        insts |= set(_load_pending()) | {k for k, v in _load_range().items() if v.get("orders") or v.get("filled")}
+    except Exception:
+        pass
+    return {i for i in insts if any(s["inst"] == i for s in POOL)}
 
 
 def live_pool_insts():
@@ -614,8 +759,8 @@ def live_pool_insts():
             if float(e.get("pos") or 0) > 0 and e.get("instId"):
                 insts.add(e["instId"])
     except Exception as e:
-        log(f"[选标] 查持仓异常：{e}（本轮防护全部池内标的）")
-        return {s["inst"] for s in POOL}
+        log(f"[选标] 查持仓异常：{e}（本轮防护核心池、能开新仓的和系统记着的标的）")
+        return _fallback_guard_insts()
     try:
         rows = _rows(okx_json("swap", "orders", "--state", "live"))
         if rows is None:
@@ -624,8 +769,8 @@ def live_pool_insts():
             if e.get("instId"):
                 insts.add(e["instId"])
     except Exception as e:
-        log(f"[选标] 查挂单异常：{e}（本轮防护全部池内标的）")
-        return {s["inst"] for s in POOL}
+        log(f"[选标] 查挂单异常：{e}（本轮防护核心池、能开新仓的和系统记着的标的）")
+        return _fallback_guard_insts()
     try:
         # 只有孤儿算法单、没有持仓也没有挂单的标的也要管（2026-11-28 复查：
         # XRP 空单平掉后 TP2 算法单还活着，防护集合里没有它，永远没人撤）。
@@ -636,8 +781,8 @@ def live_pool_insts():
             if (e.get("state") or "effective") in ("effective", "live") and e.get("instId"):
                 insts.add(e["instId"])
     except Exception as e:
-        log(f"[选标] 查算法单异常：{e}（本轮防护全部池内标的）")
-        return {s["inst"] for s in POOL}
+        log(f"[选标] 查算法单异常：{e}（本轮防护核心池、能开新仓的和系统记着的标的）")
+        return _fallback_guard_insts()
     return {i for i in insts if any(s["inst"] == i for s in POOL)}
 
 
@@ -972,9 +1117,35 @@ def build_tier2b_plan(sym, stage1, s2dec, live_px):
                  f"止损 {sl_r} TP1 {tp1} TP2 {tp2}（风险 {round(risk, 4)}）")
 
 
+def risk_usdt_for(factor):
+    """r3.7：这一档打到止损（含成本）最多亏多少 USDT = 总额度 × RISK_PER_TRADE_PCT × 档位系数 / RISK_REF_FACTOR。"""
+    return MAX_TOTAL_MARGIN * RISK_PER_TRADE_PCT * float(factor) / RISK_REF_FACTOR
+
+
+def risk_margin(dec, is_long, factor, lev_mult=1.0, max_lever=None):
+    """r3.7 按风险定仓位的估算（按计划价）：(保证金, 杠杆, 能亏的钱, 止损距离)。保证金 = 能亏的钱 ÷ (杠杆 × (止损距离 +
+    亏损侧成本))，不超过 MAX_TRADE_MARGIN；公式和杠杆都用桥接的（risk_sized_margin、dynamic_leverage）。
+    实际下单时桥接按它自己的价格和杠杆重算（审查修正），这里的数只用来记日志、估占用。算不出返回 None。"""
+    from pa_agent_bridge_live_soxl import cost_loss_of, dynamic_leverage, risk_sized_margin
+    try:
+        entry, stop, f = float(dec.get("entry_price")), float(dec.get("stop_loss_price")), float(factor)
+    except (TypeError, ValueError):
+        return None
+    if not all(math.isfinite(x) for x in (entry, stop, f)) or entry <= 0 or f <= 0:
+        return None
+    if (stop >= entry) if is_long else (stop <= entry):
+        return None
+    lev = int(dynamic_leverage(is_long, entry, stop, dec.get("trade_confidence"), mult=lev_mult, max_lever=max_lever))
+    risk = risk_usdt_for(f)
+    m = risk_sized_margin(is_long, entry, entry, stop, lev, risk, MAX_TRADE_MARGIN, cost_loss_of(dec))
+    if not m or m <= 0:
+        return None
+    return round(m, 4), lev, risk, abs(entry - stop) / entry
+
+
 def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
                        force_market=False, allow_same_dir_residual=False,
-                       trigger_entry=False, reserved_margin=0.0, range_entry=False):
+                       trigger_entry=False, reserved_margin=0.0, range_entry=False, risk_factor=None):
     """仓位与额度护栏 + 桥接实盘执行。dec 用于判断方向。
     force_market 参数保留（桥接支持市价执行），但周期目前不用——
     用户 2026-11-28 11:46 定回限价单等回踩，Tier 1/2a 一律限价。
@@ -1001,6 +1172,15 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
             f"{(_tdist * 100 if _tdist is not None else 0):.2f}%）。")
     except Exception as e:
         log(f"[{inst}] {tier}：杠杆倍数计算失败 {e}，用 1.0。")
+    rm = None
+    if risk_factor is not None:   # r3.7 按风险定仓位（规则单、区间单）
+        rm = risk_margin(dec, is_long, risk_factor, lev_mult, sym.get("max_lever"))
+        if not rm or rm[0] <= 0:
+            log(f"[{inst}] {tier}：按风险算不出仓位（止损距离或杠杆取不到），跳过。")
+            return
+        long_margin = short_margin = new_margin = rm[0]   # 按计划价估的；实际由桥接按它自己的价格和杠杆算
+        log(f"[{inst}] {tier}：按风险定仓——打到止损最多亏 {rm[2]:.2f} USDT（含成本）；按计划价：止损 {rm[3]:.2%}、"
+            f"杠杆约 {rm[1]} 倍、保证金约 {rm[0]:.2f}" + ("（单笔上限）" if rm[0] >= MAX_TRADE_MARGIN else ""))
     pos = positions(inst)
     if pos is None:
         log(f"[{inst}] {tier}：查仓位失败（OKX 查询异常），为防重复加仓，本轮跳过。")
@@ -1063,7 +1243,7 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
             if opp_contracts > 0 and px and _sl:
                 opp_notional = opp_contracts * px * sym["ct_val"]
                 _lev = _dyn_lev(is_long, px, float(_sl), dec.get("trade_confidence"),
-                                mult=lev_mult)
+                                mult=lev_mult, max_lever=sym.get("max_lever"))
                 if _lev and float(_lev) > 0:
                     cap_n = opp_notional / float(_lev)
                     new_margin = min(new_margin, cap_n)
@@ -1074,25 +1254,35 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
                     log(f"[{inst}] {tier}：对冲保证金按名义再封顶到 {cap_n:.2f}。")
         except Exception as e:
             log(f"[{inst}] {tier}：名义封顶计算失败 {e}，只用保证金封顶。")
-    used_sym = sum(p["margin"] for p in pos)
-    if used_sym + new_margin > sym["cap"]:
-        log(f"[{inst}] {tier}：将超本标的额度上限 {sym['cap']}（已有 {used_sym} + 新增 {new_margin}），跳过。")
-        return
+    used_sym = sum(p["margin"] for p in pos)   # r3.7：每标的上限不再限制（只看总额度、单笔上限）
     all_pos = all_positions()
     if all_pos is None:
         log(f"[{inst}] {tier}：查全部仓位失败（OKX 查询异常），为防超额，本轮跳过。")
         return
     used_total = _system_used_margin(all_pos)   # r3.3：手动仓不算
     # r2.9：还没触发的条件触发单将来会占用保证金，一起算进总额度，几张同时成交也不会超额
-    if used_total + reserved_margin + new_margin > MAX_TOTAL_MARGIN:
+    max_margin = None
+    if rm:   # r3.7：按风险定仓的单，桥接算出的保证金不超过单笔上限、总额度剩余、可用余额（剩得少就缩小，不整单放弃）
+        avail = usdt_avail()
+        max_margin = round(min(MAX_TRADE_MARGIN, MAX_TOTAL_MARGIN - used_total - reserved_margin, avail * 0.95), 4)
+        if max_margin < min(new_margin, RISK_MIN_MARGIN):
+            log(f"[{inst}] {tier}：额度不够（总额度 {MAX_TOTAL_MARGIN}，已有 {used_total}"
+                + (f" + 未触发的单 {reserved_margin}" if reserved_margin else "")
+                + f"；可用 USDT {avail}），这单约要 {new_margin:.2f}，跳过。")
+            return
+        if max_margin < new_margin:
+            log(f"[{inst}] {tier}：额度只剩 {max_margin:.2f}，这单按它缩小（打到止损少亏）。")
+            new_margin = max_margin
+    elif used_total + reserved_margin + new_margin > MAX_TOTAL_MARGIN:
         log(f"[{inst}] {tier}：将超总额度 {MAX_TOTAL_MARGIN} 上限（全部已有 {used_total}"
             + (f" + 未触发的触发单 {reserved_margin}" if reserved_margin else "")
             + f" + 新增 {new_margin}），跳过。")
         return
-    avail = usdt_avail()
-    if avail < new_margin:
-        log(f"[{inst}] {tier}：交易账户可用 USDT {avail} 不足 {new_margin}，跳过。")
-        return
+    if not rm:
+        avail = usdt_avail()
+        if avail < new_margin:
+            log(f"[{inst}] {tier}：交易账户可用 USDT {avail} 不足 {new_margin}，跳过。")
+            return
     log(f"[{inst}] {tier}：护栏通过：本标的已用 {used_sym}，全部已用 {used_total}，"
         f"可用 {avail}，本次新增 {new_margin}。执行桥接。")
     min_conf = TIER2_MIN_CONFIDENCE if tier != "Tier 1" else MIN_CONFIDENCE
@@ -1105,6 +1295,11 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
            "--short-margin", str(short_margin),
            "--lev-mult", str(lev_mult),
            "--execute", "--confirm-live"]
+    if sym.get("max_lever"):   # r3.8：交易所这个合约的最大杠杆（候选池的合约信息）
+        cmd += ["--max-lever", str(int(sym["max_lever"]))]
+    if rm:   # r3.7 审查修正：张数由桥接按它自己的价格和杠杆算
+        cmd += ["--risk-usdt", str(round(rm[2], 6)), "--max-margin", str(max_margin),
+                "--min-risk-pct", str(MIN_RISK_PCT)]
     if range_entry:
         cmd.append("--range-entry")           # r3.0：区间单（只做挂单 + 附带止损），不等成交
     elif trigger_entry and not is_hedge:
@@ -1116,6 +1311,12 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
     r = run(cmd, timeout=300)
     log(f"[{inst}] {tier} 桥接执行输出：\n" + r.stdout[-2000:]
         + (("\nSTDERR: " + r.stderr[-1000:]) if r.stderr else ""))
+    risk_real = None
+    if rm:   # r3.7：桥接实际用的保证金、打到止损约亏多少；取不到按上限记（占额度宁多不少）
+        mm = re.search(r'"margin_usdt": ([0-9.eE+-]+)', r.stdout or "")
+        mr = re.search(r'"risk_usdt": ([0-9.eE+-]+)', r.stdout or "")
+        new_margin = float(mm.group(1)) if mm else max_margin
+        risk_real = float(mr.group(1)) if mr else None
     # 执行意图记录（2026-11-29 审查）：每次真正调用桥接下单记一行，带配置版本和 Tier；
     # 事后与 OKX 成交记录按时间/标的/方向对上，就能按版本、按 Tier 统计盈亏。
     _append_jsonl(TRADE_JOURNAL, {
@@ -1134,12 +1335,19 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
         "stages": dec.get("stop_stages") or [],
         "confidence": dec.get("trade_confidence"),
         "margin": new_margin,
+        "risk_usdt": risk_real,                          # r3.7：桥接按实际张数算的打到止损约亏多少（含成本）
+        "risk_target": round(rm[2], 4) if rm else None,   # r3.7：这一档能亏的钱
+        "max_margin": max_margin,
         "lev_mult": round(lev_mult, 3),
         "bridge_rc": r.returncode,
         "bridge_tail": (r.stdout or "")[-300:],
         "entry_mode": "range" if range_entry else "trigger" if (trigger_entry and not is_hedge) else (
             "market" if (force_market or is_hedge) else "limit"),
     })
+    try:
+        r.new_margin = new_margin   # r3.7：这一单实际用的保证金（未触发的触发单 / 区间挂单占额度要用）
+    except Exception:
+        pass
     return r
 
 
@@ -1213,7 +1421,7 @@ def rotate_crypto(n=None):
     波动取不到的排最后（只在前面不够 n 个时才轮到它们）。"""
     n = n or CRYPTO_SLOTS
     scored = []
-    for s in POOL_CRYPTO:
+    for s in _active(POOL_CRYPTO):   # r3.8：只轮能开新仓的
         try:
             a = atr_pct(s["inst"])
         except Exception:
@@ -1249,7 +1457,9 @@ def _save_pending(pend):
 
 
 def _market_of(sym):
-    return "stocks" if sym in POOL_STOCKS else "crypto"
+    """按 instId 认市场（r3.8：标的池会按候选池缓存换成新的条目，不按整个条目比）。"""
+    inst = sym.get("inst") if isinstance(sym, dict) else None
+    return "stocks" if any(x["inst"] == inst for x in POOL_STOCKS) else "crypto"
 
 
 def us_close_info(now_utc=None):
@@ -1488,7 +1698,8 @@ def _rule_order_context(sym, st, order_type):
            "entry_price": st["entry"], "stop_loss_price": st["stop"],
            "take_profit_price": st["tp1"], "take_profit_price_2": st["tp2"],
            "take_profit_price_3": st.get("tp3"), "stop_stages": st.get("stages") or [],   # r3.2 分段
-           "trade_confidence": st.get("confidence") or 60, "estimated_win_rate": st.get("win")}
+           "trade_confidence": st.get("confidence") or 60, "estimated_win_rate": st.get("win"),
+           "cost_loss_pct": st.get("cost_loss_pct")}   # r3.7：按风险定仓把亏损侧成本算进去
     dec_path = BASE / f"headless_out_{sym['symbol'].lower()}_rules" / "decision_summary.json"
     try:
         dec_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1542,14 +1753,14 @@ def place_rule_trigger(sym, st, reserved=0.0):
         return None, 0.0
     dec, dec_path, tier_label, factor = ctx
     r = guards_and_execute(sym, dec, dec_path, sym["long_margin"] * factor, sym["short_margin"] * factor,
-                           tier_label, trigger_entry=True, reserved_margin=reserved)
+                           tier_label, trigger_entry=True, reserved_margin=reserved, risk_factor=factor)
     if r is None:
         return None, 0.0
     m = re.search(r"TRIGGER_ALGO_ID=(\S+)", r.stdout or "")
     mz = re.search(r'"sz": ([0-9.eE+-]+)', r.stdout or "")
     if m and mz:
         st["sz"] = float(mz.group(1))   # r3.2 审查修正：记下计划张数，成交时核对
-    margin = (sym["long_margin"] if st["side"] == "long" else sym["short_margin"]) * factor
+    margin = getattr(r, "new_margin", None) or (sym["long_margin"] if st["side"] == "long" else sym["short_margin"]) * factor
     return (m.group(1) if m else None), (margin if m else 0.0)
 
 
@@ -1653,14 +1864,15 @@ def register_rule_setups(results, now=None):
 
 def execute_rule_setup(sym, st):
     """每轮检查模式的执行（没挂上交易所触发单时）：1H 趋势过滤 → 同一套护栏 → 市价执行。
-    仓位：确认单 RULES_MARGIN_FACTOR（半仓），提前单 / 15m RULES_EARLY / FAST；记录里的 Tier 为“币-确认”等。"""
+    仓位（r3.7 起按风险定）：确认单打到止损最多亏总额度的 RISK_PER_TRADE_PCT，提前单 / 15m / 试仓 / 休市股票按档位系数折算；
+    记录里的 Tier 为“币-确认”等。"""
     ctx = _rule_order_context(sym, st, "市价单")
     if ctx is None:
         return False
     dec, dec_path, tier_label, factor = ctx
     t0 = time.time()
     r = guards_and_execute(sym, dec, dec_path, sym["long_margin"] * factor, sym["short_margin"] * factor,
-                           tier_label, force_market=True,
+                           tier_label, force_market=True, risk_factor=factor,
                            reserved_margin=_range_reserved_margin() + _trigger_reserved_margin())   # r3.1 审查修正
     if r is not None:   # r3.1 审查修正：市价成交后也记成系统仓（不靠 tag 认）
         side = "long" if dec.get("order_direction") in ("做多", "long") else "short"
@@ -1873,7 +2085,7 @@ def run_rules_shadow(selected, modes):
 def run_closed_stock_trend():
     """正股休市时段的股票顺势系统（r3.2）：股票池过波动预筛（连续亏损暂停、15m 波动太小的跳过），按 stocks1h /
     stocks15 两套参数跑规则引擎（不调用模型），结论记 rules_shadow.jsonl，交给 register_rule_setups 登记。"""
-    todo = symbols_for_pa(list(POOL_STOCKS))
+    todo = symbols_for_pa(_active(POOL_STOCKS))   # r3.8：只分析能开新仓的
     return _run_rules_market("stocks1h", todo) + _run_rules_market("stocks15", todo)
 
 
@@ -2117,7 +2329,7 @@ def _range_foreign(inst, st, held, orders):
 def run_range_rules(market="stocks", record=True):
     """跑区间引擎：股票池（r3.0）或币池（r3.1）全部标的、5m K 线（pa_rules_run.py --range，不调用模型）；
     结论逐个记日志和 rules_shadow.jsonl（system=stocks_range / crypto_range，两头的计划在 plans 里）。"""
-    todo = list(POOL_STOCKS if market == "stocks" else POOL_CRYPTO)
+    todo = _active(POOL_STOCKS if market == "stocks" else POOL_CRYPTO)   # r3.8：只分析能开新仓的
     system = f"{market}_range"
     out = BASE / "rules_out" / f"{system}.json"
     cmd = [str(VENV_PY), "pa_rules_run.py", "--range", "--timeframe", RANGE_TIMEFRAME, "--out", str(out)]
@@ -2162,7 +2374,8 @@ def _range_decision_file(sym, plan):
            "entry_price": plan["entry_price"], "stop_loss_price": plan["stop_loss_price"],
            "take_profit_price": plan["take_profit_price"], "take_profit_price_2": plan.get("take_profit_price_2"),
            "take_profit_price_3": plan.get("take_profit_price_3"), "stop_stages": plan.get("stop_stages") or [],
-           "trade_confidence": plan.get("trade_confidence") or 60, "estimated_win_rate": plan.get("estimated_win_rate")}
+           "trade_confidence": plan.get("trade_confidence") or 60, "estimated_win_rate": plan.get("estimated_win_rate"),
+           "cost_loss_pct": plan.get("cost_loss_pct")}   # r3.7
     dec_path = BASE / f"headless_out_{sym['symbol'].lower()}_range" / "decision_summary.json"
     try:
         dec_path.parent.mkdir(parents=True, exist_ok=True)
@@ -2185,11 +2398,11 @@ def place_range_order(sym, plan, reserved=0.0):
     dec, dec_path = ctx
     lm, sm = sym["long_margin"] * RANGE_MARGIN_FACTOR, sym["short_margin"] * RANGE_MARGIN_FACTOR
     r = guards_and_execute(sym, dec, dec_path, lm, sm, _range_label(sym["inst"]), range_entry=True,
-                           reserved_margin=reserved)
+                           reserved_margin=reserved, risk_factor=RANGE_MARGIN_FACTOR)
     if r is None:
         return None, 0.0
     m = re.search(r"RANGE_ORD_ID=(\S+)", r.stdout or "")
-    margin = lm if plan["order_direction"] == "做多" else sm
+    margin = getattr(r, "new_margin", None) or (lm if plan["order_direction"] == "做多" else sm)
     return (m.group(1) if m else None), (margin if m else 0.0)
 
 
@@ -2777,6 +2990,10 @@ def main():
     if not ensure_okx_cli():
         log("=== 周期结束（okx CLI 缺失且重装失败，跳过本轮）===")
         return 0
+    try:   # r3.8：候选池（每 UNIVERSE_REFRESH_HOURS 小时按交易所的合约信息和成交额重挑一次）
+        refresh_universe()
+    except Exception as e:
+        log(f"[候选池] 刷新异常：{e}（沿用上次的）")
     inst_ids = [s["inst"] for s in POOL]  # 熔断按全部池内标的算已实现盈亏，不只入选的 4 个
     # 0a. 交易模式（2026-11-29 r2.2，方案 A）：币全天做，股票只在美股时段做，两者可同时生效。
     modes = active_modes()

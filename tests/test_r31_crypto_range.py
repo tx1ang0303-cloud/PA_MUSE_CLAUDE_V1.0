@@ -246,6 +246,7 @@ def test_busy_trigger_that_cannot_be_cancelled_is_still_resolved(monkeypatch, rs
 # ── r3.2：每个市场合计最多 3 个标的（顺势 + 区间） ──────────────────────────────────────
 
 def test_market_cap_counts_both_systems(monkeypatch, rsb, placer):
+    monkeypatch.setattr(cycle, "MAX_SYMBOLS_PER_MARKET", 3)   # r3.8 起 5 个；这里验证两套系统合计（按原来 3 个的数据）
     monkeypatch.setattr(cycle, "SYSTEM_POS_INSTS", {"BTC-USDT-SWAP"})            # 顺势系统有 BTC 的仓
     cycle._save_pending({"SOL-USDT-SWAP": {"symbol": "SOL", "algo_id": "A1"}})   # 顺势系统有 SOL 的待触发单
     cycle._save_range({"XRP-USDT-SWAP": {"orders": {"long": {"ord_id": "X1", "margin": 25.0}}, "filled": {}}})

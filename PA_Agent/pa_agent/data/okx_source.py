@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import shutil
 import subprocess
 
@@ -80,6 +81,21 @@ _INST_MAP: dict[str, str] = {
 }
 
 
+_SYM_RE = re.compile(r"^[A-Z0-9]{1,15}$")
+
+
+def resolve_inst(symbol: str) -> str | None:
+    """PA 代码 -> OKX 永续 instId。表里的照表；r3.8（候选池加大）起其他代码按 {代码}-USDT-SWAP，认不出返回 None。"""
+    if symbol in _INST_MAP:
+        return _INST_MAP[symbol]
+    s = str(symbol or "").strip().upper()
+    if s.endswith("-USDT-SWAP") and _SYM_RE.match(s[:-len("-USDT-SWAP")]):
+        return s
+    if s.endswith("-USDT") and _SYM_RE.match(s[:-len("-USDT")]):
+        return s + "-SWAP"
+    return f"{s}-USDT-SWAP" if _SYM_RE.match(s) else None
+
+
 class OKXSource(DataSource):
     """K-lines from OKX public market candles via the OKX CLI."""
 
@@ -111,15 +127,16 @@ class OKXSource(DataSource):
 
     # ── Subscription ──────────────────────────────────────────────────────────
     def subscribe(self, symbol: str, timeframe: str) -> None:
-        if symbol not in _INST_MAP:
+        inst = resolve_inst(symbol)
+        if inst is None:
             raise ValueError(
-                f"Unsupported symbol: {symbol!r}. Use one of {list(_INST_MAP)}"
+                f"Unsupported symbol: {symbol!r}. Use one of {list(_INST_MAP)} or a plain ticker"
             )
         if timeframe not in _TF_MAP:
             raise ValueError(
                 f"Unsupported timeframe: {timeframe!r}. Use one of {list(_TF_MAP)}"
             )
-        self._inst_id = _INST_MAP[symbol]
+        self._inst_id = inst
         self._timeframe = timeframe
         logger.info("OKXSource subscribed: %s %s", self._inst_id, timeframe)
 

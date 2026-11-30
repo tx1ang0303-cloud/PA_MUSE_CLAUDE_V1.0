@@ -169,6 +169,7 @@ def _export_state_files(base: Path, out: Path, counts: dict):
     """r3.x 的状态文件（打码后）放到 state/ 下，审查时能直接看区间系统、手动让开、系统仓的判断。"""
     (out / "state").mkdir(parents=True, exist_ok=True)
     for fname, keep in (("range_state.json", None), ("rules_pending.json", None), ("manual_busy.json", None),
+                        ("instruments_meta.json", None),   # r3.8 候选池（交易所的公开合约信息）
                         ("trade_state.json", ("owned", "mixed", "plans", "positions"))):
         src = base / fname
         try:

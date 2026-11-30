@@ -1426,6 +1426,19 @@ def daily_realized_pnl(inst_ids: list[str]) -> float | None:
     return total
 
 
+_HIST_CACHE = {"ts": 0.0, "rows": None}   # r3.8 审查修正：全账户平仓记录，30 秒内复用（候选池加大后每轮要问很多个标的）
+
+
+def _recent_history_rows(max_age_s: float = 30.0):
+    now = time.time()
+    if _HIST_CACHE["rows"] is not None and now - _HIST_CACHE["ts"] < max_age_s:
+        return _HIST_CACHE["rows"]
+    rows = _ok_rows(_okx_json("account", "positions-history", "--instType", "SWAP", "--limit", "100"))
+    if rows is not None:
+        _HIST_CACHE.update(ts=now, rows=rows)
+    return rows
+
+
 def recent_losing_closes(inst_id: str, hours: int = 2) -> int | None:
     """最近 hours 小时内该标的的亏损平仓次数（按平仓时间 uTime + 已实现 < 0）。
     2026-11-28 13:40 优化：5m 噪音里连续止损是绞肉机（SOXL 13:03–13:07 两连止损
@@ -1434,8 +1447,7 @@ def recent_losing_closes(inst_id: str, hours: int = 2) -> int | None:
     now_ms = time.time() * 1000
     start_ms = now_ms - hours * 3600 * 1000
     n = 0
-    rows = _ok_rows(_okx_json("account", "positions-history",
-                              "--instType", "SWAP", "--limit", "100"))
+    rows = _recent_history_rows()
     if rows is None:
         return None
     for row in rows:
