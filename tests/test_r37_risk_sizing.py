@@ -143,3 +143,22 @@ def test_callers_pass_their_tier_factor(monkeypatch, tmp_path):
     assert cycle.execute_rule_setup(sol, st)
     assert cycle.place_range_order(sol, {"order_direction": "做多"}) == ("R1", 12.5)
     assert seen == [0.25, 0.25, cycle.RANGE_MARGIN_FACTOR]
+
+
+def test_journal_records_setup_for_attribution(monkeypatch, tmp_path):
+    # A3 前置（2026-12-01）：trade_journal 记 setup（+ r3.23 两档的 range_tier），成交才能按 setup（H1/H2/区间…）
+    # 归因、回算 per-setup 胜率。纯加字段、不改任何下单行为。
+    import json
+    _wire_guards(monkeypatch, tmp_path, "TRIGGER_ALGO_ID=A1\n")
+    sol = cycle.POOL_BY_SYMBOL["SOL"]
+    cycle.guards_and_execute(sol, dict(DEC, setup="H2"), tmp_path / "d.json", 50.0, 25.0, "币-确认",
+                             trigger_entry=True, risk_factor=0.5)
+    rows = [json.loads(x) for x in (tmp_path / "trade_journal.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert rows[-1]["setup"] == "H2" and rows[-1]["tier"] == "币-确认" and rows[-1]["range_tier"] is None
+    # 区间单：setup=区间 + range_tier 记内 / 边缘档
+    cycle.guards_and_execute(sol, {"order_direction": "做多", "entry_price": 100.0, "stop_loss_price": 99.2,
+                                   "take_profit_price": 101.0, "order_type": "区间单", "setup": "区间",
+                                   "range_tier": "edge"}, tmp_path / "r.json", 25.0, 12.5, "币-区间",
+                             range_entry=True, risk_factor=0.25)
+    rows = [json.loads(x) for x in (tmp_path / "trade_journal.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert rows[-1]["setup"] == "区间" and rows[-1]["range_tier"] == "edge" and rows[-1]["entry_mode"] == "range"

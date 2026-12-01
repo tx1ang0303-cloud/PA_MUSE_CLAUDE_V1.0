@@ -1522,6 +1522,8 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
         "epoch": round(time.time(), 1),  # r2.3：进程时区不固定，按 epoch 和 OKX 平仓记录对时间
         "config_version": CONFIG_VERSION,
         "tier": tier,
+        "setup": dec.get("setup"),               # A3 前置（2026-12-01）：按 setup 归因胜率（趋势 H1/H2/L2…；区间 = 区间）
+        "range_tier": dec.get("range_tier"),     # r3.23 两档：inner / edge（趋势单为 None）
         "inst": inst,
         "side": side,
         "order_type": dec.get("order_type"),
@@ -1894,6 +1896,7 @@ def _rule_order_context(sym, st, order_type):
         log(f"[{inst}] {tier_label}：1H 趋势否决：{why_t}，不开仓。")
         return None
     dec = {"order_type": order_type, "order_direction": "做多" if is_long else "做空",
+           "setup": st.get("setup"),   # A3 前置：把 setup（H1/H2/L2…）带进 dec → 写进 trade_journal
            "entry_price": st["entry"], "stop_loss_price": st["stop"],
            "take_profit_price": st["tp1"], "take_profit_price_2": st["tp2"],
            "take_profit_price_3": st.get("tp3"), "stop_stages": st.get("stages") or [],   # r3.2 分段
@@ -2592,6 +2595,7 @@ def run_range_rules(market="stocks", record=True):
 def _range_decision_file(sym, plan):
     """写桥接认得的决策文件（同规则单）；失败返回 None。"""
     dec = {"order_type": "区间单", "order_direction": plan["order_direction"],
+           "setup": "区间", "range_tier": plan.get("range_tier"),   # A3 前置 + r3.23 两档：区间 setup + 内 / 边缘档
            "entry_price": plan["entry_price"], "stop_loss_price": plan["stop_loss_price"],
            "take_profit_price": plan["take_profit_price"], "take_profit_price_2": plan.get("take_profit_price_2"),
            "take_profit_price_3": plan.get("take_profit_price_3"), "stop_stages": plan.get("stop_stages") or [],
