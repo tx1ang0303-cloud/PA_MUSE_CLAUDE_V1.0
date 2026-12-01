@@ -104,4 +104,8 @@ def _isolate_cycle_files(monkeypatch, tmp_path):
     if c is not None:
         monkeypatch.setattr(c, "RANGE_STATE_FILE", tmp_path / "range_state.json", raising=False)
         monkeypatch.setattr(c, "RULES_PENDING_FILE", tmp_path / "rules_pending.json", raising=False)
+        # r3.26（#2）：_order_state 会查真实交易所（okx swap get）确认撤单终态。默认桩成"查不到"（None），
+        # 既不触碰真实 OKX（本机 Pyodide 无子进程、VM 原生 pytest 会真连），又让 _drop_range_order 走原结清路径；
+        # 要验证"订单仍 live"时测试自行覆盖成 "live"。
+        monkeypatch.setattr(c, "_order_state", lambda *a, **k: None, raising=False)
     yield

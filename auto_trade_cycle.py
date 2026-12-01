@@ -102,7 +102,7 @@ MIN_RISK_PCT = 0.003
 # 2026-11-29 审查新增的开关与记录：
 ALLOW_HEDGE = False  # False：已有反向仓位时 Tier 2a/2b 不开对冲仓，直接跳过（Tier 1 仍是先平反向仓再开）
 TIER2B_MODE = "shadow"  # "shadow" 只记录本来会下的单、不下单；回放验证期望为正后再改 "live"
-CONFIG_VERSION = "2026-12-01-r3.25"  # 每次改参数或逻辑都更新（r3.25：额度抢占/撤旧换新——更优的新区间信号被"额度不够"挡住时，撤掉别的标的上期望更低、挂够久、记录了期望的旧区间单腾额度，三重保守闸，只动区间挂单；r3.24.2：只读工具改动、交易逻辑不变——export_history 加 --insts CLI，可拉动态筛进来的山寨 ZEC/ENA/UNI 等历史供"高波动→只做区间"选标调整回测验证；r3.24.1：P0-1 回测收敛去质量闸留量闸 + export_data 上传带 sha 修 422；r3.24：对抗式深度审计修复 9 项）
+CONFIG_VERSION = "2026-12-02-r3.26"  # 每次改参数或逻辑都更新（r3.26：GPT 执行层审查修复 5 项——①杠杆命令硬失败也停不下主单、②撤单补"待终态确认"再释放预留、③回踩单先确认突破再等回踩入场、④runner 单给末段留尾仓(r3.18 才真生效)、⑤r3.25 抢占门槛改"挂得久为主+期望护栏+埋点"(原 0.30R 数学不可达=死功能)；r3.25：额度抢占/撤旧换新——更优的新区间信号被"额度不够"挡住时，撤掉别的标的上期望更低、挂够久、记录了期望的旧区间单腾额度，三重保守闸，只动区间挂单；r3.24.2：只读工具改动、交易逻辑不变——export_history 加 --insts CLI，可拉动态筛进来的山寨 ZEC/ENA/UNI 等历史供"高波动→只做区间"选标调整回测验证；r3.24.1：P0-1 回测收敛去质量闸留量闸 + export_data 上传带 sha 修 422；r3.24：对抗式深度审计修复 9 项）
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 TIER2B_SHADOW_LOG = BASE / "tier2b_shadow.jsonl"  # Tier 2b 影子单记录
 
@@ -184,16 +184,19 @@ MANUAL_BUSY = set()   # 本轮用户在手动操作的标的（main 在跑规则
 RANGE_REFRESH_TIMEOUT_MIN = 30     # 区间引擎 30 分钟没更新某个标的（比如引擎一直出错）就撤掉它的挂单（r3.1 审查修正）
 # r3.25 额度抢占（撤旧换新，用户 2026-12-01 定——12-01 当晚额度 binding 实锤：log 11:57 总额度 462、已成交仅 6.47、
 # 挂着没成交的旧区间单却预留 455，TRUMP/AVAX/ZEC 等更优新信号被"额度不够"挡掉 13 次）：某标的本轮要挂区间单、
-# 但「动态额度 − 已预留（区间挂单 + 触发单）」不够时，撤掉别的标的上挂着没成交、期望更低且已挂够久的旧区间单，
-# 腾出额度给新信号。三重保守闸，避免 churn 和竞态：
-#   ① 只撤 QUOTA_PREEMPT_MIN_AGE_MIN 分钟前挂的旧单（不动本轮 / 刚挂的，避免"刚要成交就被撤"的竞态）；
-#   ② 新信号期望要比被撤旧单高 ≥ QUOTA_PREEMPT_MIN_EXP_GAP（R），否则不值得换；
-#   ③ 只撤记录了期望（exp 字段）的旧单——旧状态升级、拿不到期望的单一律保护不撤。
+# 但「动态额度 − 已预留（区间挂单 + 触发单）」不够时，撤掉别的标的上挂着没成交、挂够久的旧区间单，腾额度给新信号。
+# r3.26（#5，GPT 执行审查）修正：r3.25 原判据「新单期望要比旧单高 ≥ 0.30R」在数学上不可达——区间单 TP1 在中线、
+# rr≈1、毛期望峰值仅 ~0.25R（rr=1.5 处）、扣费更低，两张区间单的期望差永远到不了 0.30R，抢占从不触发（死功能）；
+# 且原测试用了引擎造不出的 0.50R 给了假绿。改为（用户 2026-12-02 选"挂得久为主 + 埋点"）：
+#   主判据 = 挂得久（≥ QUOTA_PREEMPT_MIN_AGE_MIN 分钟，避免 churn 和"刚要成交就被撤"的竞态）+ 额度在挤；
+#   期望只作护栏 = 不撤"明显更优"的旧单（旧单期望 > 新单期望 + QUOTA_PREEMPT_MIN_EXP_GAP 才保护；GAP=0 即只要
+#     新单不比旧单差就可换）；拿不到期望的旧单按"挂得久"处理（可撤）。挂得最久的先撤、同龄期望低的先撤、腾够就停。
+# 并埋点：每对新旧候选记期望差 / 挂单时长 / 保证金（撤挂成本），供后续用真实数据把门槛调准。
 # 只处理区间单 vs 区间单（reserved_margin 绝大部分是两头两档的区间挂单）；顺势触发单本版不在范围（占比小、撤单路径
 # 是退回 poll 另一套，风险更高，留待后续）。为保守，判定 binding 时不减已成交仓的保证金（只在挂单本身占满额度时才动）。
 QUOTA_PREEMPT_ENABLED = True
 QUOTA_PREEMPT_MIN_AGE_MIN = 10
-QUOTA_PREEMPT_MIN_EXP_GAP = 0.3
+QUOTA_PREEMPT_MIN_EXP_GAP = 0.0   # 期望护栏余量（R）：旧单期望超过新单这么多才保护不撤；0 = 新单不差于旧单即可换
 # r3.1（用户 2026-11-30 定“直接做到r3.1”）：币也跑区间系统——24 小时都跑（币没有休市，不用收尾平仓，仓位照常受
 # 8 小时时间止损管）；同一套引擎、四分之一仓、最多 RANGE_MAX_SYMBOLS 个币。和币的顺势系统按 K 线状态分工：
 # 同一个币同一时间只走一套——区间系统不碰有顺势单（含待触发的触发单）的币，顺势系统不登记区间系统在做的币。
@@ -2059,6 +2062,7 @@ def register_rule_setups(results, now=None):
             "entry": plan.get("entry_price"), "stop": plan.get("stop_loss_price"),
             "tp1": plan.get("take_profit_price"), "tp2": plan.get("take_profit_price_2"),
             "tp3": plan.get("take_profit_price_3"), "stages": plan.get("stop_stages") or [],   # r3.2 分段
+            "pullback": plan.get("pullback"), "breakout_px": plan.get("breakout_px"),   # r3.26（#3）：回踩单先确认突破再等回踩
             "win": plan.get("estimated_win_rate"), "confidence": plan.get("trade_confidence"),
             "cost_win_pct": plan.get("cost_win_pct") or 0.0008,
             "cost_loss_pct": plan.get("cost_loss_pct") or 0.0012,
@@ -2187,9 +2191,20 @@ def process_rule_triggers(now=None):
             is_long = st["side"] == "long"
             entry, stop = float(st["entry"]), float(st["stop"])
             risk = abs(entry - stop)
+            brk = st.get("breakout_px")
+            # r3.26（#3）：回踩单（entry 在突破点内侧）必须先真的突破、再等回踩才入场——原来轮询条件是
+            # `live >= entry`，价格上行到回踩价就触发、无需确认突破，与 r3.22"没回踩就不成交、避免追高"的本意相反。
+            is_pullback = bool(st.get("pullback")) and brk is not None
             if (is_long and live <= stop) or (not is_long and live >= stop):
                 drop = f"触发前先到止损位（现价 {live}），形态失效"
-            elif (is_long and live >= entry) or (not is_long and live <= entry):
+            elif is_pullback and not st.get("broke"):
+                if (is_long and live >= float(brk)) or (not is_long and live <= float(brk)):
+                    st["broke"] = True   # 已确认突破，等回踩到 entry（本轮不入场）
+                    changed = True
+                    log(f"[{inst}] [规则] 回踩单已确认突破 {brk}（现价 {live}），等回踩到入场价 {entry}。")
+                # 未突破：继续等（没回踩就不成交），本轮不入场
+            elif (live <= entry if is_long else live >= entry) if is_pullback else \
+                 (live >= entry if is_long else live <= entry):
                 chase = (live - entry) if is_long else (entry - live)
                 # r2.6.1：按现价重算——追进去之后止盈空间变小、风险变大，盈亏比不足 1 或期望不为正就不做
                 tp1 = float(st["tp1"])
@@ -2683,6 +2698,21 @@ def _order_fill(inst, oid):
         return None
 
 
+_ORDER_LIVE_STATES = {"live", "partially_filled"}   # r3.26（#2）：OKX 订单"还没终态"的状态
+
+def _order_state(inst, oid):
+    """一张单当前的 OKX 状态（okx swap get 的 state）；查询失败 / 查不到返回 None。
+    r3.26（#2）：撤单"受理成功"不等于终态，释放预留前用它确认订单不是还 live/部分成交。"""
+    try:
+        d = okx_json("swap", "get", "--instId", inst, "--ordId", str(oid))
+    except Exception:
+        return None
+    rows = d if isinstance(d, list) else ((d.get("data") or []) if isinstance(d, dict) else [])
+    if not rows or not isinstance(rows[0], dict) or str(rows[0].get("ordId") or oid) != str(oid):
+        return None
+    return rows[0].get("state") or None
+
+
 def _opened_after(q, rec):
     """这笔仓是不是在区间单挂出之后开的（开仓时间 ≥ 挂单时间 − 1 分钟）；缺数据时按是。"""
     placed = (rec or {}).get("placed") or (rec or {}).get("at")
@@ -2829,6 +2859,11 @@ def _drop_range_order(inst, st, side, o, why, now):
     if fill is None:
         o["gone_checks"] = int(o.get("gone_checks") or 0)
         return False   # 撤掉了但查不到成交了多少：留着，下一轮对账（它已不在挂单里）
+    if _order_state(inst, o.get("ord_id")) in _ORDER_LIVE_STATES:
+        # r3.26（#2）：撤单"受理成功"≠终态——订单仍 live / 部分成交时还可能继续成交。终态未确认前不删记录、
+        # 不释放这张的预留（它仍留在 st["orders"] 里，_range_reserved_margin 照算），下一轮再确认。
+        o["canceling"] = round(now, 1)
+        return False
     if fill > 0 and side not in st["filled"]:
         q = next((x for x in (positions(inst) or []) if x["posSide"] == side and x["pos"] > 0), None)
         side_fill, unknown = _orders_fill(inst, st["orders"].get(side) or [])   # 含这一档（已撤仍查得到成交）
@@ -2850,7 +2885,7 @@ def _preempt_quota_for(inst, needed, best_e_new, state, now):
     """r3.25 额度抢占（撤旧换新）：inst 本轮要挂区间单、要 needed 保证金、期望 best_e_new（R），但额度被别的标的
     挂着没成交的旧区间单占住时，撤掉期望更低、挂够久、且记录了期望的旧区间单腾额度。返回腾出的保证金合计。
     只动区间挂单、不动触发单和已成交仓；保守起见判定剩余额度时不减已成交仓（只在挂单本身占满额度时才抢占）。"""
-    if not QUOTA_PREEMPT_ENABLED or best_e_new is None or needed <= 0:
+    if not QUOTA_PREEMPT_ENABLED or needed <= 0:
         return 0.0
     free = total_margin() - _range_reserved_margin(state) - _trigger_reserved_margin()
     shortfall = needed - free
@@ -2865,28 +2900,31 @@ def _preempt_quota_for(inst, needed, best_e_new, state, now):
             if side in filled_sides:
                 continue   # 这一档在给已成交仓加码（边缘档），不撤
             for o in lst:
+                age = now - float(o.get("placed") or 0)
+                if age < QUOTA_PREEMPT_MIN_AGE_MIN * 60:
+                    continue   # 主判据：挂得还不够久——避免 churn 和"刚要成交就被撤"的竞态
                 exp = o.get("exp")
-                if exp is None:
-                    continue   # 拿不到期望（旧状态升级）：保护不撤
-                if now - float(o.get("placed") or 0) < QUOTA_PREEMPT_MIN_AGE_MIN * 60:
-                    continue   # 挂得还不够久：避免 churn 和"刚要成交就被撤"的竞态
-                if float(exp) > best_e_new - QUOTA_PREEMPT_MIN_EXP_GAP:
-                    continue   # 新信号没有明显更优，不值得换
-                cands.append((float(exp), float(o.get("placed") or 0), oi, st2, side, o))
-    cands.sort(key=lambda c: (c[0], c[1]))   # 期望最低、挂得最久的先撤
+                if exp is not None and best_e_new is not None \
+                        and float(exp) > best_e_new + QUOTA_PREEMPT_MIN_EXP_GAP:
+                    continue   # 期望护栏：旧单明显更优，不撤（拿不到期望的按"挂得久"处理，可撤）
+                cands.append((age, float(exp) if exp is not None else -9.0, oi, st2, side, o))
+    cands.sort(key=lambda c: (-c[0], c[1]))   # 挂得最久的先撤（主）；同龄期望低的先撤（次）
     freed = 0.0
-    for exp, placed, oi, st2, side, o in cands:
+    for age, exp, oi, st2, side, o in cands:
         if freed >= shortfall:
             break
         m = float(o.get("margin") or 0)
-        why = (f"额度抢占：{inst} 新区间信号期望 {best_e_new:+.2f}R 更优，撤本单"
-               f"（期望 {exp:+.2f}R，已挂 {int((now - placed) / 60)} 分钟）腾额度")
+        # 埋点（#5）：每对新旧候选记期望差 / 挂单时长 / 保证金（撤挂成本），供后续用真实数据把门槛调准
+        log(f"[{inst}] [区间] 额度抢占候选：撤 {oi} {_SIDE_CN.get(side, side)}档"
+            f"（期望 {exp:+.2f}R、已挂 {int(age / 60)} 分钟、保证金 {m:.2f}）"
+            f"给本标的新信号（期望 {('%+.2f' % best_e_new) if best_e_new is not None else '?'}R）腾额度")
+        why = f"额度抢占：{inst} 新区间信号更优/更新，撤挂得久的旧单（期望 {exp:+.2f}R、已挂 {int(age / 60)} 分钟）腾额度"
         if _drop_range_order(oi, st2, side, o, why, now):   # 撤交易所 + 查成交认领 + 同步 state（撤前成交了就认领、不计入腾出）
             freed += m
             if not (st2.get("orders") or st2.get("filled")):
                 state.pop(oi, None)
     if freed > 0:
-        log(f"[{inst}] [区间] 额度抢占：撤掉别的标的共 {freed:.2f} 保证金的低期望旧区间单，给本标的新信号腾额度")
+        log(f"[{inst}] [区间] 额度抢占：撤掉别的标的共 {freed:.2f} 保证金的旧区间单（挂得久为主、期望护栏），腾额度")
     return freed
 
 

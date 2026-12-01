@@ -1,8 +1,8 @@
 {
- "tag": "v2026.12.01-r3.25",
- "set_at": "2026-12-01",
+ "tag": "v2026.12.02-r3.26",
+ "set_at": "2026-12-02",
  "set_by": "claude",
  "approved_by": "user",
- "approved_message": "批准 r3.25",
- "reason": "r3.25 额度抢占（撤旧换新）：更优的新区间信号被『额度不够』挡住时，撤掉别的标的上挂着没成交、期望更低(高≥QUOTA_PREEMPT_MIN_EXP_GAP=0.3R 才换)、挂够久(≥QUOTA_PREEMPT_MIN_AGE_MIN=10 分钟，避 churn/竞态)、且记录了期望(exp)的旧区间单腾额度；期望最低最久先撤、腾够就停。只动区间单 vs 区间单(reserved 大头；顺势触发单本版不碰)、判定剩余额度不减已成交仓(保守，只在挂单本身占满才动)；走现成 _drop_range_order(撤交易所+查成交认领+同步 state)。数据依据=12-01 auto_trade.log 11:57 总额度 462/已成交仅 6.47/挂单预留 455 几乎占满→TRUMP/AVAX/ZEC 更优新信号被『额度不够』挡掉当天 13 次(用户 12-01 选『①先不加、等额度 binding 再做』的待办现已触发)。回滚=QUOTA_PREEMPT_ENABLED=False 或部署目标回 r3.24.2。新增 tests/test_r325_quota_preempt.py 8 用例，CONFIG_VERSION→2026-12-01-r3.25，Pyodide 455 passed。"
+ "approved_message": "批准 r3.26",
+ "reason": "r3.26 GPT 执行层审查修复 5 项（对 c13034c/r3.25 的执行层代码审查，逐条对真实代码核过全部属实）：①杠杆命令硬失败也停、不下主单（bridge 市价/轮询循环，原判据 `i==0 and ok_run and not leverage_ok` 只拦'命令成功但回读不符'，命令本身失败 ok_run=False 时短路跳过、继续下了主单、仓位按账户现有杠杆执行）；②撤单补'待终态确认'（_drop_range_order 新增 _order_state 查 OKX 状态，撤单受理后订单仍 live/部分成交时不删记录不释放预留，conftest 加默认桩保证本机/VM 测试不触外）；③回踩单先确认突破再等回踩入场（计划带 breakout_px+pullback，轮询层回踩单先确认价格穿过突破位、再等回踩到 entry 才入场；原 live>=entry 在上行到回踩价就触发、与 r3.22'没回踩就不成交'本意相反）；④runner 单给末段留尾仓 RUNNER_TAIL_FRAC=1/3（原 split_tps 全仓分两 TP、两段成交后 protect_profits 的 ATR 跟踪 done>=2 无仓可跟、r3.18'让利润跑'从未真生效；止损仍覆盖全仓）；⑤修 r3.25 抢占门槛（原'新单期望比旧单高≥0.30R'数学不可达——区间单 TP1 在中线、毛期望峰值仅~0.25R、差永不达 0.30R=死功能，且原测试用引擎造不出的 0.50R=假绿）改'挂得久为主(≥QUOTA_PREEMPT_MIN_AGE_MIN 分钟)+期望护栏(QUOTA_PREEMPT_MIN_EXP_GAP=0 旧单明显更优才保护)+埋点(记每对新旧候选的期望差/挂单时长/保证金)'。范围：#2/#3/#5 抢占只区间单，顺势触发单本版不碰。开关/回滚：#1 纯安全无副作用；#4 RUNNER_TAIL_FRAC=0 关；#5 QUOTA_PREEMPT_ENABLED=False 关；#2/#3 随版本回 r3.25(=c13034c) 或部署目标整体回退。CONFIG_VERSION→2026-12-02-r3.26，新增 tests/test_r326_exec_fixes.py 9 用例 + 重写 tests/test_r325_quota_preempt.py 9 用例，Pyodide 465 passed。"
 }

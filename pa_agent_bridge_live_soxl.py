@@ -526,16 +526,26 @@ def place_tp_legs(inst_id: str, pos_side: str, levels, tick_sz: float = 0.0,
     return True, "、".join(done)
 
 
+RUNNER_TAIL_FRAC = 1.0 / 3.0   # r3.26（#4）：强趋势 runner 单给末段留的尾仓比例（约 1/3，r3.18 的"让利润跑"那一段）
+
 def place_protection(inst_id: str, pos_side: str, sz: float, sl: float,
                      tp1: float, tp2, lot_sz: float, execute: bool, tick_sz: float = 0.0,
-                     tp3=None, stages=None):
+                     tp3=None, stages=None, runner_tail_frac: float = 0.0):
     """挂保护单（r2.4）：先挂止损条件单（市价），再挂止盈腿（限价挂单，挂不上的腿退回条件单）。
     r3.2：止损按 stages 分段（碰价就平，各段平分张数、结构止损 sl 拿余数），止盈按 TP1 / TP2 / TP3 分段。
+    r3.26（#4）：runner 单（上游 tp3=None、末段交给 protect_profits 的 ATR 跟踪）传 runner_tail_frac>0 时，
+    先从仓位里扣出尾仓、只把剩余张数分给 tp1/tp2——否则 split_tps 把全仓分给两个 TP，两段成交后仓位=0、
+    done>=2 的 ATR 跟踪无仓可跟，r3.18"让利润跑"从未真正生效。止损始终按全仓挂，尾仓不裸奔。
     返回 (ok, method)。dry-run 时只打印。
     注意：OCO + --tpLevel 在 OKX 服务端报 51000（tpTriggerPx error），
     conditional + tpLevel 会静默丢弃止盈腿（tpTriggerPx 为空，只剩止损），所以止损、止盈分开挂。"""
-    levels = split_tps(sz, [tp1, tp2, tp3], lot_sz)
-    legs = sl_legs(sl, stages, round(sum(s for _, s in levels), 8), lot_sz)
+    tp_sz = sz
+    if runner_tail_frac and runner_tail_frac > 0 and tp3 is None:
+        tail = floor_lot(sz * runner_tail_frac, lot_sz)
+        if 0 < tail < sz:
+            tp_sz = round(sz - tail, 8)   # 尾仓不挂固定 TP，留给 protect_profits 按峰值回撤 ATR 跟踪
+    levels = split_tps(tp_sz, [tp1, tp2, tp3], lot_sz)
+    legs = sl_legs(sl, stages, sz, lot_sz)   # r3.26（#4）：止损覆盖全仓（含尾仓），不随 TP 减少而漏保护
     sl_cmds = [build_sl_algo_cmd(inst_id, pos_side, px, s) for px, s in legs]
     for c in sl_cmds:
         print("保护单（止损，条件单市价）：", " ".join(c), flush=True)
@@ -998,12 +1008,13 @@ def main():
         # 主单若是限价单未成交，绝不挂保护单，否则可能在没有仓位的情况下挂出反向单
         for i, c in enumerate(cmds):
             ok_run = run_cmd(c)
-            if i == 0 and ok_run and not leverage_ok(args.inst_id, detail["posSide"], detail["lever"]):
-                ok_run = False   # r3.2 审查修正：设杠杆后核对
-                # 2026-11-28 复查 M4：杠杆设置失败不能静默忽略，否则主单按
-                # 账户现有杠杆执行，实际保证金会被放大（计划 15x、实际 3x 时
-                # 40 USDT 的单实际占用 200 USDT）。设不上杠杆就不下单。
-                print("杠杆设置失败，停止，不下主单。", flush=True)
+            if i == 0 and (not ok_run or not leverage_ok(args.inst_id, detail["posSide"], detail["lever"])):
+                # 2026-11-28 复查 M4：杠杆设置失败不能静默忽略，否则主单按账户现有杠杆执行，实际保证金会被
+                # 放大（计划 15x、实际 3x 时 40 USDT 的单实际占用 200 USDT）。设不上杠杆就不下单。
+                # r3.26（GPT 执行审查 #1）：原判据是 `ok_run and not leverage_ok`，只拦「命令成功但回读不符」；
+                # 设杠杆命令本身失败（ok_run=False）时短路跳过、循环继续下了主单。这里改成「命令失败 或 回读不符」
+                # 都停——所有入场路径共用此检查，设杠杆失败/超时/回读失败/回读不符时主单调用次数必须为零。
+                print("杠杆设置失败（命令失败或回读不符），停止，不下主单。", flush=True)
                 return 0
             if i == 1:  # 主单刚下完
                 if not ok_run:
@@ -1034,7 +1045,8 @@ def main():
             args.inst_id, detail["posSide"], detail["sz"],
             detail["stop_loss_price"], detail["take_profit_price"],
             detail.get("take_profit_price_2"), args.lot_sz, execute=True,
-            tick_sz=args.tick_sz, tp3=detail.get("take_profit_price_3"), stages=detail.get("stop_stages"))
+            tick_sz=args.tick_sz, tp3=detail.get("take_profit_price_3"), stages=detail.get("stop_stages"),
+            runner_tail_frac=(RUNNER_TAIL_FRAC if detail.get("runner") else 0.0))
         if ok_prot or method == "tp-incomplete":
             # r3.2 审查修正：止损复查通过就写记录（止盈没挂全由防护下轮补）；不写的话防护看到腿都在会一直跳过，
             # 这笔仓就永远不保本、TP1 之后还会被时间止损平掉
@@ -1048,7 +1060,8 @@ def main():
                          detail["stop_loss_price"], detail["take_profit_price"],
                          detail.get("take_profit_price_2"), args.lot_sz,
                          execute=False, tick_sz=args.tick_sz, tp3=detail.get("take_profit_price_3"),
-                         stages=detail.get("stop_stages"))
+                         stages=detail.get("stop_stages"),
+                         runner_tail_frac=(RUNNER_TAIL_FRAC if detail.get("runner") else 0.0))
         print("dry-run：未下单。确认无误后加 --execute --confirm-live 再跑。", flush=True)
     return 0
 
