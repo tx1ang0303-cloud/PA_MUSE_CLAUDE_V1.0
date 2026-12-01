@@ -528,6 +528,19 @@ def place_tp_legs(inst_id: str, pos_side: str, levels, tick_sz: float = 0.0,
 
 RUNNER_TAIL_FRAC = 1.0 / 3.0   # r3.26（#4）：强趋势 runner 单给末段留的尾仓比例（约 1/3，r3.18 的"让利润跑"那一段）
 
+
+def runner_tail_lots(base_sz: float, lot_sz: float, runner) -> float:
+    """r3.26.1（#4）：runner 单从（原始开仓）张数里留给末段 ATR 跟踪的尾仓张数；非 runner 或留不出整手返回 0。
+    base_sz 用 state 记录里的开仓张数（只增不减），不随持仓缩小重算，保证尾仓是固定一块、每轮对账一致。
+    trade_guard 的 attach_missing_oco / reconcile 和这里 place_protection 共用它，三处 TP 定量口径一致。"""
+    if not runner:
+        return 0.0
+    try:
+        t = floor_lot(float(base_sz) * RUNNER_TAIL_FRAC, lot_sz)
+    except (TypeError, ValueError):
+        return 0.0
+    return t if 0 < t < float(base_sz) else 0.0
+
 def place_protection(inst_id: str, pos_side: str, sz: float, sl: float,
                      tp1: float, tp2, lot_sz: float, execute: bool, tick_sz: float = 0.0,
                      tp3=None, stages=None, runner_tail_frac: float = 0.0):
@@ -690,6 +703,8 @@ def build_commands(dec: dict, inst_id: str, long_margin: float,
                   "entry_price": eff_entry, "stop_loss_price": sl,
                   "take_profit_price": tp, "take_profit_price_2": tp2,
                   "take_profit_price_3": tp3 if tp2 else None, "stop_stages": stages,
+                  # r3.26.1（#4）：runner 端到端穿进 detail → record_protection/record_plan 存进 state → 对账/跟踪认得
+                  "runner": bool(dec.get("runner")), "runner_atr": dec.get("runner_atr"),
                   "trade_confidence": dec.get("trade_confidence")}
 
 
