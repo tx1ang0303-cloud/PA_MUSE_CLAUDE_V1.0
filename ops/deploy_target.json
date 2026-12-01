@@ -1,8 +1,8 @@
 {
- "tag": "v2026.12.01-r3.24.2",
+ "tag": "v2026.12.01-r3.25",
  "set_at": "2026-12-01",
  "set_by": "claude",
  "approved_by": "user",
- "approved_message": "批准 r3.24.2（用户）",
- "reason": "r3.24.2 只读工具改动、交易逻辑不变：export_history 加 --insts CLI(逗号分隔标的,不给则用静态池 POOL_STOCKS+POOL_CRYPTO)——export_history() 本就支持 insts=,暴露成 CLI 以便拉动态筛进来、不在静态池的失血山寨 ZEC/ENA/UNI 等历史,供「高波动标的只做区间不做顺势」选标思路调整的 A/B 回测验证(核心池回测测不了这些标的,它们不在数据里)。新增 tests/test_export_history.py(2用例:给insts只拉指定标的不读池/不给退回静态池),CONFIG_VERSION→r3.24.2,Pyodide 447 passed。"
+ "approved_message": "批准 r3.25",
+ "reason": "r3.25 额度抢占（撤旧换新）：更优的新区间信号被『额度不够』挡住时，撤掉别的标的上挂着没成交、期望更低(高≥QUOTA_PREEMPT_MIN_EXP_GAP=0.3R 才换)、挂够久(≥QUOTA_PREEMPT_MIN_AGE_MIN=10 分钟，避 churn/竞态)、且记录了期望(exp)的旧区间单腾额度；期望最低最久先撤、腾够就停。只动区间单 vs 区间单(reserved 大头；顺势触发单本版不碰)、判定剩余额度不减已成交仓(保守，只在挂单本身占满才动)；走现成 _drop_range_order(撤交易所+查成交认领+同步 state)。数据依据=12-01 auto_trade.log 11:57 总额度 462/已成交仅 6.47/挂单预留 455 几乎占满→TRUMP/AVAX/ZEC 更优新信号被『额度不够』挡掉当天 13 次(用户 12-01 选『①先不加、等额度 binding 再做』的待办现已触发)。回滚=QUOTA_PREEMPT_ENABLED=False 或部署目标回 r3.24.2。新增 tests/test_r325_quota_preempt.py 8 用例，CONFIG_VERSION→2026-12-01-r3.25，Pyodide 455 passed。"
 }
