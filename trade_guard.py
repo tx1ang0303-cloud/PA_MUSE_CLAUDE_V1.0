@@ -836,8 +836,11 @@ def reconcile_algos(inst_id: str, log, lot_sz: float | None = None):
                 log(f"[{inst_id}] 撤掉系统上一笔仓留在你新手动{side}仓上的保护单 {a.get('algoId')}"
                     + ("" if ok else f"：失败 {out[-120:]}"))
             continue
-        if side not in positions and not _ours_algo(a, inst_id, side):
-            continue   # r3.0：用户自己挂的算法单（没有对应仓位）也不碰
+        if side not in positions and not is_system_order(a):
+            # P1-5（r3.24 审计）：无持仓方向的孤儿算法单，只认 CLI tag（确系系统下的）才往下撤；仅靠止损价巧合匹配
+            # 残留计划（原 _ours_algo 的 _matches_recorded_sl 分支）不足以判系统所有权——用户手动止损价若恰好与 6h 内
+            # 残留计划相差 ≤0.05% 会被误撤，违反"绝不碰手动单"。宁可留下无害的游离系统止损（无持仓不会成交）。
+            continue
         if side not in positions:
             # 2026-11-28 06:15 修复：algo cancel 必须用 --instId 旗标，
             # 位置参数会被忽略，OKX 报 50014，导致平仓后 TP1/TP2 孤儿单撤不掉。
@@ -871,6 +874,23 @@ def reconcile_algos(inst_id: str, log, lot_sz: float | None = None):
         if algos_now is None:
             log(f"[{inst_id}] 查算法单失败，跳过止损张数跟随。")
             return
+        # P1-1（r3.24 审计）：已保本 / 锁利的方向，先撤掉比记录止损更松（更靠亏损侧）的残留止损段——否则 protect 撤段
+        # 失败留下的旧亏损段会被下面的 _resize_sl_legs 当"结构止损"分走大部分持仓、把保本放松回亏损价。
+        _rec_be = (load_state().get("positions") or {}).get(f"{inst_id}|{side}") or {}
+        be_sl = _f(_rec_be.get("sl")) if (_rec_be.get("breakeven") or _rec_be.get("locked")) else None
+        if be_sl is not None:
+            long = side == "long"
+            stale = [a for a in _our_sls(algos_now, inst_id, side) if _f(a.get("slTriggerPx")) is not None
+                     and ((_f(a.get("slTriggerPx")) < be_sl - 1e-9) if long else (_f(a.get("slTriggerPx")) > be_sl + 1e-9))]
+            for a in stale:
+                ok, out = _okx("swap", "algo", "cancel", "--instId", inst_id, "--algoId", str(a.get("algoId")))
+                log(f"[{inst_id}] {side} 已保本，撤掉更松的残留止损段 {a.get('algoId')} @ {a.get('slTriggerPx')}"
+                    + ("" if ok else f"：失败 {out[-120:]}"))
+            if stale:
+                algos_now = active_algos(inst_id)
+                if algos_now is None:
+                    log(f"[{inst_id}] 查算法单失败，跳过止损张数跟随。")
+                    return
         # r3.2：止损可能分了几段（碰价就平）——几段合起来等于持仓：内段各一份、结构止损拿余数；
         # 只有一张时跟随全部持仓（原来的做法）
         _resize_sl_legs(inst_id, side, p["pos"], lot_sz, _our_sls(algos_now, inst_id, side), log)
@@ -1180,9 +1200,11 @@ def protect_profits(inst_id: str, log, tick_sz: float | None = None):
             all_gone = all_gone and ok_x
             log(f"[{inst_id}] {what}后撤掉其余止损段 {x.get('algoId')} @ {x.get('slTriggerPx')}"
                 + ("" if ok_x else f"：失败 {out_x[-120:]}"))
-        if not all_gone:   # r3.2 审查修正：其余段没撤干净不记，下一轮再撤（否则对账会把持仓又平分到旧段上）
-            log(f"[{inst_id}] {what}：其余止损段没撤干净，下一轮再撤。")
-            continue
+        if not all_gone:
+            # P1-1（r3.24 审计）：其余（更松）止损段没撤干净，不再 continue 跳过记录——目标段已 amend 成保本价 + 全仓，
+            # 这笔已在保本，必须记下 breakeven；下一轮由 reconcile_algos 的"撤掉比记录止损更松的残留段"收尾（原来不记会被
+            # _resize_sl_legs 把持仓重分回旧亏损段、保本被放松）。
+            log(f"[{inst_id}] {what}：其余止损段没撤干净，已记保本，下一轮由对账撤掉更松的残留段。")
         rec["sl"] = target
         rec["stages"] = []
         rec["breakeven"] = True
@@ -1261,6 +1283,7 @@ def _closed_owner(row: dict, state: dict) -> str:
         if c and _f(x.get("cTime")) and abs(_f(x.get("cTime")) - c) <= 5000 and                 (x.get("inst", inst) == inst and x.get("side", side) == side):
             return "system"
     fills = _recent_fills(inst)
+    truncated = bool(fills) and len(fills) >= 100   # P0-2：CLI fills 每标的最多 100 条，到顶说明开仓成交可能被挤出去（不可靠）
     if fills:
         open_side = "buy" if side == "long" else "sell"
         u = _f(row.get("uTime")) or float("inf")
@@ -1272,14 +1295,17 @@ def _closed_owner(row: dict, state: dict) -> str:
             return "manual"
     prot = (state.get("positions") or {}).get(key) or {}
     if c and _f(prot.get("ctime")) and abs(_f(prot.get("ctime")) - c) <= 5000:
-        return "system"   # 系统的保护记录（防护按系统仓管过这笔）
+        return "system"   # 系统的保护记录（防护按系统仓管过这笔）——按开仓时间精确对上，可靠
+    # P0-2（r3.24 审计）：价格邻近残留计划的回退不看杠杆，会把手动 50x SOXL 的爆仓误判成系统单（污染熔断 / 动态额度）。
+    # 成交记录被 100 条上限截断时（手动单多、开仓成交被挤出），这个回退最不可信 → 保守判 manual，不让手动仓污染系统风控。
     op = _f(row.get("openAvgPx"))
-    for pv in (state.get("plans") or {}).values():
-        e = _f((pv or {}).get("entry")) if isinstance(pv, dict) else None
-        if isinstance(pv, dict) and pv.get("instId") == inst and pv.get("posSide") == side and e and op \
-                and abs(e - op) / op <= 0.005:
-            return "system"   # 对得上系统的下单计划
-    return "manual"   # 都对不上：按手动单算（r3.4.2，原来按系统算，手动单多时会把用户的亏损算进熔断）
+    if not truncated:
+        for pv in (state.get("plans") or {}).values():
+            e = _f((pv or {}).get("entry")) if isinstance(pv, dict) else None
+            if isinstance(pv, dict) and pv.get("instId") == inst and pv.get("posSide") == side and e and op \
+                    and abs(e - op) / op <= 0.005:
+                return "system"   # 对得上系统的下单计划（成交记录没截断时才信）
+    return "manual"   # 都对不上 / 成交记录已截断：按手动单算（不把用户的盈亏算进熔断与动态额度）
 
 
 # ── 手动仓兜底止损（r3.3，用户 2026-11-30“我自己操作会存在保护来不及挂的情况”“多空双爆”，选“只防爆仓”）──────────

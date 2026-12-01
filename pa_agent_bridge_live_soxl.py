@@ -573,6 +573,12 @@ def place_protection(inst_id: str, pos_side: str, sz: float, sl: float,
     if not any(parse_float(e.get("slTriggerPx")) for e in alg):
         print("保护单复查：止损腿不在，视为挂单失败。", flush=True)
         return False, "verify-failed"
+    # P2-1（r3.24 审计，防御性）：不只看"有没有止损腿"，还核对已挂止损张数合计 >= 持仓张数——某段静默挂失败
+    # （含上面补挂 miss 也失败）会留部分裸仓，原来只判存在性，裸露张数在反向行情里无止损一路亏。容差半个 lot。
+    covered = round(sum(parse_float(e.get("sz")) or 0 for e in alg if parse_float(e.get("slTriggerPx"))), 8)
+    if sz and covered + ((lot_sz or 0) * 0.5 + 1e-9) < sz:
+        print(f"保护单复查：止损覆盖 {covered} 张 < 持仓 {sz} 张（有裸露张数），视为未完成，防护下轮补挂。", flush=True)
+        return False, "verify-undercovered"
     if not ok_tp:
         print(f"保护单复查：止损已挂，止盈未完成（{how}），防护下轮补挂。", flush=True)
         return False, "tp-incomplete"

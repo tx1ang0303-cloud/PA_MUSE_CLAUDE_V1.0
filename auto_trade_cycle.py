@@ -102,7 +102,7 @@ MIN_RISK_PCT = 0.003
 # 2026-11-29 审查新增的开关与记录：
 ALLOW_HEDGE = False  # False：已有反向仓位时 Tier 2a/2b 不开对冲仓，直接跳过（Tier 1 仍是先平反向仓再开）
 TIER2B_MODE = "shadow"  # "shadow" 只记录本来会下的单、不下单；回放验证期望为正后再改 "live"
-CONFIG_VERSION = "2026-12-01-r3.23.1"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计（r3.23.1：trade_journal 记 setup/range_tier，A3 前置——成交可按 setup 归因回算胜率；r3.23：真·两档区间入场）
+CONFIG_VERSION = "2026-12-01-r3.24"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计（r3.24：对抗式深度审计修复 9 项——P0-1 突破质量+量闸、P0-2 成交截断时归因保守判手动、P1-1 保本必记+对账撤更松残段、P1-2/3 区间弱趋势不 fade 逆势腿、P1-4 检测失败不解除手动占用、P1-5 孤儿单只认 CLI tag、P2-1 止损覆盖张数校验、P2-3 SELECTION_FILE 走 env、P2-4 回踩需有空间；r3.23.1：trade_journal 记 setup/range_tier）
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 TIER2B_SHADOW_LOG = BASE / "tier2b_shadow.jsonl"  # Tier 2b 影子单记录
 
@@ -332,7 +332,7 @@ def _apply_universe(cache):
 def _active(pool):
     """这一轮能开新仓的标的（r3.8：候选池里被挑掉的只防护、不开新仓）。"""
     return [s for s in pool if s.get("active", True)]
-SELECTION_FILE = BASE / "selection.json"
+SELECTION_FILE = Path(os.environ.get("PA_SELECTION_FILE") or (BASE / "selection.json"))   # P2-3（r3.24 审计）：可由 env 覆盖到临时目录，避免美股时段手动跑 test_us_session.py 改写线上当日选标缓存（与 INSTRUMENTS_FILE/QUOTA_FILE 一致）
 MAX_SLOTS = 5  # r3.8：3 → 5（用户 2026-11-30“币和票都可以放到5个吧”；2026-11-29 01:05 定的 3 个，原 2 个）
 # 相关组（2026-11-29 审查）：同组标的走势高度相关，选标时每组先只取 1 个（r3.8：不够名额再按振幅补同组的），
 # 同一时间同组只做一个（_correlated_busy）。SOXL/TQQQ/NVDA/QQQ 等半导体与纳指、大盘指数一组，大型科技股一组，
@@ -1789,8 +1789,12 @@ def manual_busy_insts(now=None):
         seen = {}
     active = set()
     system_sides = set()   # 系统仓所在的方向：上面的止损止盈算系统的（附带止损不一定带 tag）
+    detect_ok = True       # P1-4（r3.24 审计）：本轮账户枚举是否成功——失败就不据此解除手动占用（否则持仓查询连续失败会悄悄解锁、系统与用户手动仓在同标的对打）
     try:
-        for e in _manual_rows(okx_json("account", "positions")) or []:
+        pos_rows = _manual_rows(okx_json("account", "positions"))
+        if pos_rows is None:
+            detect_ok = False   # 持仓查询失败（关键）：这一轮判不准手动仓，不解除占用
+        for e in pos_rows or []:
             inst = e.get("instId")
             if inst in pool and float(e.get("pos") or 0) > 0:
                 q = {"posSide": e.get("posSide"), "pos": float(e.get("pos") or 0),
@@ -1811,14 +1815,16 @@ def manual_busy_insts(now=None):
                 if inst in pool and not ours_side and not trade_guard._ours_algo(a, inst, a.get("posSide")):
                     active.add(inst)
     except Exception as e:
-        log(f"[手动] 判断用户手动操作出错：{e}（本轮按上次记下的时间算）")
+        detect_ok = False
+        log(f"[手动] 判断用户手动操作出错：{e}（本轮按上次记下的时间算，且不解除手动占用）")
     for inst in sorted(active):
         if inst not in seen:
             log(f"[{inst}] [手动] 用户在手动操作这个标的，系统暂停这个标的（不开新单、撤掉系统挂着的入场单）")
         seen[inst] = round(now, 1)
-    for inst in [k for k, t in seen.items() if now - float(t or 0) >= MANUAL_COOLDOWN_MIN * 60]:
-        log(f"[{inst}] [手动] 用户 {MANUAL_COOLDOWN_MIN} 分钟没在这个标的手动操作了，系统恢复交易")
-        seen.pop(inst, None)
+    if detect_ok:   # P1-4：只有本轮成功枚举过账户才允许冷却到期解锁；查询失败时保留全部手动占用（宁可多暂停、不误解锁）
+        for inst in [k for k, t in seen.items() if now - float(t or 0) >= MANUAL_COOLDOWN_MIN * 60]:
+            log(f"[{inst}] [手动] 用户 {MANUAL_COOLDOWN_MIN} 分钟没在这个标的手动操作了，系统恢复交易")
+            seen.pop(inst, None)
     try:
         MANUAL_BUSY_FILE.write_text(json.dumps(seen, ensure_ascii=False, indent=1), encoding="utf-8")
     except Exception as e:

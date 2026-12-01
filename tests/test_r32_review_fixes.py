@@ -100,7 +100,9 @@ def test_breakeven_price_is_on_tick_and_needs_all_extra_legs_cancelled(monkeypat
     tg.protect_profits(INST, lambda m: None, 0.01)
     amend = [c for c in ex.calls if c[:3] == ("swap", "algo", "amend") and "--newSlTriggerPx" in c][0]
     assert amend[amend.index("--newSlTriggerPx") + 1] == "100.27"                   # 按 tick 取整（多单往上；r3.11 保本价加手续费 0.1%）
-    assert not tg.load_state()["positions"][f"{INST}|long"].get("breakeven")         # 没撤干净：不记保本，下轮再撤
+    # P1-1（r3.24 审计）：目标段已 amend 成保本价+全仓 → 这笔已在保本，即使其余段没撤干净也必须记 breakeven；残留的更松段
+    # 由下一轮 reconcile_algos 撤掉（原来不记会被 _resize_sl_legs 把持仓重分回旧亏损段、保本被放松）。
+    assert tg.load_state()["positions"][f"{INST}|long"].get("breakeven") is True
 
 
 def test_tp_fill_tolerance_allows_slippage(tg):  # noqa: F811

@@ -125,6 +125,7 @@ RUNNER_MIN_VOLUME_RATIO = 1.2
 # 「信号棒极值 ± 1 跳」改成「突破后回踩到信号棒内 PULLBACK_ENTRY_FRAC 深度」——吃更好的价、止损更近、没回踩就不成交
 # （避免追高）。强趋势单（is_runner：§2.4 强 AIL + 放量）不回踩，照旧在突破点追（r3.18 让它吃大行情，等回踩会踏空）。
 PULLBACK_ENTRY_FRAC = 0.33   # 约信号棒 1/3（用小数字面量，参数锁的 ast.literal_eval 读得了；取整后差别可忽略）
+BREAKOUT_MIN_VOLUME_RATIO = 1.0   # P0-1（r3.24 审计）：非试仓确认/提前突破单的信号棒量比下限；量比低于此的弱突破不追（breakout_quality 一并把关 failed/wick_probe）
 
 
 def stop_stages(long: bool, entry: float, stop: float, atr, structure=(), tick: float = 0.0,
@@ -339,17 +340,30 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
         # r3.22（用户“非强趋势单做突破回踩”）：只有均衡档的二次入场投机单回踩进（追高最吃亏的那批）；强趋势（is_runner）
         # 在突破点追（r3.18 让它吃大行情、等回踩会踏空），保守档本就是最严格的趋势确认单、也直接追（不削弱它）。
         pullback = bool(stance == "均衡" and not is_runner and not trial)
-        sb_h, sb_l = float(signal_bar.high), float(signal_bar.low)
+        # P0-1（r3.24 审计）：非试仓突破单加"突破质量 + 量"闸——假/弱突破（breakout_quality=failed/wick_probe）或
+        # 信号棒量比低于下限不追（breakout_quality 由 market_features 算好，原来只喂 LLM、规则引擎零引用）。正是
+        # ZEC 那类"追弱突破被回撤"的系统失血点。getattr 兜测试里不带该字段的 SimpleNamespace feats（默认 none 放行）。
+        if not trial:
+            bq = getattr(feats, "breakout_quality", "none")
+            if bq in ("failed", "wick_probe"):
+                return done("wait", f"突破质量不合格（{bq}，假/弱突破），不追", setup=tag)
+            if vr_runner is not None and vr_runner < BREAKOUT_MIN_VOLUME_RATIO:
+                return done("wait", f"突破信号棒量比 {vr_runner:.2f} < {BREAKOUT_MIN_VOLUME_RATIO:g}，量不足不追", setup=tag)
+        sb_h, sb_l, sb_c = float(signal_bar.high), float(signal_bar.low), float(signal_bar.close)
         if long:
             brk = sb_h + tick
-            entry = round_to_tick(brk - PULLBACK_ENTRY_FRAC * (sb_h - sb_l) if pullback else brk, tick, up=not pullback)
+            pb = brk - PULLBACK_ENTRY_FRAC * (sb_h - sb_l)
+            use_pb = pullback and sb_c > pb   # P2-4（r3.24）：收盘在回踩位上方才有真回撤空间，否则退回突破点（强阳棒不假装回踩）
+            entry = round_to_tick(pb if use_pb else brk, tick, up=not use_pb)
             cands = sorted({min(b.low for b in leg_bars) - tick}
                            | ({feats.invalidation_long - tick} if feats.invalidation_long else set())
                            | {s - tick for s in feats.supports}, reverse=True)
             target = origin.high if origin else None
         else:
             brk = sb_l - tick
-            entry = round_to_tick(brk + PULLBACK_ENTRY_FRAC * (sb_h - sb_l) if pullback else brk, tick, up=pullback)
+            pb = brk + PULLBACK_ENTRY_FRAC * (sb_h - sb_l)
+            use_pb = pullback and sb_c < pb
+            entry = round_to_tick(pb if use_pb else brk, tick, up=use_pb)
             cands = sorted({max(b.high for b in leg_bars) + tick}
                            | ({feats.invalidation_short + tick} if feats.invalidation_short else set())
                            | {r + tick for r in feats.resistances})
@@ -681,6 +695,9 @@ def decide_range(frame: Any, tick: float | None = None) -> dict:
     note("2.4", f24.answer, f24.branch or "无")
     if f24.branch in ("AIL", "AIS") and ("强AIL" in rs or "强AIS" in rs):
         return done("wait", f"§2.4 强 {f24.branch}：在走趋势，不是区间，不做两头")
+    # P1-2/3（r3.24 审计）：§2.4 有（弱/中）AIL/AIS = 有趋势在推（强的上面已 wait），逆势腿别去 fade——
+    # 只保留顺 Always-In 方向那腿。纯震荡（§2.4 无分支，ai_dir=None）仍按 r3.21 弱偏向两头双吃。
+    ai_dir = "long" if f24.branch == "AIL" else "short" if f24.branch == "AIS" else None
     win = bars[:RANGE_LOOKBACK]
     hi = max(float(b.high) for b in win)
     lo = min(float(b.low) for b in win)
@@ -785,7 +802,18 @@ def decide_range(frame: Any, tick: float | None = None) -> dict:
     # 无偏向（|score| <= 1）的宽区间照旧两头都挂双吃、到对面边缘反手（干净震荡低买高卖利益最大）。双杀由连亏冷却兜。
     narrow = height < RANGE_TWO_SIDED_MIN_ATR * atr
     biased = abs(score) > RANGE_TWO_SIDED_MAX_BIAS
-    if len(plans) == 2 and (narrow or biased):
+    # P1-2/3（r3.24 审计）：§2.4 有弱/中 AIL/AIS 趋势时，逆势腿不 fade——只留顺 Always-In 方向那腿；顺势腿若已被
+    # 强推/放量过滤掉、只剩逆势腿，也撤掉不留。纯震荡（ai_dir=None）仍按 r3.21 弱偏向双吃 / 窄区间 / 强偏向单腿逻辑。
+    if ai_dir is not None and plans:
+        if ai_dir in plans:
+            if len(plans) == 2:
+                why.append(f"§2.4 {f24.branch} 弱趋势（非强），逆势腿不 fade，只挂{'多' if ai_dir == 'long' else '空'}单")
+                plans = {ai_dir: plans[ai_dir]}
+        else:   # 顺势腿被过滤、只剩逆势腿
+            drp = next(iter(plans))
+            why.append(f"§2.4 {f24.branch} 弱趋势，仅剩的{'多' if drp == 'long' else '空'}逆势腿不挂")
+            plans = {}
+    elif len(plans) == 2 and (narrow or biased):
         if score > 0:
             keep = "long"
         elif score < 0:
