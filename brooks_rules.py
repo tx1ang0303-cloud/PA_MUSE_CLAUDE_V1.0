@@ -414,6 +414,9 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
                 "entry_price": entry, "stop_loss_price": stop, "take_profit_price": tp1,
                 "take_profit_price_2": tp2, "take_profit_price_3": tp3, "stop_stages": stages,
                 "runner": is_runner, "runner_atr": round(runner_atr, 8) if runner_atr else None,
+                # r3.26（#3）：回踩单带上突破位和回踩标志——轮询层据此先确认突破、再等回踩入场（没回踩就不成交）；
+                # 非回踩单 entry 就是突破点，pullback=False、照旧突破方向触发。
+                "pullback": use_pb, "breakout_px": round_to_tick(brk, tick, up=long),
                 "estimated_win_rate": round(p * 100),
                 "trade_confidence": RULE_CONFIDENCE, "rr": round(rr, 3), "stop_pct": round(stop_pct, 5),
                 "expectancy_r": round(e, 3), "expectancy_model": "一张结构止损 + TP1（分段出场未计入）",
