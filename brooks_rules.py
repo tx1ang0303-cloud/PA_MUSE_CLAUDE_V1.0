@@ -453,7 +453,7 @@ RANGE_EDGE_ZONE = 0.25       # 离边缘不超过区间高度的 1/4 算“碰�
 RANGE_TOUCH_GAP = 3          # 两次碰边至少隔 3 根 K 线才算两次
 RANGE_MIN_HEIGHT_ATR = 2.0   # 区间高度至少 2 个 ATR（再窄就是噪音，不是区间）
 RANGE_TWO_SIDED_MIN_ATR = 3.0   # r3.16（用户 2026-12-01“窄区间退单边”）：高度 >= 3 个 ATR 才两头都挂；2–3 ATR 的窄区间插针易把两腿都扫掉，只挂占优的一边
-RANGE_TWO_SIDED_MAX_BIAS = 0    # r3.20（用户 2026-12-01“区间遇趋势、逆势腿被扫”）：方向偏向分 |score| > 此值就只挂顺势一腿（score=§2.3方向±1 + 成交量±1，非 0 即有倾向=趋势）；0 = 任何偏向都退单边，只有干净无偏向(score=0)的宽区间才两头挂。调大(如 1)让弱偏向仍两头挂
+RANGE_TWO_SIDED_MAX_BIAS = 1    # r3.21（用户“区间内多空双吃”）：|score| > 此值才只挂顺势一腿。score=§2.3方向±1 + 成交量±1，范围 -2..2；=1 → 弱偏向(|score|<=1)仍两头双吃(干净震荡低买高卖、利益最大)、只有强趋势(|score|=2，方向与成交量都偏同一边)才单腿。双杀另由「一腿止损→连亏冷却撤掉另一腿」防(register_range_setups)
 RANGE_ENTRY_INSET = 0.08     # r3.19（用户 2026-12-01“入场价不上不下”）：15%→8%，挂得更靠边、吃到更好的价（盈亏比随之提升）；代价是踏空概率略升，边缘档的取舍等成交率数据恢复后再定（真·两档作为后续大项目）。入场挂在边缘往里这么多处（不等极点也能成交）
 RANGE_STOP_BUFFER = 0.20     # 止损在边缘外 20% 处（区间的假突破常常刺出去一点再回来）
 RANGE_TF = "5m"
@@ -753,9 +753,9 @@ def decide_range(frame: Any, tick: float | None = None) -> dict:
     # 出来记进 side_pick 供分析，但不再据此丢边（不挂的一边由上面的强推/放量过滤决定）。
     vb = volume_balance(bars)
     score, bias_txt = range_side_bias(direction, vb)
-    # r3.16 窄区间退单边 + r3.20（用户 2026-12-01“区间遇趋势、逆势腿被扫”）偏向退单边：区间太窄（插针双杀）或有明显方向
-    # 偏向（range_side_bias score 非 0，即 §2.3 近端方向或成交量有倾向=趋势）时，只挂占优的那一腿、逆势腿不挂；只有
-    # 干净无偏向（score=0）的宽区间才两头都挂、到对面边缘反手。实盘里两侧区间在趋势行情被逆势腿双杀，这里从源头止住。
+    # r3.16 窄区间退单边 + r3.21（用户“区间内多空双吃”）偏向退单边：区间太窄（插针双杀）或强趋势（range_side_bias
+    # |score| > RANGE_TWO_SIDED_MAX_BIAS=1，即 §2.3 方向与成交量都偏同一边）时，只挂占优那一腿、逆势腿不挂；弱偏向 /
+    # 无偏向（|score| <= 1）的宽区间照旧两头都挂双吃、到对面边缘反手（干净震荡低买高卖利益最大）。双杀由连亏冷却兜。
     narrow = height < RANGE_TWO_SIDED_MIN_ATR * atr
     biased = abs(score) > RANGE_TWO_SIDED_MAX_BIAS
     if len(plans) == 2 and (narrow or biased):
