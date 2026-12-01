@@ -102,7 +102,7 @@ MIN_RISK_PCT = 0.003
 # 2026-11-29 审查新增的开关与记录：
 ALLOW_HEDGE = False  # False：已有反向仓位时 Tier 2a/2b 不开对冲仓，直接跳过（Tier 1 仍是先平反向仓再开）
 TIER2B_MODE = "shadow"  # "shadow" 只记录本来会下的单、不下单；回放验证期望为正后再改 "live"
-CONFIG_VERSION = "2026-12-01-r3.19"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计（r3.19：区间入场缩进 15%→8%，挂更靠边、盈亏比提升）
+CONFIG_VERSION = "2026-12-01-r3.20"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计（r3.20：区间有方向偏向时只挂顺势腿，止住趋势里逆势腿双杀）
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 TIER2B_SHADOW_LOG = BASE / "tier2b_shadow.jsonl"  # Tier 2b 影子单记录
 
