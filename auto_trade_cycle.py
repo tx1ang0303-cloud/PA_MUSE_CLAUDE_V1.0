@@ -102,7 +102,7 @@ MIN_RISK_PCT = 0.003
 # 2026-11-29 审查新增的开关与记录：
 ALLOW_HEDGE = False  # False：已有反向仓位时 Tier 2a/2b 不开对冲仓，直接跳过（Tier 1 仍是先平反向仓再开）
 TIER2B_MODE = "shadow"  # "shadow" 只记录本来会下的单、不下单；回放验证期望为正后再改 "live"
-CONFIG_VERSION = "2026-12-02-r3.26"  # 每次改参数或逻辑都更新（r3.26：GPT 执行层审查修复 5 项——①杠杆命令硬失败也停不下主单、②撤单补"待终态确认"再释放预留、③回踩单先确认突破再等回踩入场、④runner 单给末段留尾仓(r3.18 才真生效)、⑤r3.25 抢占门槛改"挂得久为主+期望护栏+埋点"(原 0.30R 数学不可达=死功能)；r3.25：额度抢占/撤旧换新——更优的新区间信号被"额度不够"挡住时，撤掉别的标的上期望更低、挂够久、记录了期望的旧区间单腾额度，三重保守闸，只动区间挂单；r3.24.2：只读工具改动、交易逻辑不变——export_history 加 --insts CLI，可拉动态筛进来的山寨 ZEC/ENA/UNI 等历史供"高波动→只做区间"选标调整回测验证；r3.24.1：P0-1 回测收敛去质量闸留量闸 + export_data 上传带 sha 修 422；r3.24：对抗式深度审计修复 9 项）
+CONFIG_VERSION = "2026-12-02-r3.26.1"  # 每次改参数或逻辑都更新（r3.26.1：GPT 复核 r3.26 发现两条修不彻底——#2 撤单先查状态、状态未知/仍live 都不释放预留(原先读成交量后再查状态、第二次查询失败会误释放)；#3 回踩单只走每轮检查、不挂交易所条件单(交易所条件单在回踩价就触发、绕过突破确认)；#4 尾仓因 detail 无 runner 字段+对账重分=当前空操作无害，拆 r3.26.2 单独做对。r3.26：GPT 执行层审查修复 5 项——①杠杆命令硬失败也停不下主单、②撤单补"待终态确认"再释放预留、③回踩单先确认突破再等回踩入场、④runner 单给末段留尾仓(r3.18 才真生效)、⑤r3.25 抢占门槛改"挂得久为主+期望护栏+埋点"(原 0.30R 数学不可达=死功能)；r3.25：额度抢占/撤旧换新——更优的新区间信号被"额度不够"挡住时，撤掉别的标的上期望更低、挂够久、记录了期望的旧区间单腾额度，三重保守闸，只动区间挂单；r3.24.2：只读工具改动、交易逻辑不变——export_history 加 --insts CLI，可拉动态筛进来的山寨 ZEC/ENA/UNI 等历史供"高波动→只做区间"选标调整回测验证；r3.24.1：P0-1 回测收敛去质量闸留量闸 + export_data 上传带 sha 修 422；r3.24：对抗式深度审计修复 9 项）
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 TIER2B_SHADOW_LOG = BASE / "tier2b_shadow.jsonl"  # Tier 2b 影子单记录
 
@@ -2070,7 +2070,12 @@ def register_rule_setups(results, now=None):
         }
         log(f"[{inst}] [规则] 登记待触发突破单：{prof['label']}-{tier} {res.get('setup')} "
             f"{plan.get('order_direction')} {plan.get('entry_price')}（{minutes} 分钟内有效）")
-        if RULES_USE_TRIGGER_ORDERS:
+        if st.get("pullback"):
+            # r3.26.1（GPT 复核 #3）：回踩单只走每轮检查，不挂交易所条件触发单——交易所条件单的 triggerPx 就是回踩价，
+            # 价格上行到回踩价就触发、做不到"先确认突破 breakout_px、再等回踩到 entry"；放交易所会绕过 r3.26 的突破确认
+            # （process_rule_triggers 里才有 broke→回踩的两段逻辑）。
+            log(f"[{inst}] [规则] 回踩单只走每轮检查（先确认突破 {st.get('breakout_px')}、再等回踩到 {st['entry']}；交易所条件单做不到）")
+        elif RULES_USE_TRIGGER_ORDERS:
             reserved = sum(float(v.get("margin") or 0) for v in pend.values() if v.get("algo_id")) \
                 + _range_reserved_margin()   # r3.0：区间系统还没成交的挂单也占额度
             try:
@@ -2855,15 +2860,18 @@ def _drop_range_order(inst, st, side, o, why, now):
     查不到就先留着下一轮对账再认。返回这一档是否已从记录里拿掉。"""
     if not _cancel_range_order(inst, o, why):
         return False   # 没撤成（可能刚好成交了）：留着，下一轮对账认领
-    fill = _order_fill(inst, o.get("ord_id"))
-    if fill is None:
-        o["gone_checks"] = int(o.get("gone_checks") or 0)
-        return False   # 撤掉了但查不到成交了多少：留着，下一轮对账（它已不在挂单里）
-    if _order_state(inst, o.get("ord_id")) in _ORDER_LIVE_STATES:
-        # r3.26（#2）：撤单"受理成功"≠终态——订单仍 live / 部分成交时还可能继续成交。终态未确认前不删记录、
-        # 不释放这张的预留（它仍留在 st["orders"] 里，_range_reserved_margin 照算），下一轮再确认。
+    oid = o.get("ord_id")
+    state = _order_state(inst, oid)
+    if state is None or state in _ORDER_LIVE_STATES:
+        # r3.26.1（GPT 复核 #2）：撤单"受理成功"≠终态。先查状态再结账——状态未知（查询失败）或仍 live / 部分成交，
+        # 都不删记录、不释放这张的预留（仍留在 st["orders"]、_range_reserved_margin 照算），下一轮再确认。
+        # 原 r3.26 先读成交量(0)、再查状态：第二次状态查询失败时会误当"没成交、已撤"释放全部预留（GPT 复现）。
         o["canceling"] = round(now, 1)
         return False
+    fill = _order_fill(inst, oid)   # 确认终态后才读成交量，只结清已成交部分
+    if fill is None:
+        o["gone_checks"] = int(o.get("gone_checks") or 0)
+        return False   # 终态但查不到成交量：留着，下一轮对账
     if fill > 0 and side not in st["filled"]:
         q = next((x for x in (positions(inst) or []) if x["posSide"] == side and x["pos"] > 0), None)
         side_fill, unknown = _orders_fill(inst, st["orders"].get(side) or [])   # 含这一档（已撤仍查得到成交）

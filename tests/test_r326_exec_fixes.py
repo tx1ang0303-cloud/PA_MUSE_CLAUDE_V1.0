@@ -87,6 +87,17 @@ def test_drop_removes_when_terminal(monkeypatch, rsb):
     assert not st["orders"].get("long")            # 已移除，释放预留
 
 
+def test_drop_keeps_order_when_state_unknown(monkeypatch, rsb):
+    # r3.26.1（GPT 复核 #2）：状态查询失败（None）时，不能当"已撤、没成交"释放预留——保守保留，下一轮再确认。
+    monkeypatch.setattr(cycle, "_cancel_range_order", lambda inst, o, why: True)
+    monkeypatch.setattr(cycle, "_order_fill", lambda inst, oid: 0.0)
+    monkeypatch.setattr(cycle, "_order_state", lambda inst, oid: None)             # 状态未知（第二次查询失败）
+    st = _range_st(_order())
+    dropped = cycle._drop_range_order("ZEC-USDT-SWAP", st, "long", st["orders"]["long"][0], "测试", 2000.0)
+    assert dropped is False
+    assert st["orders"]["long"] and st["orders"]["long"][0].get("canceling")   # 预留仍在
+
+
 # ============ ③ 回踩单先确认突破、再等回踩才入场 ============
 
 def _pb_trade(pullback=True, entry=70.3, brk=70.5):
@@ -141,6 +152,19 @@ def test_non_pullback_single_enters_on_breakout(monkeypatch, pb_setup):
     _live(monkeypatch, 70.5)   # 非回踩单 entry=突破点，刚触及即按突破方向触发（现价重算 RR=1.0 过线）
     cycle.process_rule_triggers(now=1100.0)
     assert pb_setup == ["SOL-USDT-SWAP"]
+
+
+def test_pullback_single_never_places_exchange_trigger(monkeypatch, rsb):
+    # r3.26.1（GPT 复核 #3）：即便交易所条件单开着且能挂上，回踩单也不挂交易所条件单（只走每轮检查），
+    # 否则交易所会在回踩价直接触发、绕过突破确认。非回踩单照旧挂交易所条件单。
+    monkeypatch.setattr(cycle, "RULES_USE_TRIGGER_ORDERS", True, raising=False)
+    placed = []
+    monkeypatch.setattr(cycle, "place_rule_trigger",
+                        lambda sym, st, reserved=0.0: placed.append(st.get("symbol")) or ("A1", 50.0))
+    pb = cycle.register_rule_setups([_pb_trade(pullback=True)], now=1000.0)["SOL-USDT-SWAP"]
+    assert placed == [] and pb["mode"] == "poll" and "algo_id" not in pb   # 回踩单不挂交易所条件单
+    np = cycle.register_rule_setups([_pb_trade(pullback=False, entry=70.5)], now=2000.0)["SOL-USDT-SWAP"]
+    assert placed == ["SOL"] and np["mode"] == "trigger"                   # 非回踩单照旧挂
 
 
 # ============ ④ runner 单给末段留尾仓（止损仍覆盖全仓） ============
