@@ -127,9 +127,11 @@ def main(argv=None) -> int:
     ap.add_argument("--upload", action="store_true")
     ap.add_argument("--repo", default="tx1ang0303-cloud/PA_MUSE_DATA")
     ap.add_argument("--credential", default="custom.github-data")
+    ap.add_argument("--insts", default="", help="只拉这些标的(逗号分隔,如 ZEC-USDT-SWAP,ENA-USDT-SWAP)；不给则用静态池 "
+                                                "POOL_STOCKS+POOL_CRYPTO。export_history() 本就支持 insts，这里暴露成 CLI 以便回测动态筛进来的标的")
     args = ap.parse_args(argv)
     out = export_history(args.base, args.out, args.days, tuple(b for b in args.bars.split(",") if b),
-                         base=args.base_url)
+                         base=args.base_url, insts=[s for s in args.insts.split(",") if s] or None)
     manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
     bad = [k for k, v in manifest["files"].items() if "error" in v]
     print(f"已导出：{out}（{len(manifest['files']) - len(bad)} 个文件成功，{len(bad)} 个失败）")
