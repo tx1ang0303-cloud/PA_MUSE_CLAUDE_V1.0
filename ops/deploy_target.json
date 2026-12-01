@@ -1,8 +1,8 @@
 {
- "tag": "v2026.12.01-r3.20.1",
+ "tag": "v2026.12.01-r3.21",
  "set_at": "2026-12-01",
  "set_by": "claude",
  "approved_by": "user",
- "approved_message": "r3.20 部署失败排查修复：测试隔离 RANGE_STATE_FILE/RULES_PENDING_FILE，让 r3.20 偏向退单边能通过 VM 部署测试上线",
- "reason": "r3.20.1 修 r3.20 部署失败：VM 原生 pytest 的 test_register_expiry 读到实盘 range_state.json 的 TQQQ 区间单、相关组误拦 SOXL 而失败回滚。根因 auto_trade_cycle.BASE 写死、RANGE_STATE_FILE/RULES_PENDING_FILE 是导入时算死的真实路径（r3.13 同类 bug，r3.13.1 只修了 trade_guard 半边）。conftest 加 autouse 夹具把这两个文件重定向到临时目录隔离，并每测清 SYSTEM_POS_INSTS。只改测试、r3.20 偏向退单边逻辑不变。已在 Pyodide 往真实路径塞 TQQQ 反证（撤隔离必败、加隔离即过），Pyodide 423 passed。"
+ "approved_message": "区间内多空双吃（用户「区间有方向偏向时只挂顺势那一腿也不是利益最大化吧？在波动内多空双吃？」，选「默认双吃+防双杀」）",
+ "reason": "r3.21：RANGE_TWO_SIDED_MAX_BIAS 0→1，把 r3.20「有任何偏向就单腿」放宽成「弱偏向(|score|<=1)仍两头双吃、只有强趋势(|score|=2，方向与成交量都偏同一边)才单腿」。干净震荡低买高卖双吃利益最大；真凶 whipsaw 的双杀由现成的「一腿止损→连亏冷却撤另一腿」兜，不靠砍腿预防。窄区间仍单腿。CONFIG_VERSION→2026-12-01-r3.21、参数锁同步，Pyodide 423 passed。"
 }

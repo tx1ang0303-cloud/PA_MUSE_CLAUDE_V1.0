@@ -67,16 +67,19 @@ def test_volume_balance_and_bias():
     assert br.volume_balance([])["ratio"] is None and br.range_side_bias("neutral", {"ratio": None})[0] == 0
 
 
-def test_range_takes_only_the_favoured_side_when_biased(pa):  # noqa: F811
-    # r3.20（用户 2026-12-01“区间遇趋势、逆势腿被扫”）：有方向偏向（score 非 0）时只挂顺势腿、逆势腿不挂
-    # （实盘里两侧区间在趋势行情被逆势腿双杀）。这里近端方向中性、靠成交量定偏向。
-    pa["vb"] = 1.5                                       # 阳线量多：偏多（score 1）→ 只挂多
+def test_range_single_side_only_on_strong_trend(pa):  # noqa: F811
+    # r3.21（用户“区间内多空双吃”）：弱偏向（|score|<=1）仍两头双吃，只有强趋势（|score|=2，§2.3 方向与成交量都偏
+    # 同一边）才只挂顺势腿。score = 方向±1 + 成交量±1。
+    pa["dir"], pa["vb"] = "neutral", 1.5                 # 只有成交量偏多：score 1（弱）→ 仍双吃
     res = br.decide_range(_frame(_rows()), 0.01)
-    assert list(res["plans"]) == ["long"] and res["range"]["side_pick"]["score"] == 1
+    assert list(res["plans"]) == ["long", "short"] and res["range"]["side_pick"]["score"] == 1
+    pa["dir"], pa["vb"] = "bullish", 1.5                 # 方向 + 成交量都偏多：score 2（强趋势）→ 只挂多
+    res = br.decide_range(_frame(_rows()), 0.01)
+    assert list(res["plans"]) == ["long"] and res["range"]["side_pick"]["score"] == 2
     assert res["range"]["side_pick"]["pick"] == "long" and "有方向偏向" in res["reason"]
-    pa["vb"] = 0.5                                       # 阴线量多：偏空（score −1）→ 只挂空
+    pa["dir"], pa["vb"] = "bearish", 0.5                 # 方向 + 成交量都偏空：score −2 → 只挂空
     res = br.decide_range(_frame(_rows()), 0.01)
-    assert list(res["plans"]) == ["short"] and res["range"]["side_pick"]["score"] == -1
+    assert list(res["plans"]) == ["short"] and res["range"]["side_pick"]["score"] == -2
 
 
 def test_range_keeps_the_placeable_side_even_against_the_bias(pa):  # noqa: F811
