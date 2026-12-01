@@ -121,6 +121,10 @@ RANGE_RUNNER_EDGE_FRAC = 0.25  # r3.6 审查修正：强推要收在对面边缘
 # r3.18（用户 2026-12-01“放开跑”）：强趋势顺势单（§2.4 强 AIL + 放量、非试仓）末段 1/3 不设固定 TP3，改由防护按峰值回撤
 # RUNNER_TRAIL_ATR（trade_guard）个 ATR 跟踪——放开 2R 封顶、让大趋势多吃。放量门槛 = 信号棒量 >= 前 N 根中位数的该倍数。
 RUNNER_MIN_VOLUME_RATIO = 1.2
+# r3.22（用户 2026-12-01“非强趋势单做突破回踩”，选方案 A / 回踩信号棒 1/3）：非强趋势的确认 / 提前突破单，入场价从
+# 「信号棒极值 ± 1 跳」改成「突破后回踩到信号棒内 PULLBACK_ENTRY_FRAC 深度」——吃更好的价、止损更近、没回踩就不成交
+# （避免追高）。强趋势单（is_runner：§2.4 强 AIL + 放量）不回踩，照旧在突破点追（r3.18 让它吃大行情，等回踩会踏空）。
+PULLBACK_ENTRY_FRAC = 0.33   # 约信号棒 1/3（用小数字面量，参数锁的 ast.literal_eval 读得了；取整后差别可忽略）
 
 
 def stop_stages(long: bool, entry: float, stop: float, atr, structure=(), tick: float = 0.0,
@@ -329,14 +333,23 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
                 return done("wait", f"试仓要信号棒的成交量不低于前 20 根的中位数（量比 "
                                     f"{'—' if vr is None else f'{vr:.2f}'}），等放量（{'；'.join(trial)}）", setup=tag)
             tier = "试仓"   # 放宽过档位过滤的单一律按试仓做（仓位最小）
+        # r3.18 强趋势末段跟踪用 is_runner（§2.4 强 AIL + 放量、非试仓）；r3.22 回踩入场用 pullback。
+        vr_runner = volume_state(vbars or bars).get("ratio")
+        is_runner = bool(strength == "强" and not trial and vr_runner is not None and vr_runner >= RUNNER_MIN_VOLUME_RATIO)
+        # r3.22（用户“非强趋势单做突破回踩”）：只有均衡档的二次入场投机单回踩进（追高最吃亏的那批）；强趋势（is_runner）
+        # 在突破点追（r3.18 让它吃大行情、等回踩会踏空），保守档本就是最严格的趋势确认单、也直接追（不削弱它）。
+        pullback = bool(stance == "均衡" and not is_runner and not trial)
+        sb_h, sb_l = float(signal_bar.high), float(signal_bar.low)
         if long:
-            entry = round_to_tick(signal_bar.high + tick, tick, up=True)
+            brk = sb_h + tick
+            entry = round_to_tick(brk - PULLBACK_ENTRY_FRAC * (sb_h - sb_l) if pullback else brk, tick, up=not pullback)
             cands = sorted({min(b.low for b in leg_bars) - tick}
                            | ({feats.invalidation_long - tick} if feats.invalidation_long else set())
                            | {s - tick for s in feats.supports}, reverse=True)
             target = origin.high if origin else None
         else:
-            entry = round_to_tick(signal_bar.low - tick, tick, up=False)
+            brk = sb_l - tick
+            entry = round_to_tick(brk + PULLBACK_ENTRY_FRAC * (sb_h - sb_l) if pullback else brk, tick, up=pullback)
             cands = sorted({max(b.high for b in leg_bars) + tick}
                            | ({feats.invalidation_short + tick} if feats.invalidation_short else set())
                            | {r + tick for r in feats.resistances})
@@ -374,10 +387,8 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
         # 信号棒另一端）定，放不下就少段
         ladder = tp_ladder(long, entry, (tp1, tp2, round_to_tick(tp2 + (tp1 - entry), tick, up=long)), tick)
         tp3 = ladder[2] if len(ladder) == 3 else None
-        # r3.18（用户 2026-12-01“放开跑”）：强趋势单（§2.4 强 AIL + 放量、非试仓）末段 1/3 不设固定 TP3，交给 protect_profits
-        # 按峰值回撤 RUNNER_TRAIL_ATR 个 ATR 跟踪（放开 2R 封顶、让大趋势多吃）；弱 / 试仓单仍按三段固定止盈。
-        vr_runner = volume_state(vbars or bars).get("ratio")
-        is_runner = bool(strength == "强" and not trial and vr_runner is not None and vr_runner >= RUNNER_MIN_VOLUME_RATIO)
+        # r3.18（用户 2026-12-01“放开跑”）：强趋势单（上面的 is_runner：§2.4 强 AIL + 放量、非试仓）末段 1/3 不设固定 TP3，
+        # 交给 protect_profits 按峰值回撤 RUNNER_TRAIL_ATR 个 ATR 跟踪（放开 2R 封顶、让大趋势多吃）；弱 / 试仓单仍三段固定止盈。
         runner_atr = _atr_of(frame) if is_runner else None
         if is_runner:
             tp3 = None
