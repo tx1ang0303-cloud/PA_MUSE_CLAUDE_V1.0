@@ -85,4 +85,23 @@ def _reset_dynamic_quota():
             c.trade_guard.DAILY_LOSS_LIMIT = c.MAX_DAY_RISK_USDT
         except Exception:
             pass
+        try:   # r3.20.1：SYSTEM_POS_INSTS 是模块级全局（manual_busy_insts 会 .add、线上每轮 clear），测试间不清会泄漏，
+            c.SYSTEM_POS_INSTS.clear()   # 让相关组误拦同组标的
+        except Exception:
+            pass
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _isolate_cycle_files(monkeypatch, tmp_path):
+    """r3.20.1（修 r3.20 部署失败）：auto_trade_cycle.BASE 写死为 /home/hatch/...，RANGE_STATE_FILE / RULES_PENDING_FILE
+    是模块导入时就按它算死的真实路径；VM 上跑 pytest 时 _load_range / _load_pending 会读到实盘的区间 / 待触发状态
+    （r3.13 同一类「部署测试读真实区间状态」的 bug）。每个测试把这两个文件重定向到临时目录，防止读到实盘状态——
+    实盘有 TQQQ 区间单时，相关组规则会误拦同组的 SOXL，让 test_register_expiry 在原生 pytest 上失败、部署回滚。
+    （Pyodide 里这些真实路径不存在、读空，所以本机测门发现不了，必须在这里隔离；已用 repro 反证过。）"""
+    import sys as _sys
+    c = _sys.modules.get("auto_trade_cycle")
+    if c is not None:
+        monkeypatch.setattr(c, "RANGE_STATE_FILE", tmp_path / "range_state.json", raising=False)
+        monkeypatch.setattr(c, "RULES_PENDING_FILE", tmp_path / "rules_pending.json", raising=False)
     yield
