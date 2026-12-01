@@ -102,7 +102,7 @@ MIN_RISK_PCT = 0.003
 # 2026-11-29 审查新增的开关与记录：
 ALLOW_HEDGE = False  # False：已有反向仓位时 Tier 2a/2b 不开对冲仓，直接跳过（Tier 1 仍是先平反向仓再开）
 TIER2B_MODE = "shadow"  # "shadow" 只记录本来会下的单、不下单；回放验证期望为正后再改 "live"
-CONFIG_VERSION = "2026-12-01-r3.23"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计（r3.23：真·两档区间入场，每边内档 15% 整仓 + 边缘档 8% 半仓加码，净成一仓按各档成交之和认）
+CONFIG_VERSION = "2026-12-01-r3.23.1"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计（r3.23.1：trade_journal 记 setup/range_tier，A3 前置——成交可按 setup 归因回算胜率；r3.23：真·两档区间入场）
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 TIER2B_SHADOW_LOG = BASE / "tier2b_shadow.jsonl"  # Tier 2b 影子单记录
 
@@ -1522,6 +1522,8 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
         "epoch": round(time.time(), 1),  # r2.3：进程时区不固定，按 epoch 和 OKX 平仓记录对时间
         "config_version": CONFIG_VERSION,
         "tier": tier,
+        "setup": dec.get("setup"),               # A3 前置（2026-12-01）：按 setup 归因胜率（趋势 H1/H2/L2…；区间 = 区间）
+        "range_tier": dec.get("range_tier"),     # r3.23 两档：inner / edge（趋势单为 None）
         "inst": inst,
         "side": side,
         "order_type": dec.get("order_type"),
@@ -1894,6 +1896,7 @@ def _rule_order_context(sym, st, order_type):
         log(f"[{inst}] {tier_label}：1H 趋势否决：{why_t}，不开仓。")
         return None
     dec = {"order_type": order_type, "order_direction": "做多" if is_long else "做空",
+           "setup": st.get("setup"),   # A3 前置：把 setup（H1/H2/L2…）带进 dec → 写进 trade_journal
            "entry_price": st["entry"], "stop_loss_price": st["stop"],
            "take_profit_price": st["tp1"], "take_profit_price_2": st["tp2"],
            "take_profit_price_3": st.get("tp3"), "stop_stages": st.get("stages") or [],   # r3.2 分段
@@ -2592,6 +2595,7 @@ def run_range_rules(market="stocks", record=True):
 def _range_decision_file(sym, plan):
     """写桥接认得的决策文件（同规则单）；失败返回 None。"""
     dec = {"order_type": "区间单", "order_direction": plan["order_direction"],
+           "setup": "区间", "range_tier": plan.get("range_tier"),   # A3 前置 + r3.23 两档：区间 setup + 内 / 边缘档
            "entry_price": plan["entry_price"], "stop_loss_price": plan["stop_loss_price"],
            "take_profit_price": plan["take_profit_price"], "take_profit_price_2": plan.get("take_profit_price_2"),
            "take_profit_price_3": plan.get("take_profit_price_3"), "stop_stages": plan.get("stop_stages") or [],
