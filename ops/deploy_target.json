@@ -1,8 +1,8 @@
 {
- "tag": "v2026.12.01-r3.24.1",
+ "tag": "v2026.12.01-r3.24.2",
  "set_at": "2026-12-01",
  "set_by": "claude",
  "approved_by": "user",
- "approved_message": "① 维持均衡，直接发 r3.24.1（用户）",
- "reason": "r3.24.1 两件事：①P0-1 回测收敛——去掉 breakout_quality=failed/wick_probe 质量闸、只留信号棒量比闸。核心池 A/B 回测(审查/r324_backtest.py,16符号一周)显示质量闸把本该盈利的突破误杀:它拦掉的78个信号放行是+21R/胜率46.6%,留下的32个反而最差(-8R/22.7%);breakout_quality 是「最近那次突破站没站稳」的过去式环境标签、非本单入场预测。量闸保留(ZEC 量比0.25 低量弱突破照挡,有据低误杀),追弱突破残余由 r3.22 回踩+前向per-setup数据兜。局限:回测16核心符号不含失血主力ZEC/ENA/UNI、信号级、出场粗模拟,A/B方向可信绝对数不可信。挡位经审查维持均衡(用户选①:保守只管顺势小头/会砍盈利的核心突破/与本次收敛方向相反,不切)。②export_data 上传带 sha 修 422(github_put_file PUT 不带 sha、往已存在路径重传被 GitHub 拒成422;加 github_get_sha 先 GET 拿 sha,存在带上更新、404不带创建)。测试:test_r324 两质量测试改为质量闸已去掉、照常下单、test_export_data 适配 GET→PUT+新增已存在带sha回归,CONFIG_VERSION→r3.24.1,Pyodide 445 passed。"
+ "approved_message": "批准 r3.24.2（用户）",
+ "reason": "r3.24.2 只读工具改动、交易逻辑不变：export_history 加 --insts CLI(逗号分隔标的,不给则用静态池 POOL_STOCKS+POOL_CRYPTO)——export_history() 本就支持 insts=,暴露成 CLI 以便拉动态筛进来、不在静态池的失血山寨 ZEC/ENA/UNI 等历史,供「高波动标的只做区间不做顺势」选标思路调整的 A/B 回测验证(核心池回测测不了这些标的,它们不在数据里)。新增 tests/test_export_history.py(2用例:给insts只拉指定标的不读池/不给退回静态池),CONFIG_VERSION→r3.24.2,Pyodide 447 passed。"
 }
