@@ -44,7 +44,7 @@ PLAN_S = {"order_type": "区间单", "order_direction": "做空", "entry_price":
 
 def _res(symbol="ETH"):
     return {"symbol": symbol, "outcome": "trade", "reason": "区间测试",
-            "plans": {"long": dict(PLAN_L), "short": dict(PLAN_S)},
+            "plans": {"long": [dict(PLAN_L, range_tier="inner")], "short": [dict(PLAN_S, range_tier="inner")]},
             "range": {"high": 1662.0, "low": 1638.0, "height": 24.0}}
 
 
@@ -87,7 +87,7 @@ def test_crypto_orders_use_their_own_label(monkeypatch, rsb):
 def placer(monkeypatch):
     calls = {"placed": [], "cancelled": []}
 
-    def place(sym, plan, reserved=0.0):
+    def place(sym, plan, reserved=0.0, weight=1.0):
         calls["placed"].append((sym["symbol"], plan["order_direction"]))
         return f"O{len(calls['placed'])}", (25.0 if plan["order_direction"] == "做多" else 12.5)
     monkeypatch.setattr(cycle, "place_range_order", place)

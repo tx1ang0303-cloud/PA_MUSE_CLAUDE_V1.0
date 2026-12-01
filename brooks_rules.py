@@ -465,7 +465,12 @@ RANGE_TOUCH_GAP = 3          # 两次碰边至少隔 3 根 K 线才算两次
 RANGE_MIN_HEIGHT_ATR = 2.0   # 区间高度至少 2 个 ATR（再窄就是噪音，不是区间）
 RANGE_TWO_SIDED_MIN_ATR = 3.0   # r3.16（用户 2026-12-01“窄区间退单边”）：高度 >= 3 个 ATR 才两头都挂；2–3 ATR 的窄区间插针易把两腿都扫掉，只挂占优的一边
 RANGE_TWO_SIDED_MAX_BIAS = 1    # r3.21（用户“区间内多空双吃”）：|score| > 此值才只挂顺势一腿。score=§2.3方向±1 + 成交量±1，范围 -2..2；=1 → 弱偏向(|score|<=1)仍两头双吃(干净震荡低买高卖、利益最大)、只有强趋势(|score|=2，方向与成交量都偏同一边)才单腿。双杀另由「一腿止损→连亏冷却撤掉另一腿」防(register_range_setups)
-RANGE_ENTRY_INSET = 0.08     # r3.19（用户 2026-12-01“入场价不上不下”）：15%→8%，挂得更靠边、吃到更好的价（盈亏比随之提升）；代价是踏空概率略升，边缘档的取舍等成交率数据恢复后再定（真·两档作为后续大项目）。入场挂在边缘往里这么多处（不等极点也能成交）
+# r3.23 真·两档区间入场（用户 2026-12-01 定「开新 session 专门做」）：每边拆两档——内档可靠(退回 r3.19
+# 前的 15%、找回为追好价牺牲掉的参与度)、边缘档更好价(r3.19 的 8%)。两档共享结构止损、各用对面同档价做
+# TP3/exit；在交易所净成一个仓位，由 guard 按仓位 avgPx 一致管理。深度先占位，确切值等 loss/MFE 与成交率
+# 数据出来再调（就是常量）。仓位分配(内档整仓 + 边缘档加码半仓)在 auto_trade_cycle.RANGE_EDGE_TIER_WEIGHT。
+RANGE_INNER_INSET = 0.15     # 内档（保底、先成交那档）：入场挂在边缘往里 15%
+RANGE_EDGE_INSET = 0.08      # 边缘档（更靠边、价更好那档）：入场挂在边缘往里 8%（= r3.19 的单档位置）
 RANGE_STOP_BUFFER = 0.20     # 止损在边缘外 20% 处（区间的假突破常常刺出去一点再回来）
 RANGE_TF = "5m"
 RANGE_PUSH_VOLUME_RATIO = 2.0   # K1 放量（≥ 前 20 根均量的 2 倍）冲向一边：那一边先不挂反手单（用户 2026-11-30 定加成交量）
@@ -715,8 +720,11 @@ def decide_range(frame: Any, tick: float | None = None) -> dict:
                                        ("low_old", "最早三分之一没碰过下沿"), ("low_new", "最近三分之一没碰过下沿"))
                          if not spread[k])
         return done("wait", f"没有横盘走满 {len(win)} 根（{miss}）：更像趋势里的一段，不是区间", range=rng)
-    buy_px = round_to_tick(lo + RANGE_ENTRY_INSET * height, tick, up=False)
-    sell_px = round_to_tick(hi - RANGE_ENTRY_INSET * height, tick, up=True)
+    # r3.23 两档各自的入场价：内档往里 15%（保底）、边缘档往里 8%（更好价）。买侧向下取整、卖侧向上，同 r3.0。
+    buy_inner = round_to_tick(lo + RANGE_INNER_INSET * height, tick, up=False)
+    buy_edge = round_to_tick(lo + RANGE_EDGE_INSET * height, tick, up=False)
+    sell_inner = round_to_tick(hi - RANGE_INNER_INSET * height, tick, up=True)
+    sell_edge = round_to_tick(hi - RANGE_EDGE_INSET * height, tick, up=True)
     long_stop = round_to_tick(lo - RANGE_STOP_BUFFER * height, tick, up=False)
     short_stop = round_to_tick(hi + RANGE_STOP_BUFFER * height, tick, up=True)
     cw, cl = _costs(0.0)   # 只做挂单入场（maker）：成本就是 trade_metrics 的两侧成本，不加突破单的吃单差额
@@ -740,7 +748,11 @@ def decide_range(frame: Any, tick: float | None = None) -> dict:
     vol = dict(vol, ratio=round(vol["ratio"], 2) if vol.get("ratio") is not None else None)
     ctx["volume"] = vol
     plans, why = {}, []
-    for long, entry, exit_px, stop in ((True, buy_px, sell_px, long_stop), (False, sell_px, buy_px, short_stop)):
+    # r3.23 每边两档：内档(保底,15%) + 边缘档(更好价,8%)。两档各用对面同档价做 exit/TP3、共享结构止损；
+    # 强推 / 放量冲边过滤仍按整边来（朝某边的强突破，那一边两档都不挂）。plans[side] = 该边的 tier 计划 list。
+    sides = (("long", True, buy_inner, buy_edge, sell_inner, sell_edge, long_stop, lo),
+             ("short", False, sell_inner, sell_edge, buy_inner, buy_edge, short_stop, hi))
+    for side, long, inner_entry, edge_entry, inner_exit, edge_exit, stop, edge in sides:
         if (vol_push == "bullish" and not long) or (vol_push == "bearish" and long):
             why.append(f"K1 放量 {vol['ratio']:g} 倍{'冲向上沿，先不挂空' if vol_push == 'bullish' else '冲向下沿，先不挂多'}"
                        "（放量突破更可能成功）")
@@ -750,14 +762,18 @@ def decide_range(frame: Any, tick: float | None = None) -> dict:
                        f"{'上沿先不挂空' if push == 'bullish' else '下沿先不挂多'}（强推不去接）")
             continue
         # r3.2 审查修正：区间单的前两段止损至少在边缘外 RANGE_STAGE_EDGE_GAP 个区间高度（边缘本身不当结构位：刺出去
-        # 一两跳再回来是区间里最常见的假突破）
-        edge = lo if long else hi
-        p, w = _range_plan(long, entry, exit_px, mid, stop, tick, float(k1.close), cw, cl, atr=atr, structure=(),
-                           min_d=abs(entry - edge) + RANGE_STAGE_EDGE_GAP * height)
-        if p:
-            plans["long" if long else "short"] = p
-        else:
-            why.append(w)
+        # 一两跳再回来是区间里最常见的假突破）。两档各自独立过校验：浅回踩只内档有效、现价已越过内档时只边缘档有效。
+        side_plans = []
+        for tier, entry, exit_px in (("inner", inner_entry, inner_exit), ("edge", edge_entry, edge_exit)):
+            p, w = _range_plan(long, entry, exit_px, mid, stop, tick, float(k1.close), cw, cl, atr=atr, structure=(),
+                               min_d=abs(entry - edge) + RANGE_STAGE_EDGE_GAP * height)
+            if p:
+                p["range_tier"] = tier   # 内 / 边缘档标签（不覆盖 Brooks 的 plan["tier"]="区间"）
+                side_plans.append(p)
+            else:
+                why.append(f"{'内' if tier == 'inner' else '边缘'}档：{w}")
+        if side_plans:
+            plans[side] = side_plans
     # r3.14（用户 2026-11-30“两边同时挂单”）：区间两头都挂——放开 r3.2 的「每标的同一时间只做一个方向」单边挑选。
     # 上面的强推（§2.3/§2.5）和放量冲边过滤照旧（朝某一边的强突破，那一边本轮不挂），留下来的两头都挂；到对面
     # 边缘时旧仓止盈、反手单成交（manage_range_orders 的反手收尾平掉先开的那笔）。方向偏向（range_side_bias）仍算
@@ -776,20 +792,23 @@ def decide_range(frame: Any, tick: float | None = None) -> dict:
             keep = "short"
         else:   # score=0（只会在 narrow 时到这）：挂离现价近的一边
             c = float(k1.close)
-            keep = "long" if (c - plans["long"]["entry_price"]) <= (plans["short"]["entry_price"] - c) else "short"
+            keep = "long" if (c - plans["long"][0]["entry_price"]) <= (plans["short"][0]["entry_price"] - c) else "short"
         why.append((f"有方向偏向（{bias_txt}）" if biased else f"区间偏窄（{height / atr:.1f} ATR < {RANGE_TWO_SIDED_MIN_ATR:g}）")
                    + f"，只挂{'多' if keep == 'long' else '空'}单")
         plans = {keep: plans[keep]}
     side_pick = {"score": score, "direction": direction, "bias": bias_txt,
                  "vol_ratio": None if vb["ratio"] is None else (999.0 if vb["ratio"] == math.inf else round(vb["ratio"], 3)),
                  "pick": "both" if len(plans) == 2 else next(iter(plans), None)}
-    for side, p in plans.items():
-        note("10.3", "是", f"{side}：{p['entry_price']} 止损 {p['stop_loss_price']} TP1 {p['take_profit_price']}"
-                           f"（{p['rr']}R，胜率 {p['estimated_win_rate']}%，期望 {p['expectancy_r']:+.3f}R）")
+    for side, side_plans in plans.items():
+        for p in side_plans:
+            note("10.3", "是", f"{side} {'内' if p['range_tier'] == 'inner' else '边缘'}档：{p['entry_price']} 止损 "
+                               f"{p['stop_loss_price']} TP1 {p['take_profit_price']}"
+                               f"（{p['rr']}R，胜率 {p['estimated_win_rate']}%，期望 {p['expectancy_r']:+.3f}R）")
     rng["side_pick"] = side_pick
     if not plans:
         return done("reject", "；".join(why), range=rng)
-    desc = "、".join(f"{'多' if s == 'long' else '空'}单挂 {p['entry_price']}" for s, p in plans.items())
+    desc = "、".join(f"{'多' if s == 'long' else '空'}单挂 " + "/".join(str(p["entry_price"]) for p in side_plans)
+                    for s, side_plans in plans.items())
     return done("trade", f"区间 {lo:.6g}–{hi:.6g}（{height / mid:.2%}，{height / atr:.1f} ATR，上沿碰 {th} 次、"
                          f"下沿碰 {tl} 次）：{desc}" + (f"（{'；'.join(why)}）" if why else ""),
                 plans=plans, range=rng)

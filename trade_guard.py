@@ -474,9 +474,17 @@ def _range_keeps_plan(pv: dict) -> bool:
     if not isinstance(st, dict):
         return False
     entry = _f(pv.get("entry"))
-    rec = (st.get("orders") or {}).get(pv.get("posSide")) or (st.get("filled") or {}).get(pv.get("posSide")) or {}
-    px = _f(rec.get("px")) or _f(rec.get("entry"))
-    return bool(entry and px and abs(entry - px) <= max(abs(px) * 1e-6, 1e-9))
+    side = pv.get("posSide")
+    orders = (st.get("orders") or {}).get(side)   # r3.23：每边 orders 是各档 list（兼容旧单 dict）
+    cands = list(orders) if isinstance(orders, list) else ([orders] if orders else [])
+    filled = (st.get("filled") or {}).get(side)
+    if filled:
+        cands.append(filled)
+    for rec in cands:
+        px = _f((rec or {}).get("px")) or _f((rec or {}).get("entry"))
+        if entry and px and abs(entry - px) <= max(abs(px) * 1e-6, 1e-9):
+            return True
+    return False
 
 
 def _matches_recorded_sl(inst_id: str, side: str, sl_px) -> bool:
@@ -555,7 +563,8 @@ def _range_unresolved(inst_id: str, side) -> bool:
     st = rs.get(inst_id) if isinstance(rs, dict) else None
     if not isinstance(st, dict):
         return False
-    return side in (st.get("orders") or {}) and side not in (st.get("filled") or {})
+    orders = (st.get("orders") or {}).get(side)   # r3.23：非空 list（新两档）或单 dict（旧）都算有挂着的档
+    return bool(orders) and side not in (st.get("filled") or {})
 
 
 def _plan_matches(inst_id: str, side: str, avg_px) -> bool:
