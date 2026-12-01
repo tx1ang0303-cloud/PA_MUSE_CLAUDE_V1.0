@@ -129,7 +129,8 @@ def test_wait_paths(judges, change, expect):
 def test_wait_when_triggered_on_k1_or_too_many_legs_or_no_pullback(judges):
     judges["feats"] = _feats(hl_count=HLCountState(2, 0, 1, None, "h2", "none", "K4-K1", 4, None))
     assert "已在 K1 触发" in br.decide(_frame(LONG_BARS), tick=0.1)["reason"]
-    judges["feats"] = _feats(hl_count=HLCountState(3, 0, 2, None, "h3", "none", "K4-K1", 4, None))
+    # r3.28：MAX_TRIGGERS 3→5，需 count=5（nxt=6>5）才判"趋势可能转弱"
+    judges["feats"] = _feats(hl_count=HLCountState(5, 0, 2, None, "h3", "none", "K4-K1", 4, None))
     assert "趋势可能转弱" in br.decide(_frame(LONG_BARS), tick=0.1)["reason"]
     judges["feats"] = _feats(hl_count=HLCountState(0, 0, None, None, "none", "none", "K4-K1", None, None))
     assert "不追" in br.decide(_frame(LONG_BARS), tick=0.1)["reason"]
