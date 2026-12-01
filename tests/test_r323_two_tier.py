@@ -5,6 +5,8 @@
 所有 OKX 调用都打桩。详尽的单档 / 状态机用例在 test_r30_range / test_r31_crypto_range。"""
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import brooks_rules as br
 import auto_trade_cycle as cycle
 from test_r30_range import (  # noqa: F401  （ex / pa / placer / rsb 是 fixture）
@@ -129,3 +131,28 @@ def test_tp1_done_drops_the_resting_edge_tier(rsb, ex, monkeypatch):
     monkeypatch.setattr(cycle, "_tp1_done", lambda inst, side: True)  # 这笔仓 TP1 已成交
     cycle.manage_range_orders(now=SUN)
     assert "O2" in [c[0] for c in ex["cancelled"]] and not _st().get("orders")      # 边缘档撤掉
+
+
+# ── 护栏：同一轮两档同向挂单（走真实 guards_and_execute，不桩 place_range_order）─────────────────
+
+def test_range_entry_allows_the_second_same_side_tier(monkeypatch, rsb):
+    # 回归 r3.23 审查发现的致命 bug：内档挂上后、同一轮挂边缘档时，guards_and_execute 的「同向已有挂单」去重
+    # 不能拦区间单，否则边缘档永远挂不上、两档退化成单档（桩掉 place_range_order 的测试发现不了，这里走真实护栏）。
+    monkeypatch.setattr(cycle, "trend_state", lambda inst: ("up", 0.01))
+    monkeypatch.setattr(cycle, "atr_pct", lambda inst: 0.004)
+    monkeypatch.setattr(cycle, "positions", lambda inst: [])
+    monkeypatch.setattr(cycle, "all_positions", lambda: [])
+    monkeypatch.setattr(cycle, "usdt_avail", lambda: 1000.0)
+    inner = {"ordId": "O1", "posSide": "long", "ordType": "post_only", "px": "38.05", "side": "buy"}
+    monkeypatch.setattr(cycle.trade_guard, "open_orders", lambda inst: [inner])     # 内档已挂着
+    calls = []
+    monkeypatch.setattr(cycle, "run", lambda cmd, timeout=300: calls.append(cmd) or
+                        SimpleNamespace(returncode=0, stdout="RANGE_ORD_ID=O2\n", stderr=""))
+    soxl = cycle.POOL_BY_SYMBOL["SOXL"]
+    dec = {"order_direction": "做多", "entry_price": 38.02, "stop_loss_price": 37.88,
+           "take_profit_price": 38.22, "trade_confidence": 60}
+    r = cycle.guards_and_execute(soxl, dec, rsb / "d.json", 12.5, 6.25, "股-区间", range_entry=True)
+    assert r is not None and "--range-entry" in calls[-1]           # 边缘档照挂，没被同向去重拦
+    # 非区间单（确认 / 规则单）同向已有挂单仍被拦——去重只对区间单豁免
+    assert cycle.guards_and_execute(soxl, dec, rsb / "d.json", 12.5, 6.25, "股-确认") is None
+    assert "已有同向挂单" in _log(rsb)

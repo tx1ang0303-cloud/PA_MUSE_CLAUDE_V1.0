@@ -1358,7 +1358,8 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
     if pos is None:
         log(f"[{inst}] {tier}：查仓位失败（OKX 查询异常），为防重复加仓，本轮跳过。")
         return
-    if any(p["posSide"] == side and p["pos"] > 0 for p in pos) and not allow_same_dir_residual:
+    if any(p["posSide"] == side and p["pos"] > 0 for p in pos) and not allow_same_dir_residual and not range_entry:
+        # r3.23：区间单豁免——内档成交后边缘档(另一档)是计划中的 scale-in，不算“加仓”；档位去重由 _place_range_sides 按 tier 管
         log(f"[{inst}] {tier}：已有 {side} 仓位，不加仓，跳过。")
         return
     # 同向已有挂单时不重复下单（2026-11-28 11:59 发现：SOXL Tier 2b 和 Tier 2a 各下一张
@@ -1369,11 +1370,14 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
     if orders is None:
         log(f"[{inst}] {tier}：查挂单失败（OKX 查询异常），为防重复下单，本轮跳过。")
         return
+    # r3.23：区间单（range_entry）豁免同向挂单去重——每边本就要挂内档 + 边缘档两张同向限价单（同一轮先后挂，
+    # 挂内档后交易所已有它、挂边缘档时这里会误拦，两档退化成单档）。区间单的档位去重由 _place_range_sides 按 tier 管
+    # （同一档不重挂、区间移动才撤了重挂）；非区间单仍按原逻辑防 Tier 2a/2b 重复下同一张。
     from pa_agent_bridge_live_soxl import is_close_order
     for o in orders:
         if is_close_order(o):
             continue  # 止盈限价挂单（平仓方向，r2.4）不是入场挂单，不挡新单
-        if (o.get("posSide") or "") == side and (o.get("ordType") or "") in ("limit", "post_only"):
+        if (o.get("posSide") or "") == side and (o.get("ordType") or "") in ("limit", "post_only") and not range_entry:
             log(f"[{inst}] {tier}：已有同向挂单 {o.get('ordId')} @ {o.get('px')}，不重复下单，跳过。")
             return
     # r3.0：区间单在拿着反向仓时挂是计划中的反手（到边缘时旧仓止盈、新仓开出），不按对冲处理
