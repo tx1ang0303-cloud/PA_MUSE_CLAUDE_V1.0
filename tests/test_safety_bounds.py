@@ -143,7 +143,7 @@ def test_tunable_parameters_within_bounds():
 
 # r3.0（用户 2026-11-30 定“r3.0 按你的意思修改”）：股票合约区间系统——四分之一仓、最多 3 个标的、
 # 只在正股不交易的时段（盘前 04:00 到盘后 20:00 美东之外）、离正股开始交易 60 分钟停挂新单、15 分钟平仓
-LOCKED_R30_CYCLE = {"RANGE_MARGIN_FACTOR": 0.25, "RANGE_MAX_SYMBOLS": 3,
+LOCKED_R30_CYCLE = {"RANGE_MARGIN_FACTOR": 0.25, "RANGE_EDGE_TIER_WEIGHT": 0.5, "RANGE_MAX_SYMBOLS": 3,
                     "RANGE_REPRICE_FRAC": 0.1, "RANGE_REFRESH_TIMEOUT_MIN": 30,
                     # r3.1（用户 2026-11-30 定“用户选了一个标的自行操作，系统就不再做这个标的”）
                     "MANUAL_COOLDOWN_MIN": 30,
@@ -164,7 +164,8 @@ LOCKED_R30_CYCLE = {"RANGE_MARGIN_FACTOR": 0.25, "RANGE_MAX_SYMBOLS": 3,
                     # r3.1（用户 2026-11-30 定“直接做到r3.1”）：币也跑区间系统（24 小时）
                     "RANGE_CRYPTO_TIER_LABEL": "币-区间"}
 LOCKED_R30_ENGINE = {"RANGE_LOOKBACK": 100, "RANGE_MIN_TOUCHES": 2, "RANGE_EDGE_ZONE": 0.25,
-                     "RANGE_TOUCH_GAP": 3, "RANGE_MIN_HEIGHT_ATR": 2.0, "RANGE_TWO_SIDED_MIN_ATR": 3.0, "RANGE_TWO_SIDED_MAX_BIAS": 1, "RANGE_ENTRY_INSET": 0.08,   # r3.21：0→1 弱偏向仍双吃   # r3.19（用户“入场价不上不下”）：15%→8% 挂更靠边
+                     "RANGE_TOUCH_GAP": 3, "RANGE_MIN_HEIGHT_ATR": 2.0, "RANGE_TWO_SIDED_MIN_ATR": 3.0, "RANGE_TWO_SIDED_MAX_BIAS": 1,   # r3.21：0→1 弱偏向仍双吃
+                     "RANGE_INNER_INSET": 0.15, "RANGE_EDGE_INSET": 0.08,   # r3.23 真·两档：内档 15%（找回参与度）+ 边缘档 8%（r3.19 的位置）
                      "RANGE_STOP_BUFFER": 0.20, "RANGE_TF": "5m",
                      # r3.1（用户 2026-11-30 定“把成交量先加上”）：放量冲边不接
                      "RANGE_PUSH_VOLUME_RATIO": 2.0, "VOLUME_AVG_BARS": 20}

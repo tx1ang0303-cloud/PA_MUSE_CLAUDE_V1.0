@@ -203,7 +203,7 @@ def test_trigger_fill_bigger_than_planned_is_mixed(monkeypatch, rsb):  # noqa: F
 def test_range_fills_in_the_missing_side_keeping_the_resting_one(monkeypatch, rsb):  # noqa: F811
     from test_r30_range import OS, PLAN_L, PLAN_S, RANGE
     calls = {"placed": [], "cancelled": []}
-    monkeypatch.setattr(cycle, "place_range_order", lambda sym, plan, reserved=0.0: (
+    monkeypatch.setattr(cycle, "place_range_order", lambda sym, plan, reserved=0.0, weight=1.0: (
         calls["placed"].append(plan["order_direction"]) or ("O9", 25.0)))
     monkeypatch.setattr(cycle, "_cancel_range_order", lambda inst, o, why: calls["cancelled"].append(why) or True)
     monkeypatch.setattr(cycle, "_range_foreign", lambda inst, st, held, orders: (None, False))
@@ -212,7 +212,8 @@ def test_range_fills_in_the_missing_side_keeping_the_resting_one(monkeypatch, rs
     cycle._save_range({"SOXL-USDT-SWAP": {"symbol": "SOXL", "inst": "SOXL-USDT-SWAP",
                                           "orders": {"short": dict(OS)}, "filled": {}}})
     res = {"symbol": "SOXL", "outcome": "trade", "reason": "x",
-           "plans": {"long": dict(PLAN_L), "short": dict(PLAN_S)}, "range": dict(RANGE)}
+           "plans": {"long": [dict(PLAN_L, range_tier="inner")], "short": [dict(PLAN_S, range_tier="inner")]},
+           "range": dict(RANGE)}
     st = cycle.register_range_setups([res], now=1000.0)["SOXL-USDT-SWAP"]
     # r3.14（用户 2026-11-30“两边同时挂单”）：空单（反手）已挂着就原样保留，只补上缺的多单，不撤已挂的
     assert sorted(st["orders"]) == ["long", "short"] and calls["placed"] == ["做多"] and not calls["cancelled"]
@@ -237,10 +238,11 @@ def test_range_stages_stay_away_from_the_edge(monkeypatch):
     monkeypatch.setattr(dn, "check_preflight_data", lambda f: PreflightResult(True, "ok", None))
     monkeypatch.setattr(dn, "judge_always_in", lambda f: NodeFill("2.4", "否", "", "K8-K1", branch=None))
     monkeypatch.setattr(mf, "compute_simple_market_features", lambda f, **k: SimpleNamespace(barbwire_candidate=False))
-    lg = br.decide_range(_frame(_rows(), atr=0.3), 0.01)["plans"]["long"]           # 区间 99–101，ATR 0.3
-    for px in lg["stop_stages"]:
-        assert px <= 99.0 - 0.1 * 2.0 + 1e-9                                         # 至少在下沿外 10% 区间高度
-    assert lg["expectancy_model"].startswith("一张结构止损")
+    lg = br.decide_range(_frame(_rows(), atr=0.3), 0.01)["plans"]["long"]           # 区间 99–101，ATR 0.3；两档 list
+    for plan in lg:
+        for px in plan["stop_stages"]:
+            assert px <= 99.0 - 0.1 * 2.0 + 1e-9                                     # 两档前段止损都至少在下沿外 10% 区间高度
+    assert lg[0]["expectancy_model"].startswith("一张结构止损")
 
 
 def test_tp_ladder_drops_nan_and_non_positive():

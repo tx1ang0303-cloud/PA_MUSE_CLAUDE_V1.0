@@ -1,8 +1,8 @@
 {
- "tag": "v2026.12.01-r3.22",
+ "tag": "v2026.12.01-r3.23",
  "set_at": "2026-12-01",
  "set_by": "claude",
  "approved_by": "user",
- "approved_message": "3.22上线（用户，先前做好暂不上线、现批准上线）",
- "reason": "r3.22（用户「非强趋势单做突破回踩」方案A/回踩信号棒1/3）：brooks_rules.price() 里 pullback=stance==均衡 and not is_runner and not 试仓 时，入场价从「信号棒极值±1跳」改成「突破点往信号棒内缩 PULLBACK_ENTRY_FRAC(0.33) 深度」——突破后回踩到该价才（交易所条件触发单 triggerPx）成交，吃更好的价、止损不变→盈亏比1.0→1.5，没回踩就不成交避免追高。强趋势单(is_runner:§2.4强AIL+放量)和保守档照旧突破点追（r3.18让runner吃大行情、保守档是最严格确认单不削弱）。执行层无需改。新增 tests/test_r322_pullback_entry.py（均衡回踩/激进不回踩/强趋势追/保守不回踩四对照），参数锁加 PULLBACK_ENTRY_FRAC，CONFIG_VERSION→2026-12-01-r3.22，Pyodide 427 passed。"
+ "approved_message": "3.23上线（用户，先前做好暂不上线、现批准上线）",
+ "reason": "r3.23 真·两档区间入场（用户「开新 session 专门做」后批准「上线」）：区间系统每边入场拆两档——内档 RANGE_INNER_INSET=0.15 整仓（可靠先成交、找回 r3.19 为追 8% 好价牺牲掉的参与度）+ 边缘档 RANGE_EDGE_INSET=0.08 半仓加码（RANGE_EDGE_TIER_WEIGHT=0.5，深插极值时单边约 1.5x 仓、吃最好 R:R 的极值价）。两档共享结构止损（边缘外 20%）、TP1 都在中线、在交易所净成一个 posSide 仓位、由防护按仓位 avgPx 一致管理。核心状态机 st[orders][side] 由单订单升级成各档 list；混仓保护改按「该边各档成交量之和 对 仓位」判定（_claim/_range_foreign）；_sync_range/_drop_range_order/_place_range_sides/register/manage/cancel 全逐档；反手收尾+runner+保本仍按仓（filled 每边仍单条）。brooks decide_range 每边产出 inner+edge 两 tier 的 list（range_tier 标签不覆盖 Brooks plan tier=区间）；_load_range 把旧单 dict 归一化成 list+每档补默认 tier=inner（部署迁移兼容）；trade_guard 两处读 range_state 适配 list。审查三轮（状态机/guard耦合/几何风险 + 2 轮复审）发现并修掉 1 致命 bug：guards_and_execute 的同向挂单去重没豁免区间单→同一轮内档挂上后边缘档被拦、永远挂不上、两档退化成单档；修=range_entry 豁免同向挂单去重(1376)+同向持仓检查(1361)，加走真实护栏的回归测试硬验证（抽掉豁免即失败）。VM 实测确认 OKX 接受同一 posSide 两张带附带SL 的 post_only。新增 tests/test_r323_two_tier.py，RANGE_ENTRY_INSET 拆成 INNER/EDGE 并新增 RANGE_EDGE_TIER_WEIGHT 进参数锁，CONFIG_VERSION→2026-12-01-r3.23，Pyodide 436 passed。"
 }

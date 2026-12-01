@@ -65,7 +65,7 @@ def test_open_risk_counts_system_positions_and_resting_orders(monkeypatch, tmp_p
     monkeypatch.setattr(cycle, "_owner", lambda inst, p: "manual" if inst == "AVAX-USDT-SWAP" else "system")
     monkeypatch.setattr(cycle, "_load_pending", lambda: {"ETH-USDT-SWAP": {"algo_id": "A", "risk": 7.0},
                                                          "XRP-USDT-SWAP": {"note": "还没挂交易所触发单"}})
-    monkeypatch.setattr(cycle, "_load_range", lambda: {"DOGE-USDT-SWAP": {"orders": {"long": {"ord_id": "R"}}}})
+    monkeypatch.setattr(cycle, "_load_range", lambda: {"DOGE-USDT-SWAP": {"orders": {"long": [{"ord_id": "R"}]}}})
     pos = [{"inst": "SOL-USDT-SWAP", "posSide": "long", "pos": 1.0, "avgPx": 100.0},
            {"inst": "BTC-USDT-SWAP", "posSide": "short", "pos": 1.0, "avgPx": 95000.0},
            {"inst": "LINK-USDT-SWAP", "posSide": "long", "pos": 3.0, "avgPx": 20.0},     # 对不上记录：按一单确认单
