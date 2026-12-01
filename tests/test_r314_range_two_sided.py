@@ -40,10 +40,11 @@ def test_reversal_closes_the_older_side_and_leaves_the_new_one(rsb, ex):
 
 
 def test_narrow_range_keeps_only_the_favoured_side(pa):
-    # r3.16（用户 2026-12-01“窄区间退单边”）：2–3 ATR 的窄区间只挂占优的一边；够宽（>= 3 ATR）才两头都挂
-    pa["dir"] = "bullish"                                       # §2.3 近端偏多 → range_side_bias 偏多
-    narrow = br.decide_range(_frame(_rows(squeeze=0.6)), 0.01)  # 高度 1.2 / atr 0.5 = 2.4 ATR：窄
+    # r3.16 窄区间退单边 + r3.20 偏向退单边：窄区间 或 有方向偏向 → 只挂占优一边；干净无偏向的宽区间才两头都挂
+    pa["dir"] = "bullish"                                       # §2.3 近端偏多 → 有偏向 → 只挂多（宽窄都如此）
+    narrow = br.decide_range(_frame(_rows(squeeze=0.6)), 0.01)  # 窄 + 偏多
     assert narrow["outcome"] == "trade" and list(narrow["plans"]) == ["long"]
-    assert "区间偏窄" in narrow["reason"] and narrow["range"]["side_pick"]["pick"] == "long"
-    wide = br.decide_range(_frame(_rows()), 0.01)              # 高度 2.0 / atr 0.5 = 4.0 ATR：宽，两头都挂
+    assert narrow["range"]["side_pick"]["pick"] == "long"
+    pa["dir"] = "neutral"                                       # 干净无偏向的宽区间才两头都挂
+    wide = br.decide_range(_frame(_rows()), 0.01)              # 高度 4.0 ATR、中性 → 两头挂
     assert sorted(wide["plans"]) == ["long", "short"] and wide["range"]["side_pick"]["pick"] == "both"

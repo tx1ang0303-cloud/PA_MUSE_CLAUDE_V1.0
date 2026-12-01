@@ -75,8 +75,8 @@ def pa(monkeypatch):
 
 
 def test_clean_range_gives_both_sides(pa):
-    # r3.14（用户 2026-11-30“两边同时挂单”）：两头都定价、两头都挂（没有强推 / 放量冲边时）
-    pa["dir"] = "bullish"
+    # r3.14 两头都挂 + r3.20：只有干净无方向偏向（score=0，近端方向中性 + 成交量均衡）的宽区间才两头都挂
+    pa["dir"] = "neutral"
     res = br.decide_range(_frame(_rows()), 0.01)
     assert res["outcome"] == "trade" and res["kind"] == "range" and res["plan"] is None
     assert (res["range"]["high"], res["range"]["low"]) == (101.0, 99.0)
@@ -84,7 +84,7 @@ def test_clean_range_gives_both_sides(pa):
     assert all(res["range"]["spread"].values())                     # 前后半段上下沿都碰过
     assert list(res["plans"]) == ["long", "short"]                  # r3.14：两头都挂
     assert "多单挂 99.16" in res["reason"] and "空单挂 100.84" in res["reason"]
-    assert res["range"]["side_pick"]["pick"] == "both" and res["range"]["side_pick"]["score"] >= 1
+    assert res["range"]["side_pick"]["pick"] == "both" and res["range"]["side_pick"]["score"] == 0   # r3.20：中性才两头挂
     lg, sh = res["plans"]["long"], res["plans"]["short"]            # r3.14：两头都在同一个结论里
     # r3.19：入场在边缘往里 8%（原 15%）、止损在边缘外 20%；r3.2 止盈三段：TP1 中线、TP2 对面挂单价 3/4、TP3 对面挂单价
     assert (lg["entry_price"], lg["stop_loss_price"], lg["take_profit_price"], lg["take_profit_price_2"],
@@ -141,7 +141,7 @@ def test_strong_push_pulls_the_order_on_that_edge(pa):
     assert res["outcome"] == "trade" and list(res["plans"]) == ["long"] and "强推不去接" in res["reason"]
     pa["dir"] = "bearish"                                         # 朝下沿冲得猛：下沿先不挂多
     assert list(br.decide_range(_frame(_rows()), 0.01)["plans"]) == ["short"]
-    pa["mom"] = "否"                                              # 惯性不强：没有强推，r3.14 两头都挂
+    pa["dir"], pa["mom"] = "neutral", "否"                        # 惯性不强 + 无方向偏向：r3.14/r3.20 两头都挂
     res = br.decide_range(_frame(_rows()), 0.01)
     assert list(res["plans"]) == ["long", "short"] and "强推不去接" not in res["reason"]
 
