@@ -102,7 +102,7 @@ MIN_RISK_PCT = 0.003
 # 2026-11-29 审查新增的开关与记录：
 ALLOW_HEDGE = False  # False：已有反向仓位时 Tier 2a/2b 不开对冲仓，直接跳过（Tier 1 仍是先平反向仓再开）
 TIER2B_MODE = "shadow"  # "shadow" 只记录本来会下的单、不下单；回放验证期望为正后再改 "live"
-CONFIG_VERSION = "2026-12-02-r3.26.1"  # 每次改参数或逻辑都更新（r3.26.1：GPT 复核 r3.26 发现两条修不彻底——#2 撤单先查状态、状态未知/仍live 都不释放预留(原先读成交量后再查状态、第二次查询失败会误释放)；#3 回踩单只走每轮检查、不挂交易所条件单(交易所条件单在回踩价就触发、绕过突破确认)；#4 尾仓因 detail 无 runner 字段+对账重分=当前空操作无害，拆 r3.26.2 单独做对。r3.26：GPT 执行层审查修复 5 项——①杠杆命令硬失败也停不下主单、②撤单补"待终态确认"再释放预留、③回踩单先确认突破再等回踩入场、④runner 单给末段留尾仓(r3.18 才真生效)、⑤r3.25 抢占门槛改"挂得久为主+期望护栏+埋点"(原 0.30R 数学不可达=死功能)；r3.25：额度抢占/撤旧换新——更优的新区间信号被"额度不够"挡住时，撤掉别的标的上期望更低、挂够久、记录了期望的旧区间单腾额度，三重保守闸，只动区间挂单；r3.24.2：只读工具改动、交易逻辑不变——export_history 加 --insts CLI，可拉动态筛进来的山寨 ZEC/ENA/UNI 等历史供"高波动→只做区间"选标调整回测验证；r3.24.1：P0-1 回测收敛去质量闸留量闸 + export_data 上传带 sha 修 422；r3.24：对抗式深度审计修复 9 项）
+CONFIG_VERSION = "2026-12-02-r3.26.1"  # 每次改参数或逻辑都更新（r3.26.1：GPT 复核 r3.26 发现 3 条修不彻底(只改单元/本地路径、漏并行生产路径)，本版全补完——#2 撤单先查状态、状态未知/仍live 都不释放预留(原先读成交量后再查状态、第二次查询失败会误释放)；#3 回踩单只走每轮检查、不挂交易所条件单(交易所条件单在回踩价就触发、绕过突破确认)；#4 runner 端到端穿进 detail/state(原 detail 无 runner→尾仓是空操作)+attach_missing_oco/reconcile 按「持仓−固定尾仓」定量(原对账把尾仓当差额重分成满仓、r3.18 从没真生效)，尾仓按原始开仓张数固定。r3.26：GPT 执行层审查修复 5 项——①杠杆命令硬失败也停不下主单、②撤单补"待终态确认"再释放预留、③回踩单先确认突破再等回踩入场、④runner 单给末段留尾仓(r3.18 才真生效)、⑤r3.25 抢占门槛改"挂得久为主+期望护栏+埋点"(原 0.30R 数学不可达=死功能)；r3.25：额度抢占/撤旧换新——更优的新区间信号被"额度不够"挡住时，撤掉别的标的上期望更低、挂够久、记录了期望的旧区间单腾额度，三重保守闸，只动区间挂单；r3.24.2：只读工具改动、交易逻辑不变——export_history 加 --insts CLI，可拉动态筛进来的山寨 ZEC/ENA/UNI 等历史供"高波动→只做区间"选标调整回测验证；r3.24.1：P0-1 回测收敛去质量闸留量闸 + export_data 上传带 sha 修 422；r3.24：对抗式深度审计修复 9 项）
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 TIER2B_SHADOW_LOG = BASE / "tier2b_shadow.jsonl"  # Tier 2b 影子单记录
 
@@ -1921,6 +1921,7 @@ def _rule_order_context(sym, st, order_type):
            "entry_price": st["entry"], "stop_loss_price": st["stop"],
            "take_profit_price": st["tp1"], "take_profit_price_2": st["tp2"],
            "take_profit_price_3": st.get("tp3"), "stop_stages": st.get("stages") or [],   # r3.2 分段
+           "runner": st.get("runner"), "runner_atr": st.get("runner_atr"),   # r3.26.1（#4）：强趋势末段留尾仓
            "trade_confidence": st.get("confidence") or 60, "estimated_win_rate": st.get("win"),
            "cost_loss_pct": st.get("cost_loss_pct")}   # r3.7：按风险定仓把亏损侧成本算进去
     dec_path = BASE / f"headless_out_{sym['symbol'].lower()}_rules" / "decision_summary.json"
@@ -2062,6 +2063,7 @@ def register_rule_setups(results, now=None):
             "entry": plan.get("entry_price"), "stop": plan.get("stop_loss_price"),
             "tp1": plan.get("take_profit_price"), "tp2": plan.get("take_profit_price_2"),
             "tp3": plan.get("take_profit_price_3"), "stages": plan.get("stop_stages") or [],   # r3.2 分段
+            "runner": plan.get("runner"), "runner_atr": plan.get("runner_atr"),   # r3.26.1（#4）：强趋势末段留尾仓端到端穿进桥接/state
             "pullback": plan.get("pullback"), "breakout_px": plan.get("breakout_px"),   # r3.26（#3）：回踩单先确认突破再等回踩
             "win": plan.get("estimated_win_rate"), "confidence": plan.get("trade_confidence"),
             "cost_win_pct": plan.get("cost_win_pct") or 0.0008,

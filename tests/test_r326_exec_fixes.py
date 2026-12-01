@@ -211,3 +211,123 @@ def test_non_runner_splits_full_position(monkeypatch):
                             tick_sz=0.01, tp3=None, stages=[99.0], runner_tail_frac=0.0)
     assert ex.tp_sum() == 6.0    # 非 runner：全仓分给 TP
     assert ex.sl_sum() == 6.0
+
+
+# ============ ④ runner 端到端：穿线 + build_commands + 对账留尾仓（含"下轮对账/重启"时点） ============
+
+def test_runner_tail_lots_helper():
+    assert bridge.runner_tail_lots(6, 1, True) == 2.0     # floor(6/3)
+    assert bridge.runner_tail_lots(6, 1, False) == 0.0    # 非 runner
+    assert bridge.runner_tail_lots(2, 1, True) == 0.0     # floor(0.66)=0，留不出整手
+    assert bridge.runner_tail_lots(1, 1, True) == 0.0
+
+
+def test_build_commands_carries_runner():
+    dec = {"order_type": "突破单", "order_direction": "做多", "entry_price": 100.0, "stop_loss_price": 98.0,
+           "take_profit_price": 101.0, "take_profit_price_2": 102.0, "trade_confidence": 60,
+           "runner": True, "runner_atr": 0.5}
+    _, d = bridge.build_commands(dec, "SOL-USDT-SWAP", 50, 25, 1.0, 1.0, 0.01)
+    assert d["runner"] is True and d["runner_atr"] == 0.5          # runner 进了 detail（→record_* 存进 state）
+    _, d2 = bridge.build_commands(dict(dec, runner=False, runner_atr=None), "SOL-USDT-SWAP", 50, 25, 1.0, 1.0, 0.01)
+    assert d2["runner"] is False
+
+
+def test_register_threads_runner_to_pending(monkeypatch, rsb):
+    monkeypatch.setattr(cycle, "place_rule_trigger", lambda sym, st, reserved=0.0: (None, 0.0))
+    trade = {"symbol": "SOL", "outcome": "trade", "setup": "H2", "system": "crypto",
+             "plan": {"order_direction": "做多", "entry_price": 70.5, "stop_loss_price": 70.0,
+                      "take_profit_price": 71.5, "take_profit_price_2": 72.0, "take_profit_price_3": None,
+                      "estimated_win_rate": 50, "trade_confidence": 60, "tier": "确认",
+                      "runner": True, "runner_atr": 0.4}}
+    st = cycle.register_rule_setups([trade], now=1000.0)["SOL-USDT-SWAP"]
+    assert st["runner"] is True and st["runner_atr"] == 0.4        # runner 穿进待触发单（→ dec → detail → state）
+
+
+# —— 对账：runner 位的止盈只覆盖「持仓 − 固定尾仓」，稳态不 churn；重启后同样（rec 从 state 读） ——
+
+import importlib.util   # noqa: E402
+
+INST = "SOL-USDT-SWAP"
+
+
+@pytest.fixture
+def tg(monkeypatch, tmp_path):
+    import pathlib
+    root = pathlib.Path(bridge.__file__).resolve().parent
+    spec = importlib.util.spec_from_file_location("trade_guard_r326", root / "trade_guard.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    monkeypatch.setattr(mod, "STATE_FILE", tmp_path / "trade_state.json")
+    monkeypatch.setattr(mod, "BASE", tmp_path)
+    return mod
+
+
+class _FakeEx:
+    def __init__(self, positions, algos, orders, fills):
+        self.positions, self.algos, self.orders, self.fills = positions, algos, orders, fills
+        self.tps, self.cancelled = [], []
+
+    def okx_json(self, *a, timeout=60):
+        if a[:2] == ("account", "positions"):
+            return [dict(p) for p in self.positions]
+        if a[:3] == ("swap", "algo", "orders"):
+            return [dict(x) for x in self.algos]
+        if a[:2] == ("swap", "orders"):
+            return [dict(o) for o in self.orders]
+        if a[:2] == ("swap", "fills"):
+            return list(self.fills)
+        return None
+
+    def okx(self, *a, timeout=60):
+        if a[:2] == ("swap", "cancel"):
+            self.cancelled.append(a[a.index("--ordId") + 1])
+        return True, ""
+
+    def run_cmd(self, cmd):
+        return True
+
+
+def _wire_tg(monkeypatch, tg, ex):
+    monkeypatch.setattr(tg, "_okx_json", ex.okx_json)
+    monkeypatch.setattr(tg, "_okx", ex.okx)
+    monkeypatch.setattr(tg, "position_owner", lambda inst, p: "system")
+    monkeypatch.setattr(tg, "is_system_order", lambda o: True)
+    monkeypatch.setattr(bridge, "run_cmd", ex.run_cmd)
+    # reconcile 内部 `from pa_agent_bridge_live_soxl import place_tp_legs`，要 patch bridge 上的属性
+    monkeypatch.setattr(bridge, "place_tp_legs",
+                        lambda inst, side, levels, tick_sz=0.0: (ex.tps.append(levels) or (True, "限价")))
+
+
+def _tp_order(oid, px, sz):
+    return {"ordId": oid, "posSide": "long", "side": "sell", "ordType": "limit", "px": px, "sz": sz,
+            "accFillSz": "0", "state": "live", "tag": "CLI", "reduceOnly": "true", "cTime": "1000"}
+
+
+def _runner_rec(tg, sz=6):
+    tg.save_state({"positions": {f"{INST}|long": {
+        "instId": INST, "posSide": "long", "sz": sz, "entry": 100.0, "sl": 98.0,
+        "tp1": 101.0, "tp2": 102.0, "tp3": None, "stages": [], "stages_placed": True, "tp_done": 0,
+        "runner": True, "runner_atr": 0.5}}})
+
+
+POS = {"posSide": "long", "pos": "6", "avgPx": "100", "margin": "10", "cTime": "1000"}
+SL_ALGO = {"algoId": "s1", "posSide": "long", "slTriggerPx": "98.0", "sz": "6", "state": "live",
+           "tag": "CLI", "cTime": "2000"}
+
+
+def test_reconcile_resplits_runner_to_tp_cover(monkeypatch, tg):
+    # r3.26 残留态：止盈腿覆盖全仓 6（3+3）。对账应重分成「持仓 6 − 尾仓 2 = 4」，尾仓留给 ATR 跟踪。
+    ex = _FakeEx([POS], [SL_ALGO], [_tp_order("t1", "101.0", "3"), _tp_order("t2", "102.0", "3")], [])
+    _wire_tg(monkeypatch, tg, ex)
+    _runner_rec(tg)
+    tg.reconcile_algos(INST, lambda m: None, 1.0)
+    assert ex.tps and round(sum(s for _, s in ex.tps[-1]), 8) == 4.0   # 只覆盖 4 张（留 2 张尾仓）
+
+
+def test_reconcile_no_churn_when_tail_already_reserved(monkeypatch, tg):
+    # 稳态：止盈腿已是 4（= 持仓 6 − 尾仓 2）。对账不应再撤、不应重挂（否则每轮 churn、尾仓反复被动）。
+    ex = _FakeEx([POS], [SL_ALGO], [_tp_order("t1", "101.0", "2"), _tp_order("t2", "102.0", "2")], [])
+    _wire_tg(monkeypatch, tg, ex)
+    _runner_rec(tg)
+    tg.reconcile_algos(INST, lambda m: None, 1.0)
+    assert ex.tps == [] and ex.cancelled == []                        # 没重挂、没撤止盈腿

@@ -395,9 +395,19 @@ def attach_missing_oco(inst_id: str, lot_sz: float, log,
                 stages_ok = _add_sl_stages(inst_id, side, p, stages, lot_sz, log, live)
         ok_tp_place, tp_how = (True, "")
         if not has_tp and tps_left:
-            ok_tp_place, tp_how = place_tp_legs(inst_id, side, split_tps(p["pos"], tps_left, lot_sz),
-                                                tick_sz)
-            log(f"[{inst_id}] {side} 仓止盈补挂：{tp_how}")
+            # r3.26.1（#4）：runner 单只把「持仓 − 固定尾仓」分给止盈，尾仓留给 protect_profits 的 ATR 跟踪；
+            # 尾仓按原始开仓张数固定（非 runner tail=0、与原来一样）。止损（上面）仍覆盖全仓，尾仓不裸奔。
+            from pa_agent_bridge_live_soxl import runner_tail_lots as _tail_lots
+            # 只对 r3.18 的 ATR 跟踪 runner（runner_atr 且无 tp3）留尾仓；r3.6 区间转趋势 runner（有 runner_edge/tp3）不留
+            _atr_runner = bool(rec0.get("runner") and rec0.get("runner_atr") and not tp3)
+            _tail = _tail_lots(max(_f(rec0.get("sz")) or 0, p["pos"]), lot_sz, _atr_runner)
+            _tp_cover = max(0.0, round(p["pos"] - _tail, 8))
+            if _tp_cover > 0:
+                ok_tp_place, tp_how = place_tp_legs(inst_id, side, split_tps(_tp_cover, tps_left, lot_sz),
+                                                    tick_sz)
+                log(f"[{inst_id}] {side} 仓止盈补挂：{tp_how}" + (f"（留尾仓 {_tail}）" if _tail else ""))
+            else:
+                tp_how = "末段尾仓，交给 ATR 跟踪"   # runner 已到末段：不挂固定止盈
         ok = ok_sl_cmd and ok_tp_place
         if ok and not has_sl:
             # 复查：run_cmd 只看进程退出码，OKX 拒单时 CLI 仍可能返回 0，
@@ -906,17 +916,26 @@ def reconcile_algos(inst_id: str, log, lot_sz: float | None = None):
                         and is_system_order(x)]
             remaining = sum(max(0.0, (_f(o.get("sz")) or 0) - (_f(o.get("accFillSz")) or 0)) for o in lim) \
                 + sum(_f(x.get("sz")) or 0 for x in tp_algos)
-            if abs(remaining - p["pos"]) > max(lot_sz * 0.5, 1e-9):
+            _rec = _rec_for((load_state().get("positions") or {}).get(f"{inst_id}|{side}"), p)
+            # r3.26.1（#4）：runner 单给末段留固定尾仓——止盈只覆盖「持仓 − 尾仓」，差额判定也按它。否则对账每轮看到
+            # 「止盈腿 < 持仓」就把尾仓当差额重分成满仓两段、末段永远留不住（r3.18"让利润跑"从没真生效）。尾仓按原始
+            # 开仓张数（rec.sz，只增不减）固定、不随持仓缩小重算，每轮口径一致。非 runner tail=0、行为与原来完全一样。
+            from pa_agent_bridge_live_soxl import split_tps as _split_tps, runner_tail_lots as _tail_lots
+            # 只对 r3.18 的 ATR 跟踪 runner（runner_atr 且无 tp3）留尾仓；r3.6 区间转趋势 runner（有 tp3）不留
+            _atr_runner = bool(_rec.get("runner") and _rec.get("runner_atr") and not _f(_rec.get("tp3")))
+            tail = _tail_lots(max(_f(_rec.get("sz")) or 0, p["pos"]), lot_sz, _atr_runner)
+            tp_cover = max(0.0, round(p["pos"] - tail, 8))
+            if abs(remaining - tp_cover) > max(lot_sz * 0.5, 1e-9):
                 prices = sorted({_f(o.get("px")) for o in lim if _f(o.get("px"))}
                                 | {_f(x.get("tpTriggerPx")) for x in tp_algos},
                                 reverse=(side == "short"))[:3]  # TP1 在前（离入场近的价格）；r3.2 最多三段
                 # r3.2 审查修正：有这笔仓的记录时按计划的 TP1–TP3 重挂（去掉已成交的段），不只用现存腿的价位
                 # （持仓小时只挂得出一段，长大后要把后面几段补回来）
-                _rec = _rec_for((load_state().get("positions") or {}).get(f"{inst_id}|{side}"), p)
                 _plan_tps = [x for x in (_f(_rec.get("tp1")), _f(_rec.get("tp2")), _f(_rec.get("tp3"))) if x]
                 if _plan_tps[int(_rec.get("tp_done") or 0):]:
                     prices = _plan_tps[int(_rec.get("tp_done") or 0):]
-                log(f"[{inst_id}] {side} 仓止盈腿合计 {remaining} 张、持仓 {p['pos']} 张，按原价位 {prices} 重挂。")
+                log(f"[{inst_id}] {side} 仓止盈腿合计 {remaining} 张、持仓 {p['pos']} 张"
+                    + (f"（留尾仓 {tail}、止盈覆盖 {tp_cover}）" if tail else "") + f"，按原价位 {prices} 重挂。")
                 cancelled_all = True
                 for o in lim:
                     ok, out = _okx("swap", "cancel", inst_id, "--ordId", str(o.get("ordId")))
@@ -924,11 +943,12 @@ def reconcile_algos(inst_id: str, log, lot_sz: float | None = None):
                 for x in tp_algos:
                     ok, out = _okx("swap", "algo", "cancel", "--instId", inst_id, "--algoId", str(x.get("algoId")))
                     cancelled_all = cancelled_all and ok
-                if cancelled_all and prices:
-                    from pa_agent_bridge_live_soxl import split_tps as _split_tps
-                    levels = _split_tps(p["pos"], prices, lot_sz)   # r3.2：几段平分，分不出时只留近的
+                if cancelled_all and prices and tp_cover > 0:
+                    levels = _split_tps(tp_cover, prices, lot_sz)   # r3.2：几段平分，分不出时只留近的；r3.26.1：只分「持仓−尾仓」
                     ok_tp, how = place_tp_legs(inst_id, side, levels)
                     log(f"[{inst_id}] {side} 仓止盈重挂：{how if ok_tp else '未完成，下轮裸仓检查补挂'}")
+                elif cancelled_all and tp_cover <= 0:
+                    log(f"[{inst_id}] {side} 仓已到末段尾仓 {p['pos']} 张，撤掉固定止盈、交给 ATR 跟踪（r3.18）。")
                 elif not cancelled_all:
                     log(f"[{inst_id}] {side} 仓止盈腿撤单有失败，本轮不重挂，下轮再对账。")
             continue  # 有限价止盈腿时不走下面条件单的逐腿跟随
