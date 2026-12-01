@@ -340,15 +340,12 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
         # r3.22（用户“非强趋势单做突破回踩”）：只有均衡档的二次入场投机单回踩进（追高最吃亏的那批）；强趋势（is_runner）
         # 在突破点追（r3.18 让它吃大行情、等回踩会踏空），保守档本就是最严格的趋势确认单、也直接追（不削弱它）。
         pullback = bool(stance == "均衡" and not is_runner and not trial)
-        # P0-1（r3.24 审计）：非试仓突破单加"突破质量 + 量"闸——假/弱突破（breakout_quality=failed/wick_probe）或
-        # 信号棒量比低于下限不追（breakout_quality 由 market_features 算好，原来只喂 LLM、规则引擎零引用）。正是
-        # ZEC 那类"追弱突破被回撤"的系统失血点。getattr 兜测试里不带该字段的 SimpleNamespace feats（默认 none 放行）。
-        if not trial:
-            bq = getattr(feats, "breakout_quality", "none")
-            if bq in ("failed", "wick_probe"):
-                return done("wait", f"突破质量不合格（{bq}，假/弱突破），不追", setup=tag)
-            if vr_runner is not None and vr_runner < BREAKOUT_MIN_VOLUME_RATIO:
-                return done("wait", f"突破信号棒量比 {vr_runner:.2f} < {BREAKOUT_MIN_VOLUME_RATIO:g}，量不足不追", setup=tag)
+        # P0-1（r3.24 审计 → r3.24.1 回测收敛）：非试仓突破单加"量闸"——信号棒量比低于下限不追（ZEC 量比 0.25 这类
+        # 低量弱突破照样挡，有据、低误杀）。r3.24 原本还有 breakout_quality=failed/wick_probe 闸，但核心池 A/B 回测
+        # 显示它把本该盈利的突破误杀（约 -21R/周）——breakout_quality 是"最近那次突破站没站稳"的过去式环境标签、不是
+        # 本单的入场预测，故 r3.24.1 去掉该闸、只留量闸。追弱突破的残余由 r3.22 回踩入场 + 前向 per-setup 数据继续兜。
+        if not trial and vr_runner is not None and vr_runner < BREAKOUT_MIN_VOLUME_RATIO:
+            return done("wait", f"突破信号棒量比 {vr_runner:.2f} < {BREAKOUT_MIN_VOLUME_RATIO:g}，量不足不追", setup=tag)
         sb_h, sb_l, sb_c = float(signal_bar.high), float(signal_bar.low), float(signal_bar.close)
         if long:
             brk = sb_h + tick

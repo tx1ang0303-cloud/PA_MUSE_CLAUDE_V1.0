@@ -1,8 +1,8 @@
 {
- "tag": "v2026.12.01-r3.24",
+ "tag": "v2026.12.01-r3.24.1",
  "set_at": "2026-12-01",
  "set_by": "claude",
  "approved_by": "user",
- "approved_message": "批准 r3.24（用户）",
- "reason": "r3.24 对抗式深度审计（11 finder×2 对抗验证，62 agent）修复 9 项：P0-1 非试仓确认/提前突破单加 breakout_quality(failed/wick_probe 不追)+信号棒量比(<1.0 不追)闸——直打 ZEC 两笔追弱突破=系统全部净亏的失血点(该特征原只喂 LLM、规则引擎零引用)；P0-2 _closed_owner「价格邻近残留计划」回退不看杠杆，手动 50x SOXL 爆仓会被误判系统单污染熔断/动态额度——改 CLI fills 到 100 条上限(可能截断)时不信此回退、保守判手动(保护记录按 ctime 精确对上仍算系统)；P1-1 保本/锁利目标段已 amend 成保本价+全仓即记 breakeven(不再因其余段撤不干净而跳过记录)+reconcile 先撤掉比记录止损更松的残留段再重分——保本不再被 _resize_sl_legs 重分回旧亏损段；P1-2/3 区间 §2.4 有弱/中 AIL/AIS 趋势时只挂顺 Always-In 腿、不 fade 逆势腿(纯震荡无 Always-In 仍按 r3.21 双吃)；P1-4 manual_busy 冷却到期仅本轮成功枚举账户才解锁(持仓查询连续失败不再悄悄解除手动占用、与手动仓对打)；P1-5 无持仓方向孤儿算法单只认 CLI tag 才撤(不再仅凭止损价巧合匹配残留计划误撤用户手动止损)；P2-1 保护单复查核对已挂止损覆盖张数>=持仓(容差半 lot，防分段静默挂失败留部分裸仓，防御性)；P2-3 SELECTION_FILE 走 PA_SELECTION_FILE env(测试不污染线上当日选标，同 INSTRUMENTS_FILE/QUOTA_FILE)；P2-4 回踩入场仅当信号棒收盘价在回踩位外侧(真有回撤空间)才用、否则退回突破点。P2-2(反手固定平先开腿)暂留——已被 P1-2/3 大部分预防。更新 3 个锁旧行为测试(test_r30_range/test_r322_breaker_system_only/test_r32_review_fixes)+新增 tests/test_r324_audit_fixes.py(8 用例)，CONFIG_VERSION→2026-12-01-r3.24，Pyodide 445 passed。"
+ "approved_message": "① 维持均衡，直接发 r3.24.1（用户）",
+ "reason": "r3.24.1 两件事：①P0-1 回测收敛——去掉 breakout_quality=failed/wick_probe 质量闸、只留信号棒量比闸。核心池 A/B 回测(审查/r324_backtest.py,16符号一周)显示质量闸把本该盈利的突破误杀:它拦掉的78个信号放行是+21R/胜率46.6%,留下的32个反而最差(-8R/22.7%);breakout_quality 是「最近那次突破站没站稳」的过去式环境标签、非本单入场预测。量闸保留(ZEC 量比0.25 低量弱突破照挡,有据低误杀),追弱突破残余由 r3.22 回踩+前向per-setup数据兜。局限:回测16核心符号不含失血主力ZEC/ENA/UNI、信号级、出场粗模拟,A/B方向可信绝对数不可信。挡位经审查维持均衡(用户选①:保守只管顺势小头/会砍盈利的核心突破/与本次收敛方向相反,不切)。②export_data 上传带 sha 修 422(github_put_file PUT 不带 sha、往已存在路径重传被 GitHub 拒成422;加 github_get_sha 先 GET 拿 sha,存在带上更新、404不带创建)。测试:test_r324 两质量测试改为质量闸已去掉、照常下单、test_export_data 适配 GET→PUT+新增已存在带sha回归,CONFIG_VERSION→r3.24.1,Pyodide 445 passed。"
 }

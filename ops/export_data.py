@@ -43,6 +43,7 @@ import re
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime
@@ -341,11 +342,34 @@ def export(base: Path, out_root: Path, hours: float, log_lines: int = 40000,
 
 # ── 上传到数据仓库（GitHub contents API，Bearer）────────────────────────────────
 
-def github_put_file(repo: str, path: str, content: bytes, token: str, message: str,
-                    opener=urllib.request.urlopen) -> int:
+def github_get_sha(repo: str, path: str, token: str, opener=urllib.request.urlopen):
+    """已存在文件的 blob sha（GitHub contents API 更新文件时必须带上，否则 422）；文件不存在(404)返回 None。
+    r3.24.1（用户 2026-12-01 指出）：原来 PUT 不带 sha，往已存在路径重传（补传失败的那个文件、或重跑同一天目录）
+    会被 GitHub 拒成 422。日常导出每次写新日期目录所以没撞上。"""
     url = f"https://api.github.com/repos/{repo}/contents/{urllib.parse.quote(path)}"
-    body = json.dumps({"message": message,
-                       "content": base64.b64encode(content).decode("ascii")}).encode("utf-8")
+    req = urllib.request.Request(url, method="GET", headers={
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "okx-pa-export",
+    })
+    try:
+        with opener(req, timeout=60) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None   # 新文件：不带 sha 走创建
+        raise
+    return data.get("sha") if isinstance(data, dict) else None
+
+
+def github_put_file(repo: str, path: str, content: bytes, token: str, message: str,
+                    opener=urllib.request.urlopen, sha: str | None = None) -> int:
+    url = f"https://api.github.com/repos/{repo}/contents/{urllib.parse.quote(path)}"
+    payload = {"message": message, "content": base64.b64encode(content).decode("ascii")}
+    if sha:
+        payload["sha"] = sha   # r3.24.1：更新已存在文件必须带 sha，否则 422
+    body = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(url, data=body, method="PUT", headers={
         "Authorization": f"Bearer {token}",
         "Accept": "application/vnd.github+json",
@@ -361,7 +385,8 @@ def upload_dir(export_dir: Path, repo: str, token: str, opener=urllib.request.ur
     n = 0
     for p in sorted(x for x in export_dir.rglob("*") if x.is_file()):
         rel = p.relative_to(export_dir.parent).as_posix()   # 例：2026-11-30_060000/decisions.jsonl.gz
-        status = github_put_file(repo, rel, p.read_bytes(), token, f"数据导出 {rel}", opener=opener)
+        sha = github_get_sha(repo, rel, token, opener=opener)   # r3.24.1：已存在则带 sha 更新，避免重传 422
+        status = github_put_file(repo, rel, p.read_bytes(), token, f"数据导出 {rel}", opener=opener, sha=sha)
         if status not in (200, 201):
             raise RuntimeError(f"上传失败 {rel}: HTTP {status}")
         n += 1

@@ -102,7 +102,7 @@ MIN_RISK_PCT = 0.003
 # 2026-11-29 审查新增的开关与记录：
 ALLOW_HEDGE = False  # False：已有反向仓位时 Tier 2a/2b 不开对冲仓，直接跳过（Tier 1 仍是先平反向仓再开）
 TIER2B_MODE = "shadow"  # "shadow" 只记录本来会下的单、不下单；回放验证期望为正后再改 "live"
-CONFIG_VERSION = "2026-12-01-r3.24"  # 每次改参数或逻辑都更新；日志与 trade_journal.jsonl 按它统计（r3.24：对抗式深度审计修复 9 项——P0-1 突破质量+量闸、P0-2 成交截断时归因保守判手动、P1-1 保本必记+对账撤更松残段、P1-2/3 区间弱趋势不 fade 逆势腿、P1-4 检测失败不解除手动占用、P1-5 孤儿单只认 CLI tag、P2-1 止损覆盖张数校验、P2-3 SELECTION_FILE 走 env、P2-4 回踩需有空间；r3.23.1：trade_journal 记 setup/range_tier）
+CONFIG_VERSION = "2026-12-01-r3.24.1"  # 每次改参数或逻辑都更新（r3.24.1：P0-1 回测收敛——去掉 breakout_quality 质量闸只留量闸[核心池 A/B 显示质量闸误杀本该盈利的突破约-21R/周，而量闸挡 ZEC 0.25 低量弱突破有据]；顺带修 export_data.py 上传不带 sha 导致重传 422；r3.24：对抗式深度审计修复 9 项）
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 TIER2B_SHADOW_LOG = BASE / "tier2b_shadow.jsonl"  # Tier 2b 影子单记录
 
