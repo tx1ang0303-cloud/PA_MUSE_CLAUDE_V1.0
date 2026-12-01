@@ -157,16 +157,20 @@ def test_strong_push_pulls_the_order_on_that_edge(pa):
 
 
 def test_trend_inside_the_window_is_not_a_range(pa):
-    # 前半段在 99–100 来回、后半段在 100–101 来回：上下沿都碰过两次以上，但下沿只在前半段、上沿只在后半段
+    # 前半段在 99–100 来回、后半段在 100–101 来回：下沿只在前半段、上沿只在后半段——是趋势里的一段，不该当区间
     rows = _rows(blocks=2, shift=-0.5, squeeze=0.5) + _rows(blocks=2, shift=0.5, squeeze=0.5)
     res = br.decide_range(_frame(rows), 0.01)
-    assert res["outcome"] == "wait" and "没有横盘走满" in res["reason"]
+    # 真实意图：不接成区间（wait）。r3.27 窗口 100→60 后，这段改由"碰沿次数不够"先挡（而非"没横盘走满"）——
+    # 两道闸都正确地拒掉趋势段，故不钉死具体原因，只校验没产出可做区间。
+    assert res["outcome"] == "wait" and not res.get("plans")
+    assert ("没有横盘走满" in res["reason"]) or ("还没走出来" in res["reason"])
 
 
 def test_not_enough_bars_waits(pa):
-    short = KlineFrame(symbol="SOXL", timeframe="5m", bars=_frame(_rows()).bars[:100],
-                       indicators=IndicatorBundle(ema20=(100.0,) * 100, atr14=(0.5,) * 100), snapshot_ts_local_ms=1)
-    assert br.RANGE_LOOKBACK == 100
+    # r3.27：RANGE_LOOKBACK 100→60，需 >=61 根才判区间；给 60 根（< LOOKBACK+1）触发"K 线不足"的 wait
+    short = KlineFrame(symbol="SOXL", timeframe="5m", bars=_frame(_rows()).bars[:60],
+                       indicators=IndicatorBundle(ema20=(100.0,) * 60, atr14=(0.5,) * 60), snapshot_ts_local_ms=1)
+    assert br.RANGE_LOOKBACK == 60
     assert br.decide_range(short, 0.01)["outcome"] == "wait"
 
 
