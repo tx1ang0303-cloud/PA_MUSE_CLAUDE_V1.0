@@ -1,8 +1,8 @@
 {
- "tag": "v2026.12.02-r3.26.1",
+ "tag": "v2026.12.02-r3.27",
  "set_at": "2026-12-02",
  "set_by": "claude",
  "approved_by": "user",
- "approved_message": "批准 r3.26.1",
- "reason": "r3.26.1 GPT 复核上线的 r3.26(95f9a10) 发现 #2/#3/#4 只修了单元/本地路径、漏了并行生产路径（逐条对真实代码核过属实），本版三条全补完（用户「一起做」）：#2 _drop_range_order 改'撤单后先查状态，状态未知(None)或仍 live/部分成交都不删记录不释放预留、只有确认终态才读成交量结清'（修 r3.26 的'先读成交量后查状态、第二次状态查询失败会误当已撤没成交释放全部预留'；conftest _order_state 默认桩改终态 canceled）；#3 回踩单(st.pullback)一律只走每轮检查、不挂交易所条件单（build_trigger_entry_cmd 的 triggerPx=回踩价、上行到回踩价就触发、绕过 r3.26 只在轮询层加的突破确认；非回踩单照旧挂）；#4 runner 端到端穿进 st(register)→dec(_rule_order_context)→detail(build_commands 新增 runner/runner_atr)→state(record_*)，新增 bridge runner_tail_lots(尾仓按原始开仓张数 rec.sz 固定、不随持仓缩小重算)，trade_guard attach_missing_oco + reconcile 两处 TP 定量改按『持仓−固定尾仓』（差额判定也按它→稳态不 churn、到末段 tp_cover≤0 撤固定止盈交给 protect_profits 的 ATR 跟踪、止损两处仍覆盖全仓），且只对 r3.18 ATR 跟踪 runner(runner_atr 且无 tp3)留尾仓、不误伤 r3.6 区间转趋势 runner(有 tp3，test_r36 回归通过)——修 r3.26 的'detail 无 runner 字段=尾仓空操作'+'对账把尾仓当差额重分成满仓分光'。开关/回滚：整体随版本回 r3.26(=95f9a10)；#4 令 RUNNER_TAIL_FRAC=0 关；#3 不标 pullback 退回。CONFIG_VERSION→2026-12-02-r3.26.1，test_r326_exec_fixes.py 覆盖 #1~#4 的轮询/对账/重启多路径 + 重写 test_r325_quota_preempt.py，全量 Pyodide 472 passed。"
+ "approved_message": "批准 r3.27",
+ "reason": "r3.27 区间 RANGE_LOOKBACK 100→60（用户「改成 60 先」/「批准 r3.27」）：区间判定看最近多少根 5m K 线，100（约 8h）→60（约 5h）。碰沿次数 RANGE_MIN_TOUCHES=2 与前后三分之一结构闸不动（挡'趋势里一段假区间'的关键）。数据依据=审查/range_lookback_sweep.py（复用 r324_backtest 构帧/模拟，25 符号×8.5 天 5m，同一帧扫 100/60/48/36）：合格区间(币) 100=769/60=748/48=735/36=595（降更短反而少——短窗口凑不够每边≥2 次碰沿，'碰沿不够'拒绝 2346→6234 猛涨，两道闸此消彼长）；扣费期望噪声内非单调(100 -0.058R/60 +0.053R/48 -0.064R/36 +0.087R，48 当中塌=噪声)；止损<0.3%被否随窗口变短上升(31→64→99→144，短区间更窄、RR 更低)。60 是'和 100 持平、不明显变差'那档，按用户意愿先试（本质试水、非确定性改进）；48/36 否掉。RANGE_LOOKBACK 在 test_safety_bounds.LOCKED_R30_ENGINE 锁着（规程平时禁改），按用户明确批准同步解锁 100→60；test_r30_range 两处随之更新（K线不足用例改 60 根；趋势非区间用例改为只校验 wait+无可做区间、不钉死原因——60 窗口下改由碰沿不够先挡）。回滚=RANGE_LOOKBACK 改回 100 + test_safety_bounds 锁回 100（随版本回 r3.26.1）。局限：8 天信号级等权 1R 粗出场=方向/相对可信、绝对数不可信。CONFIG_VERSION→2026-12-02-r3.27，全量 Pyodide 472 passed。"
 }

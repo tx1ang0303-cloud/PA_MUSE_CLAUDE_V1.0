@@ -163,7 +163,7 @@ LOCKED_R30_CYCLE = {"RANGE_MARGIN_FACTOR": 0.25, "RANGE_EDGE_TIER_WEIGHT": 0.5, 
                     "RANGE_TIMEFRAME": "5m", "RANGE_TIER_LABEL": "股-区间",
                     # r3.1（用户 2026-11-30 定“直接做到r3.1”）：币也跑区间系统（24 小时）
                     "RANGE_CRYPTO_TIER_LABEL": "币-区间"}
-LOCKED_R30_ENGINE = {"RANGE_LOOKBACK": 100, "RANGE_MIN_TOUCHES": 2, "RANGE_EDGE_ZONE": 0.25,
+LOCKED_R30_ENGINE = {"RANGE_LOOKBACK": 60, "RANGE_MIN_TOUCHES": 2, "RANGE_EDGE_ZONE": 0.25,   # r3.27（用户 2026-12-02「改成 60 先」）：100→60；碰沿/结构闸不动
                      "RANGE_TOUCH_GAP": 3, "RANGE_MIN_HEIGHT_ATR": 2.0, "RANGE_TWO_SIDED_MIN_ATR": 3.0, "RANGE_TWO_SIDED_MAX_BIAS": 1,   # r3.21：0→1 弱偏向仍双吃
                      "RANGE_INNER_INSET": 0.15, "RANGE_EDGE_INSET": 0.08,   # r3.23 真·两档：内档 15%（找回参与度）+ 边缘档 8%（r3.19 的位置）
                      "RANGE_STOP_BUFFER": 0.20, "RANGE_TF": "5m",
