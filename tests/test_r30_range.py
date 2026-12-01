@@ -834,8 +834,10 @@ def test_guard_only_touches_its_own_orders_on_system_positions(monkeypatch, tmp_
     tg.reconcile_algos(INST, lambda m: None, 0.01)
     cancelled = [c[c.index("--algoId") + 1] for c in calls if c[:3] == ("swap", "algo", "cancel")]
     amended = [c[c.index("--algoId") + 1] for c in calls if c[:3] == ("swap", "algo", "amend")]
-    assert cancelled == ["ORPH"] and amended == ["SYS"]               # 用户的两张都不碰
-    assert tg._ours_algo({"tag": "", "slTriggerPx": "37.88"}, INST, "long")
+    # P1-5（r3.24 审计）：无持仓方向的孤儿算法单只认 CLI tag 才撤；ORPH 没带 tag、只是止损价巧合匹配残留计划 →
+    # 不再撤（可能是用户的单，"绝不碰手动单"优先；真·系统附带止损在仓位平掉时交易所已自动清理）。用户两张(USR/UORPH)照旧不碰。
+    assert cancelled == [] and amended == ["SYS"]
+    assert tg._ours_algo({"tag": "", "slTriggerPx": "37.88"}, INST, "long")   # 有持仓侧的保留逻辑仍按价位认（_ours_algo 未改）
     assert not tg._ours_algo({"tag": "", "slTriggerPx": "37.5"}, INST, "long")
 
 

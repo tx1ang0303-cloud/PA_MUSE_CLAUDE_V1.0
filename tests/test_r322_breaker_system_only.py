@@ -69,10 +69,12 @@ def test_fills_window_exhausted_falls_back_to_protection_records_and_plans(monke
     rows = [{"instId": INST, "posSide": "long", "cTime": str(t1), "uTime": str(now - 60e3), "realizedPnl": "-10",
              "openAvgPx": "38.0"},                                                  # 保护记录对得上：系统
             {"instId": INST, "posSide": "short", "cTime": str(t2), "uTime": str(now - 50e3), "realizedPnl": "-20",
-             "openAvgPx": "39.0"},                                                  # 计划对得上：系统
+             "openAvgPx": "39.0"},                                 # 计划对得上，但成交记录截断 → r3.24 起不信此回退、判手动
             {"instId": INST, "posSide": "long", "cTime": str(t3), "uTime": str(now - 40e3), "realizedPnl": "-90",
              "openAvgPx": "40.0"}]                                                  # 什么都对不上：手动
     _wire(monkeypatch, tg, rows, [{"posSide": "long", "side": "buy", "tag": "", "ts": str(now - 10e3)}] * 100)   # 100 条都是更新的手动成交：开仓成交被挤出去了
     tg.save_state({"positions": {f"{INST}|long": {"ctime": t1}},
                    "plans": {"p": {"instId": INST, "posSide": "short", "entry": 39.05}}})
-    assert tg.daily_realized_pnl([INST]) == -30.0 and tg._LAST_MANUAL_PNL[0] == -90.0
+    # P0-2（r3.24 审计）：成交记录到顶（100 条，截断）时，"价格邻近残留计划"的回退不可信 → 不再据此判系统（row2 短单），
+    # 保守判手动，避免手动 50x SOXL 爆仓被当系统污染熔断/额度。保护记录（按 ctime 精确对上，row1 长单 -10）仍算系统。
+    assert tg.daily_realized_pnl([INST]) == -10.0 and tg._LAST_MANUAL_PNL[0] == -110.0
