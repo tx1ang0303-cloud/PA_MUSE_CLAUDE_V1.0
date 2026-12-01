@@ -21,17 +21,12 @@ from test_r322_breaker_system_only import _wire, tg  # noqa: F401
 ROOT = Path(__file__).resolve().parents[1]
 
 
-# ── P0-1：突破质量 + 量闸（直指 ZEC 那类"追弱突破被回撤"的失血点）──────────────────────────
-def test_breakout_quality_failed_waits(judges):
-    judges["feats"] = _feats(breakout_quality="failed")   # 已收回的假突破
+# ── P0-1（r3.24.1 回测收敛为"只留量闸"）：弱量突破不追；breakout_quality 质量闸已去掉（核心池 A/B 显示它误杀盈利突破）─
+def test_breakout_quality_no_longer_gates(judges):
+    # r3.24.1：去掉 breakout_quality=failed/wick_probe 闸后，质量=failed 但量比达标(_frame 量比 1.0) → 照常下单
+    judges["feats"] = _feats(breakout_quality="failed")
     r = br.decide(_tframe(LONG_BARS), tick=0.1)
-    assert r["outcome"] == "wait" and "突破质量" in r["reason"]
-
-
-def test_breakout_quality_wick_probe_waits(judges):
-    judges["feats"] = _feats(breakout_quality="wick_probe")   # 只有影线试探的弱突破
-    r = br.decide(_tframe(LONG_BARS), tick=0.1)
-    assert r["outcome"] == "wait" and "突破质量" in r["reason"]
+    assert r["outcome"] == "trade"
 
 
 def test_breakout_low_volume_waits(judges, monkeypatch):

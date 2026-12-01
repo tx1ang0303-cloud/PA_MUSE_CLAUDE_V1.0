@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 import time
+import urllib.error
 from pathlib import Path
 
 _spec = importlib.util.spec_from_file_location(
@@ -148,14 +149,50 @@ def test_upload_uses_bearer_and_contents_api(tmp_path):
 
     def opener(req, timeout=0):
         seen.append(req)
+        if req.get_method() == "GET":   # r3.24.1 github_get_sha：新文件 → 404 → 不带 sha 走创建
+            raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, None)
         return Resp()
 
     assert ex.upload_dir(d, "owner/data", "hsurr:placeholder", opener=opener) == 2
-    urls = sorted(r.full_url for r in seen)
-    assert urls[0].endswith("/repos/owner/data/contents/2026-11-30_060000/candles/BTC-USDT-SWAP_5m.json")
-    assert all(r.get_method() == "PUT" for r in seen)
+    puts = [r for r in seen if r.get_method() == "PUT"]
+    gets = [r for r in seen if r.get_method() == "GET"]
+    assert len(puts) == 2 and len(gets) == 2          # 每个文件先 GET 查 sha、再 PUT
     assert all(r.get_header("Authorization") == "Bearer hsurr:placeholder" for r in seen)
-    assert set(json.loads(seen[0].data.decode("utf-8"))) == {"message", "content"}
+    assert sorted(r.full_url for r in puts)[0].endswith(
+        "/repos/owner/data/contents/2026-11-30_060000/candles/BTC-USDT-SWAP_5m.json")
+    assert set(json.loads(puts[0].data.decode("utf-8"))) == {"message", "content"}   # 新文件不带 sha
+
+
+def test_upload_includes_sha_when_file_exists(tmp_path):
+    # r3.24.1（用户指出的 422）：往已存在路径重传——GET 拿到 sha → PUT 带上 sha，否则 GitHub 返回 422
+    d = tmp_path / "2026-11-30_060000"
+    d.mkdir(parents=True)
+    (d / "manifest.json").write_text("{}", encoding="utf-8")
+    puts = []
+
+    class Resp:
+        status = 200
+
+        def __init__(self, payload=b""):
+            self._p = payload
+
+        def read(self):
+            return self._p
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def opener(req, timeout=0):
+        if req.get_method() == "GET":
+            return Resp(json.dumps({"sha": "abc123"}).encode("utf-8"))   # 文件已存在，返回 sha
+        puts.append(req)
+        return Resp()
+
+    assert ex.upload_dir(d, "owner/data", "hsurr:placeholder", opener=opener) == 1
+    assert json.loads(puts[0].data.decode("utf-8")).get("sha") == "abc123"
 
 
 def test_state_files_are_exported_with_ids_masked(tmp_path):
