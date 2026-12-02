@@ -1,0 +1,145 @@
+{
+  "meta": {
+    "SOXL-USDT-SWAP": {
+      "tick_sz": 0.01
+    },
+    "TQQQ-USDT-SWAP": {
+      "tick_sz": 0.01
+    },
+    "NVDA-USDT-SWAP": {
+      "tick_sz": 0.01
+    },
+    "TSLA-USDT-SWAP": {
+      "tick_sz": 0.01
+    },
+    "PLTR-USDT-SWAP": {
+      "tick_sz": 0.01
+    },
+    "MSTR-USDT-SWAP": {
+      "tick_sz": 0.01
+    },
+    "COIN-USDT-SWAP": {
+      "tick_sz": 0.01
+    },
+    "QQQ-USDT-SWAP": {
+      "tick_sz": 0.01
+    },
+    "MU-USDT-SWAP": {
+      "tick_sz": 0.01
+    },
+    "CRCL-USDT-SWAP": {
+      "tick_sz": 0.01
+    },
+    "INTC-USDT-SWAP": {
+      "tick_sz": 0.01
+    },
+    "GOOGL-USDT-SWAP": {
+      "tick_sz": 0.01
+    },
+    "SPY-USDT-SWAP": {
+      "tick_sz": 0.01
+    },
+    "AMD-USDT-SWAP": {
+      "tick_sz": 0.01
+    },
+    "AAPL-USDT-SWAP": {
+      "tick_sz": 0.01
+    },
+    "TSM-USDT-SWAP": {
+      "tick_sz": 0.01
+    },
+    "ETH-USDT-SWAP": {
+      "tick_sz": 0.01
+    },
+    "LINK-USDT-SWAP": {
+      "tick_sz": 0.001
+    },
+    "BTC-USDT-SWAP": {
+      "tick_sz": 0.1
+    },
+    "SOL-USDT-SWAP": {
+      "tick_sz": 0.01
+    },
+    "XRP-USDT-SWAP": {
+      "tick_sz": 0.0001
+    },
+    "AVAX-USDT-SWAP": {
+      "tick_sz": 0.001
+    },
+    "DOGE-USDT-SWAP": {
+      "tick_sz": 1E-05
+    },
+    "BNB-USDT-SWAP": {
+      "tick_sz": 0.01
+    },
+    "ZEC-USDT-SWAP": {
+      "tick_sz": 0.01
+    },
+    "HYPE-USDT-SWAP": {
+      "tick_sz": 0.001
+    },
+    "TRUMP-USDT-SWAP": {
+      "tick_sz": 0.0001
+    },
+    "NEAR-USDT-SWAP": {
+      "tick_sz": 0.001
+    },
+    "UNI-USDT-SWAP": {
+      "tick_sz": 0.001
+    },
+    "WLD-USDT-SWAP": {
+      "tick_sz": 0.0001
+    },
+    "BCH-USDT-SWAP": {
+      "tick_sz": 0.01
+    },
+    "SUI-USDT-SWAP": {
+      "tick_sz": 0.0001
+    },
+    "MRVL-USDT-SWAP": {
+      "tick_sz": 0.01
+    },
+    "META-USDT-SWAP": {
+      "tick_sz": 0.01
+    },
+    "AMZN-USDT-SWAP": {
+      "tick_sz": 0.01
+    },
+    "ORCL-USDT-SWAP": {
+      "tick_sz": 0.01
+    },
+    "HOOD-USDT-SWAP": {
+      "tick_sz": 0.01
+    },
+    "IREN-USDT-SWAP": {
+      "tick_sz": 0.01
+    },
+    "ENA-USDT-SWAP": {
+      "tick_sz": 1E-05
+    },
+    "FIL-USDT-SWAP": {
+      "tick_sz": 0.0001
+    },
+    "LTC-USDT-SWAP": {
+      "tick_sz": 0.01
+    },
+    "ADA-USDT-SWAP": {
+      "tick_sz": 0.0001
+    },
+    "MSFT-USDT-SWAP": {
+      "tick_sz": 0.01
+    },
+    "AVGO-USDT-SWAP": {
+      "tick_sz": 0.01
+    },
+    "QCOM-USDT-SWAP": {
+      "tick_sz": 0.01
+    },
+    "ARB-USDT-SWAP": {
+      "tick_sz": 1E-05
+    },
+    "AAVE-USDT-SWAP": {
+      "tick_sz": 0.01
+    }
+  }
+}

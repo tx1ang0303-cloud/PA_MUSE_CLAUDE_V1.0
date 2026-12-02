@@ -1,0 +1,100 @@
+{
+  "meta": {
+    "ETH-USDT-SWAP": {
+      "ct_val": 0.1,
+      "lot_sz": 0.01,
+      "tick_sz": 0.01,
+      "min_sz": 0.01
+    },
+    "LINK-USDT-SWAP": {
+      "ct_val": 1,
+      "lot_sz": 0.1,
+      "tick_sz": 0.001,
+      "min_sz": 0.1
+    },
+    "BTC-USDT-SWAP": {
+      "ct_val": 0.01,
+      "lot_sz": 0.01,
+      "tick_sz": 0.1,
+      "min_sz": 0.01
+    },
+    "SOL-USDT-SWAP": {
+      "ct_val": 1,
+      "lot_sz": 0.01,
+      "tick_sz": 0.01,
+      "min_sz": 0.01
+    },
+    "XRP-USDT-SWAP": {
+      "ct_val": 100,
+      "lot_sz": 0.01,
+      "tick_sz": 0.0001,
+      "min_sz": 0.01
+    },
+    "AVAX-USDT-SWAP": {
+      "ct_val": 1,
+      "lot_sz": 0.1,
+      "tick_sz": 0.001,
+      "min_sz": 0.1
+    },
+    "DOGE-USDT-SWAP": {
+      "ct_val": 1000,
+      "lot_sz": 0.01,
+      "tick_sz": 0.00001,
+      "min_sz": 0.01
+    },
+    "BNB-USDT-SWAP": {
+      "ct_val": 0.01,
+      "lot_sz": 1,
+      "tick_sz": 0.01,
+      "min_sz": 1
+    },
+    "SOXL-USDT-SWAP": {
+      "ct_val": 1,
+      "lot_sz": 0.01,
+      "tick_sz": 0.01,
+      "min_sz": 0.01
+    },
+    "TQQQ-USDT-SWAP": {
+      "ct_val": 1,
+      "lot_sz": 0.1,
+      "tick_sz": 0.01,
+      "min_sz": 0.1
+    },
+    "NVDA-USDT-SWAP": {
+      "ct_val": 1,
+      "lot_sz": 0.01,
+      "tick_sz": 0.01,
+      "min_sz": 0.01
+    },
+    "TSLA-USDT-SWAP": {
+      "ct_val": 1,
+      "lot_sz": 0.01,
+      "tick_sz": 0.01,
+      "min_sz": 0.01
+    },
+    "PLTR-USDT-SWAP": {
+      "ct_val": 1,
+      "lot_sz": 0.01,
+      "tick_sz": 0.01,
+      "min_sz": 0.01
+    },
+    "MSTR-USDT-SWAP": {
+      "ct_val": 1,
+      "lot_sz": 0.01,
+      "tick_sz": 0.01,
+      "min_sz": 0.01
+    },
+    "COIN-USDT-SWAP": {
+      "ct_val": 1,
+      "lot_sz": 0.01,
+      "tick_sz": 0.01,
+      "min_sz": 0.01
+    },
+    "QQQ-USDT-SWAP": {
+      "ct_val": 1,
+      "lot_sz": 0.01,
+      "tick_sz": 0.01,
+      "min_sz": 0.01
+    }
+  }
+}
