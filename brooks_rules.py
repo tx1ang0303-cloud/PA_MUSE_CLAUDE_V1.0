@@ -710,6 +710,35 @@ def _range_plan(long: bool, entry: float, exit_px: float, mid: float, stop: floa
     return plan, None
 
 
+def range_net_rr_profile_enabled() -> bool:
+    return os.getenv("PA_ENTRY_PROFILE", "").strip().lower() == "range_net_rr"
+
+
+def range_plan_meets_net_rr(side: str, plan: dict) -> tuple[bool, str]:
+    """Compare net TP1 profit with loss at the structural stop, both per unit."""
+    fields = ("entry_price", "stop_loss_price", "take_profit_price", "cost_win_pct", "cost_loss_pct")
+    if not isinstance(plan, dict):
+        return False, "计划缺失"
+    try:
+        values = [plan[key] for key in fields]
+        if any(isinstance(value, bool) for value in values):
+            return False, "计划价格或费用无效"
+        entry, stop, tp1, cw, cl = map(float, values)
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return False, "计划价格或费用无效"
+    if not all(map(math.isfinite, (entry, stop, tp1, cw, cl))) or min(entry, stop, tp1) <= 0 or min(cw, cl) < 0:
+        return False, "计划价格或费用无效"
+    if not ((side == "long" and stop < entry < tp1) or (side == "short" and tp1 < entry < stop)):
+        return False, "方向与入场、止损或 TP1 价位不符"
+    net_win = abs(tp1 - entry) - entry * cw
+    net_loss = abs(entry - stop) + entry * cl
+    if not (math.isfinite(net_win) and math.isfinite(net_loss)):
+        return False, "扣费后盈亏无效"
+    passed = net_win >= net_loss
+    return passed, (f"TP1 净收益 {net_win:.8g} / 结构止损净损失 {net_loss:.8g}，"
+                    f"净赔率 {net_win / net_loss:.8g} {'≥' if passed else '<'} 1")
+
+
 def decide_range(frame: Any, tick: float | None = None, *, structure: dict | None = None) -> dict:
     """区间系统（r3.0）：对 5m 已收盘 K 线（bars[0] = K1）判断是不是走出来的交易区间，是的话给出两头的
     限价单计划（plans 里的 long / short，可能只有一边）。结论 trade / wait / reject。
@@ -727,7 +756,8 @@ def decide_range(frame: Any, tick: float | None = None, *, structure: dict | Non
 
     ctx: dict = {}
     geometry = None
-    if structure is not None:
+    net_rr_profile = range_net_rr_profile_enabled()
+    if isinstance(structure, dict):
         geometry = {"mode": "structure", "structure_id": structure.get("id"),
                     "status": structure.get("status"), "high": structure.get("high"),
                     "low": structure.get("low"), "touches_high": structure.get("touches_high", 0),
@@ -747,6 +777,10 @@ def decide_range(frame: Any, tick: float | None = None, *, structure: dict | Non
     bars = frame.bars
     ctx["volume"] = volume_state(bars)
     ctx["push"] = bar_push(bars, ctx["volume"])   # r3.6：每个结论都带上（拿着区间仓时周期用它判断要不要让最后三分之一跟着走）
+    if net_rr_profile and not isinstance(structure, dict):
+        reason = "range_net_rr 需要已确认的结构区间，等待结构数据"
+        note("range_net_rr", "否", reason)
+        return done("wait", reason)
     if structure is None and len(bars) < RANGE_LOOKBACK + 1:
         return done("wait", f"K 线不足 {RANGE_LOOKBACK + 1} 根")
     tick = _tick_of(frame, tick)
@@ -908,6 +942,20 @@ def decide_range(frame: Any, tick: float | None = None, *, structure: dict | Non
         why.append((f"有方向偏向（{bias_txt}）" if biased else f"区间偏窄（{height / atr:.1f} ATR < {RANGE_TWO_SIDED_MIN_ATR:g}）")
                    + f"，只挂{'多' if keep == 'long' else '空'}单")
         plans = {keep: plans[keep]}
+    all_net_filtered = False
+    if net_rr_profile and plans:
+        # Select the native side first. Rejecting its tiers must never promote the opposite side.
+        candidates, plans = plans, {}
+        for side, tiers in candidates.items():
+            for plan in tiers:
+                passed, detail = range_plan_meets_net_rr(side, plan)
+                detail = f"{side} {plan['range_tier']}：{detail}"
+                note("range_net_rr", "是" if passed else "否", detail)
+                if passed:
+                    plans.setdefault(side, []).append(dict(plan, entry_profile="range_net_rr"))
+                else:
+                    why.append(detail)
+        all_net_filtered = not plans
     side_pick = {"score": score, "direction": direction, "bias": bias_txt,
                  "vol_ratio": None if vb["ratio"] is None else (999.0 if vb["ratio"] == math.inf else round(vb["ratio"], 3)),
                  "pick": "both" if len(plans) == 2 else next(iter(plans), None)}
@@ -918,7 +966,7 @@ def decide_range(frame: Any, tick: float | None = None, *, structure: dict | Non
                                f"（{p['rr']}R，胜率 {p['estimated_win_rate']}%，期望 {p['expectancy_r']:+.3f}R）")
     rng["side_pick"] = side_pick
     if not plans:
-        return done("reject", "；".join(why), range=rng)
+        return done("wait" if all_net_filtered else "reject", "；".join(why), range=rng)
     desc = "、".join(f"{'多' if s == 'long' else '空'}单挂 " + "/".join(str(p["entry_price"]) for p in side_plans)
                     for s, side_plans in plans.items())
     return done("trade", f"区间 {lo:.6g}–{hi:.6g}（{height / mid:.2%}，{height / atr:.1f} ATR，上沿碰 {th} 次、"

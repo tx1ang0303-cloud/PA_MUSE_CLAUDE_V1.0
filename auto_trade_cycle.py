@@ -53,6 +53,7 @@ import time
 from datetime import datetime, time as dtime, timedelta, timezone
 from types import SimpleNamespace
 from pathlib import Path
+import brooks_rules
 
 BASE = Path("/home/hatch/workspace/okx-demo-setup")
 VENV_PY = BASE / ".venv-pa" / "bin" / "python"
@@ -356,8 +357,10 @@ def _active(pool):
     return [s for s in pool if s.get("active", True)]
 
 
-def _entry_block_reason(inst, tier=None):
+def _entry_block_reason(inst, tier=None, *, range_entry=False):
     """当前配置是否仍允许这张入场单。旧计划和新的规则判定共用此检查。"""
+    if not range_entry and brooks_rules.range_net_rr_profile_enabled():
+        return "净赔率区间模式仅允许区间入场"
     if not any(s["inst"] == inst and s.get("active", True) for s in POOL):
         return "标的不在当前可开仓池中"
     if tier and tier.rsplit("-", 1)[-1] == "试仓":
@@ -1371,7 +1374,15 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
     平掉对冲腿后，同向残仓小于计划量时允许补一单到计划量，否则平完旧仓新单被
     “不加仓”拦住，方向上只剩残仓。额度检查仍按残仓保证金 + 新单算，不放宽。"""
     inst = sym["inst"]
-    blocked = _entry_block_reason(inst, tier)
+    blocked = _entry_block_reason(inst, tier, range_entry=range_entry)
+    if not blocked and range_entry and brooks_rules.range_net_rr_profile_enabled():
+        side = {"做多": "long", "long": "long", "做空": "short", "short": "short"}.get(dec.get("order_direction"))
+        if not dec.get("structure_id") or dec.get("entry_profile") != "range_net_rr":
+            blocked = "区间单缺少已验证的结构计划"
+        else:
+            valid, reason = brooks_rules.range_plan_meets_net_rr(side, dec)
+            if not valid:
+                blocked = reason
     if blocked:
         log(f"[{inst}] {tier}：{blocked}，不开新仓。")
         return
@@ -2100,6 +2111,8 @@ def _rule_order_context(sym, st, order_type):
     """规则单下单前的共同步骤：1H 趋势过滤（同 Tier 1）→ 写桥接认得的决策文件。
     返回 (dec, dec_path, tier_label, factor)；被否决或写文件失败返回 None。"""
     inst = sym["inst"]
+    if brooks_rules.range_net_rr_profile_enabled():
+        return None
     is_long = st["side"] == "long"
     market = st.get("market") or _market_of(sym)
     tier = st.get("tier") or "确认"
@@ -2313,6 +2326,9 @@ def register_rule_setups(results, now=None):
     now = time.time() if now is None else now
     now_utc = datetime.fromtimestamp(now, timezone.utc)
     try:
+        if brooks_rules.range_net_rr_profile_enabled():
+            _retire_ineligible_pending()
+            return _load_pending()
         pend = _load_pending()
         if any(not _has_trigger(st) and not st.get("market_client_id") and not _poll_ready(st)
                for st in pend.values()):
@@ -3155,6 +3171,8 @@ def run_range_rules(market="stocks", record=True, *, observe_only=False):
         if not todo:
             return []
         cmd += ["--range-mode", "structure", "--range-observe-only"]
+    elif brooks_rules.range_net_rr_profile_enabled():
+        cmd += ["--range-mode", "structure"]
     cmd += [f"{x['symbol']}:{x['tick_sz']}" for x in todo]
     if observe_only:
         log(f"[区间观察] 更新 {len(todo)} 个{market}标的的 {RANGE_TIMEFRAME} 结构检查点")
@@ -3198,7 +3216,7 @@ def run_range_rules(market="stocks", record=True, *, observe_only=False):
 
 def _structure_range_enabled():
     from brooks_rules import DEFAULT_RANGE_MODE
-    return os.environ.get("PA_RANGE_MODE", DEFAULT_RANGE_MODE) == "structure"
+    return brooks_rules.range_net_rr_profile_enabled() or os.environ.get("PA_RANGE_MODE", DEFAULT_RANGE_MODE) == "structure"
 
 
 def _observe_stock_ranges_if_due(started_at):
@@ -3222,6 +3240,9 @@ def _range_decision_file(sym, plan):
            "take_profit_price_3": plan.get("take_profit_price_3"), "stop_stages": plan.get("stop_stages") or [],
            "trade_confidence": plan.get("trade_confidence") or 60, "estimated_win_rate": plan.get("estimated_win_rate"),
            "cost_loss_pct": plan.get("cost_loss_pct")}   # r3.7
+    if brooks_rules.range_net_rr_profile_enabled():
+        dec.update(entry_profile=plan.get("entry_profile"), structure_id=plan.get("structure_id"),
+                   cost_win_pct=plan.get("cost_win_pct"))
     dec_path = BASE / f"headless_out_{sym['symbol'].lower()}_range" / "decision_summary.json"
     try:
         dec_path.parent.mkdir(parents=True, exist_ok=True)
@@ -3284,12 +3305,14 @@ def _order_detail(inst, oid):
 
 def _order_fill(inst, oid):
     row = _order_detail(inst, oid)
-    if row is None:
+    if row is None or not oid or str(row.get("ordId") or "") != str(oid):
         return None
-    try:
-        return float(row.get("accFillSz") or row.get("fillSz") or 0)
-    except (TypeError, ValueError):
-        return None
+    return _range_cumulative_fill(row)
+
+
+def _range_cumulative_fill(row):
+    qty = _num(row.get("accFillSz"))
+    return qty if qty is not None and qty >= 0 else None
 
 
 def _terminal_structure_fill(inst, order):
@@ -3415,13 +3438,18 @@ def _claim(inst, st, side, side_fill, ref, q, now):
     """认领一笔区间仓成交（r3.23 按该边各档成交量之和认）：side_fill = 该边已知成交量之和（None = 含查不清的档、
     跳过混仓校验）；ref = 代表这笔仓的那档单（记它的入场价 / 止损）。仓位比各档成交之和多一手以上 = 混了别的仓
     （比如手动单），不认领，返回 'mixed'；查不清返回 'defer'；认下返回 'ok'。filled 每边仍是单条（仓位级）。"""
+    strict = _needs_structure_reconciliation(ref)
+    if strict and (side_fill is None or side_fill <= 0):
+        log(f"[{inst}] [区间] 同侧各档累计成交量尚未核实，保留记录并等待对账")
+        return "defer"
     lot = next((float(x.get("lot_sz") or 0) for x in POOL if x["inst"] == inst), 0.0)
-    if q and side_fill and float(q.get("pos") or 0) > float(side_fill) + lot + 1e-9:
+    tolerance = (0 if strict else lot) + 1e-9
+    if q and side_fill and float(q.get("pos") or 0) > float(side_fill) + tolerance:
         fresh, unknown = _orders_fill(inst, st["orders"].get(side) or [])   # 用最新各档成交之和复查
         if unknown:   # 有档查不清：不下结论，下一轮再认（r3.1 复审修正：自己的仓不能永远没人管）
             log(f"[{inst}] [区间] {_SIDE_CN[side]}仓比各档成交之和大、有档查不清，下一轮再认")
             return "defer"
-        if float(q.get("pos") or 0) > fresh + lot + 1e-9:
+        if float(q.get("pos") or 0) > fresh + tolerance:
             log(f"[{inst}] [区间] {_SIDE_CN[side]}仓 {q['pos']} 张比区间单各档成交的 {fresh} 张多"
                 "（混了别的仓，可能是手动单）：不认领，按手动单处理不碰；区间系统撤出这个标的")
             _mark_mixed(inst, side, q.get("cTime"))
@@ -3457,17 +3485,21 @@ def _sync_range(inst, st, now):
         earliest = min(lst, key=lambda o: float(o.get("placed") or 0)) if lst else None
         q = held.get(side) if _opened_after(held.get(side), earliest) else None
         side_fill, guessed, resting, ref = 0.0, False, [], None
+        incomplete = False
         for o in lst:
             if o.get("client_id") and not o.get("ord_id"):
                 outcome = _resolve_range_intent(inst, o, orders)
                 if outcome != "known":
                     if outcome == "unknown":
+                        incomplete = True
                         resting.append(o)
                     continue
             row = live.get(str(o.get("ord_id")))
             if row is not None:
-                part = float(row.get("accFillSz") or 0)
-                if part > 0:
+                part = _range_cumulative_fill(row)
+                if part is None:
+                    incomplete = incomplete or _needs_structure_reconciliation(o)
+                elif part > 0:
                     side_fill += part
                     ref = ref or o
                 resting.append(o)   # 还挂着（可能部分成交），剩下的继续挂
@@ -3475,6 +3507,7 @@ def _sync_range(inst, st, now):
             if _needs_structure_reconciliation(o):
                 fill = _terminal_structure_fill(inst, o)
                 if fill is None or (fill > 0 and not q and not _structure_fill_closed(inst, side, o)):
+                    incomplete = True
                     resting.append(o)   # 即使订单列表暂缺，也不能靠重试次数释放结构挂单的预留
                     continue
             else:
@@ -3494,7 +3527,7 @@ def _sync_range(inst, st, now):
                 log(f"[{inst}] [区间] {_SIDE_CN[side]}{_tier_cn(o)} {o.get('ord_id')} 没成交就不在了（只做挂单被拒或已撤），下一轮重挂")
             # 这一档已不在挂单里、且成交量已定：不再留在 resting（从该边 list 拿掉）
         if side_fill > 0 and side not in st["filled"] and ref is not None and q:
-            if _claim(inst, st, side, None if guessed else side_fill, ref, q, now) == "defer":
+            if incomplete or _claim(inst, st, side, None if guessed else side_fill, ref, q, now) == "defer":
                 continue   # 下一轮再认：各档记录原样留着（不动 st["orders"][side]）
         if resting:
             st["orders"][side] = resting
@@ -3561,7 +3594,10 @@ def _drop_range_order(inst, st, side, o, why, now):
             _remove_order(st, side, o)
             return True
         side_fill, unknown = _orders_fill(inst, st["orders"].get(side) or [])   # 含这一档（已撤仍查得到成交）
-        if _claim(inst, st, side, None if unknown else side_fill, o,
+        if unknown or side_fill <= 0:
+            log(f"[{inst}] [区间] 撤单时同侧各档累计成交量尚未核实，保留记录并等待对账")
+            return False
+        if _claim(inst, st, side, side_fill, o,
                   q if _opened_after(q, o) else None, now) == "defer":
             return False   # 下一轮对账再认：这一档记录留着（它已不在挂单里）
     _remove_order(st, side, o)
@@ -3632,6 +3668,7 @@ def _place_range_sides(sym, st, plans, rng, state, now):
             o.get("client_id") and not o.get("ord_id") for lst in st["orders"].values() for o in lst):
         return
     structure_id = (rng or {}).get("structure_id")
+    range_only = brooks_rules.range_net_rr_profile_enabled()
     pending_replacement = False
     plans = plans or {}
     want = {s: {p["range_tier"] for p in (plans.get(s) or [])} for s in ("long", "short")}
@@ -3641,15 +3678,17 @@ def _place_range_sides(sym, st, plans, rng, state, now):
         if st.get("withdraw"):
             break
         for o in list(st["orders"].get(side) or []):
-            if o.get("structure_id") != structure_id or o.get("retiring_structure"):
+            excluded = range_only and o.get("tier") not in want[side]
+            if excluded or o.get("structure_id") != structure_id or o.get("retiring_structure"):
                 if not o.get("retiring_structure"):
                     o["retiring_structure"] = True
                     if not _save_range(state):   # 先落盘，进程若在撤单回报前重启，旧版无 ID 订单仍会严格对账
                         o.pop("retiring_structure")
                         return
-                if not _drop_range_order(inst, st, side, o, "区间结构已更换", now):
+                reason = "这一档本轮不符合区间入场条件" if excluded else "区间结构已更换"
+                if not _drop_range_order(inst, st, side, o, reason, now):
                     pending_replacement = True
-            elif side not in st["filled"] and o.get("tier") not in want.get(side, set()):
+            elif side not in st["filled"] and o.get("tier") not in want[side]:
                 _drop_range_order(inst, st, side, o, "这一档本轮不挂（强推 / 放量冲边或扣成本期望不为正）", now)
     if pending_replacement:
         return   # 任一旧结构入场单还可能成交，所有新结构档位等对账后再挂
@@ -3687,6 +3726,8 @@ def _place_range_sides(sym, st, plans, rng, state, now):
                       "placed": round(now, 1)}
             if structure_id:
                 record["structure_id"] = structure_id
+            if range_only:
+                record["entry_profile"] = plan["entry_profile"]
             st["orders"].setdefault(side, []).append(record)
             if not _save_range(state):
                 # The bridge has never been called. No exchange action to retry.
@@ -3696,6 +3737,8 @@ def _place_range_sides(sym, st, plans, rng, state, now):
                     st["orders"].pop(side)
                 return
             plan = dict(plan, range_client_id=client)
+            if range_only:
+                plan["structure_id"] = structure_id
             try:
                 oid, margin = place_range_order(sym, plan, reserved, weight)
             except Exception as e:
@@ -3715,6 +3758,23 @@ def _place_range_sides(sym, st, plans, rng, state, now):
                         st["orders"].pop(side)
                 if not _save_range(state) or outcome == "unknown":
                     return
+
+
+def _retire_old_profile_orders(inst, st, state, now):
+    """Retire unverified resting entries while keeping fills and unresolved reservations."""
+    complete = True
+    for side, orders in list(st["orders"].items()):
+        for order in list(orders):
+            if order.get("entry_profile") == "range_net_rr" and order.get("structure_id"):
+                continue
+            if not order.get("retiring_structure"):
+                order["retiring_structure"] = True
+                if not _save_range(state):
+                    order.pop("retiring_structure")
+                    return False
+            if not _drop_range_order(inst, st, side, order, "切换净赔率区间模式，撤回旧入场单", now):
+                complete = False
+    return complete
 
 
 def register_range_setups(results, now=None):
@@ -3742,6 +3802,17 @@ def register_range_setups(results, now=None):
         st.setdefault("filled", {})
         plans = res.get("plans") or {}   # r3.14：两头都在 plans 里（强推 / 放量冲边过滤掉的那一边除外）
         try:
+            if brooks_rules.range_net_rr_profile_enabled():
+                if not _retire_old_profile_orders(inst, st, state, now):
+                    _save_range(state)
+                    continue
+                rng = res.get("range") or {}
+                if rng.get("mode") != "structure" or rng.get("status") != "confirmed" or not rng.get("structure_id"):
+                    plans = {}
+                else:
+                    plans = {side: [p for p in levels if p.get("entry_profile") == "range_net_rr"
+                                    and brooks_rules.range_plan_meets_net_rr(side, p)[0]] for side, levels in plans.items()}
+                    plans = {side: levels for side, levels in plans.items() if levels}
             if st["filled"]:
                 _maybe_release_runner(inst, st, res)   # r3.6：区间转趋势
             if inst in MANUAL_BUSY:   # r3.1：用户在手动操作这个标的，系统不做（挂着的区间单撤掉，已成交的照常管）
@@ -3832,13 +3903,15 @@ def manage_range_orders(now=None):
             why_stop = "币区间系统已关闭"
         if SIGNAL_SOURCE != "rules":   # 信号来源关掉（紧急停）：区间系统也不挂新单、撤掉没成交的（r3.1 审查修正）
             stop_new, why_stop = True, "信号来源已关闭，不再挂区间单"
-        entry_block = _entry_block_reason(inst)
+        entry_block = _entry_block_reason(inst, range_entry=True)
         if entry_block:
             stop_new, why_stop = True, entry_block
             for side_orders in st.get("orders", {}).values():
                 for order in side_orders:
                     order["retiring_entry"] = True   # 对账只接受这张入场单的终态回执
         try:
+            if brooks_rules.range_net_rr_profile_enabled():
+                _retire_old_profile_orders(inst, st, state, now)
             synced = _sync_range(inst, st, now)
             if synced is not None:
                 held, _ = synced
@@ -3971,6 +4044,8 @@ def trade_one(sym, timeframe, pa=None) -> None:
     timeframe 由调用方传（2026-11-29 r2.2 起股票和币都是 15m）。
     pa：并行跑好的 PA 结果（run_pa_parallel 的返回值之一）；为 None 时在这里单独跑 PA。"""
     inst = sym["inst"]
+    if brooks_rules.range_net_rr_profile_enabled():
+        return
     out_dir = f"headless_out_{sym['symbol'].lower()}_live"
     dec_path = BASE / out_dir / "decision_summary.json"
     r = pa if pa is not None else run(pa_command(sym, timeframe))
@@ -4251,18 +4326,19 @@ def main():
         MANUAL_BUSY = manual_busy_insts()
     except Exception as e:
         log(f"[手动] 判断用户手动操作异常：{e}")
+    range_only = brooks_rules.range_net_rr_profile_enabled()
     if SIGNAL_SOURCE == "rules":
         try:
             process_rule_triggers()
         except Exception as e:   # r3.2 审查修正：一个出错不让整轮的规则 / 区间都停
             log(f"[规则] 检查待触发单异常：{e}")
         pa_round = datetime.now(timezone.utc).minute % 15 < 5
-        if modes and pa_round:
+        if not range_only and modes and pa_round:
             register_rule_setups(run_rules_shadow(selected, modes))
             process_rule_triggers()
         # r3.2：正股休市时段，股票合约照币的做法跑 1H / 15m 顺势（交易时段的股票系统这时不跑；离正股开始交易 1 小时起
         # 不开新仓、15 分钟前平掉）。同一标的和区间系统互斥，先占住的那套做
-        if STOCK_CLOSED_TREND_ENABLED and pa_round and range_entries_allowed():
+        if not range_only and STOCK_CLOSED_TREND_ENABLED and pa_round and range_entries_allowed():
             try:
                 register_rule_setups(run_closed_stock_trend())
                 process_rule_triggers()
@@ -4283,16 +4359,22 @@ def main():
                 register_range_setups(run_range_rules("crypto", record=pa_round))
             except Exception as e:
                 log(f"[区间] 币区间登记异常：{e}")
-        log("=== 周期结束（规则策略：本轮已检查待触发突破单）===")
+        if range_only:
+            log("=== 周期结束（净赔率区间：已核对遗留入场，仅登记区间计划）===")
+        else:
+            log("=== 周期结束（规则策略：本轮已检查待触发突破单）===")
         return 0
     # 0b'. 信号来源关闭（r2.5）：不调用 LLM、不开新仓。上面的防护和熔断检查已经照常跑完。
     if SIGNAL_SOURCE == "off":
         # r2.6：防护做完后，PA 轮次（每个 15 分钟块的前 5 分钟）跑规则引擎影子分析，只记录不下单
-        if RULES_SHADOW and modes and datetime.now(timezone.utc).minute % 15 < 5:
+        if not range_only and RULES_SHADOW and modes and datetime.now(timezone.utc).minute % 15 < 5:
             run_rules_shadow(selected, modes)
         log("=== 周期结束（信号来源已关闭：LLM 停用、规则策略开发中，本轮只做防护，不开新仓）===")
         return 0
     # 0c. 不在任何交易模式里（只有 CRYPTO_ALL_DAY=False 且美股休市时才会出现）：只防护，不花 token。
+    if range_only:
+        log("=== 周期结束（净赔率区间模式已停用旧信号源入场）===")
+        return 0
     if not modes:
         log("=== 周期结束（不在交易时段，本轮只做防护，不开新仓）===")
         return 0
