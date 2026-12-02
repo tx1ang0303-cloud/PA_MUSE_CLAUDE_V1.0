@@ -28,10 +28,10 @@ def _refresh(monkeypatch, tmp_path, pnl, now=NOW1, ledger=None):
 
 # ── 候选池扩大 ──────────────────────────────────────────────────────────────────
 
-def test_pool_cap_and_params_are_24():
-    assert cycle.POOL_MAX_PER_MARKET == 24
-    assert cycle.UNIVERSE_PARAMS["stocks"]["max_pool"] == 24
-    assert cycle.UNIVERSE_PARAMS["crypto"]["max_pool"] == 24
+def test_pool_cap_and_params_are_8():
+    assert cycle.POOL_MAX_PER_MARKET == 8  # r4.0：24 → 8，固定 8+8 核心池
+    assert cycle.UNIVERSE_PARAMS["stocks"]["max_pool"] == 8
+    assert cycle.UNIVERSE_PARAMS["crypto"]["max_pool"] == 8
     # 门槛不变
     assert cycle.UNIVERSE_PARAMS["stocks"]["min_turnover"] == 1_000_000.0
     assert cycle.UNIVERSE_PARAMS["crypto"]["min_turnover"] == 20_000_000.0

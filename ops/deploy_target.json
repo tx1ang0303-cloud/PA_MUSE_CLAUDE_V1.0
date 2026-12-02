@@ -1,8 +1,1 @@
-{
- "tag": "v2026.12.02-r3.28",
- "set_at": "2026-12-02",
- "set_by": "claude",
- "approved_by": "user",
- "approved_message": "做好3.28，审查修改完后自动上线",
- "reason": "r3.28 趋势 MAX_TRIGGERS 3→5（用户「做好3.28」「审查修改完后自动上线」）：回撤里已触发几次就判'趋势可能转弱'停手的上限 3→5。数据依据=审查/trend_gate_sweep.py（复用 r324_backtest 构帧/simulate_trend，25 符号×8.5 天 5m，从 live 基线单变量扫 9 个配置）：币-顺势 MAX_TRIGGERS 3→5 总R +2.65→+46.7、胜率 36%→44%、信号 165→212（更多）——强趋势'磨着往上'（SOXL 类）时第 4/5 次回撤触发反而更好、卡在 3 把趋势续段漏了（正对用户'SOXL 一直不下单、错过的有点多'）；留 5 不设'不限'（不限 +51.6 只多一点）、保一道趋势衰竭/瀑布安全阀（Muse 的 TRUMP 瀑布案例）。股票顺势这 8 天全亏、不放宽。仅改此一条；闸4 量比放 0.7 币上小正但伤股票、闸6 RR 放宽不清晰（信号反而少）、闸1/2/3（不在回撤/K1 §9.2 定义/K1 已触发）是代码级改动各需原型+回测待后续。MAX_TRIGGERS 不在安全锁内；test_r26 触发次数上限用例随之改（count 3→5、nxt=6>5 仍测'趋势可能转弱'）。回滚=MAX_TRIGGERS 改回 3（随版本回 r3.27）。局限：8 天信号级等权 1R 粗出场=方向/相对可信、绝对数不可信；ARB/GOOGL 无数据未覆盖。CONFIG_VERSION→2026-12-02-r3.28，全量 Pyodide 472 passed。"
-}
+{"approved_by":"user","approved_message":"在3.28基础上去掉试仓，改为核心池，直接变为4.0，然后上传github","reason":"r4.0 基于 r3.28（用户 2026-12-02「在3.28基础上去掉试仓，改为核心池，直接变为4.0」）：① 试仓档关闭（brooks_rules.py TRIAL_ENABLED=True→False）——不够强的 H1/H2 不再小仓试，改为观望等确认；依据：回测试仓期望 -0.28R/信号（90d 15m），10d -0.67R；2026-12-02 早上 ZEC/NEAR 两单试仓 1 小时内双双止损 -9.17。已开的试仓单（ARB/ENA）不受影响，继续按原有止损/止盈/防护管理到平仓。② 动态筛选关闭、固定 8+8 核心池（股票 SOXL/TQQQ/NVDA/TSLA/PLTR/MSTR/COIN/QQQ；币 ETH/LINK/BTC/SOL/XRP/AVAX/DOGE/BNB）：refresh_universe 不再拉取，_apply_universe 只取核心 16 个为 active，之前筛进来的标的（缓存里有合约信息、可能还有仓）仍留在池子里 active=False，只防护、不开新仓；POOL_MAX_PER_MARKET 24→8。其余继承 r3.28（MAX_TRIGGERS=5、RANGE_LOOKBACK=60、r3.26/26.1 修复）。注意：r4.0 不是从 live 的 r3.25 回滚线接的，部署后 r3.26–r3.28 的改动会一起回来。回滚=回 r3.25（当前 live）或回 r3.28。CONFIG_VERSION→2026-12-02-r4.0。","set_at":"2026-12-02","set_by":"muse","tag":"v2026.12.02-r4.0"}

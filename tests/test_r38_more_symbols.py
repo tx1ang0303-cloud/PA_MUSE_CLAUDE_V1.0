@@ -81,25 +81,35 @@ def test_build_is_sticky_and_pools_mark_inactive():
     assert [s["symbol"] for s in universe.pools({}, _core(["SOXL"]), _core(["BTC"]), EXTRAS)[0]] == ["SOXL"]
 
 
-def test_refresh_applies_once_per_window_and_keeps_old_on_failure(monkeypatch, tmp_path):
-    inst, ticks = _rows()
+def test_refresh_is_disabled_in_r40(monkeypatch, tmp_path):
+    # r4.0（用户 2026-12-02“改为核心池”）：动态筛选关闭——refresh_universe 不再拉取、不再重挑，直接返回 False
     for name in ("POOL_STOCKS", "POOL_CRYPTO", "POOL"):
         monkeypatch.setattr(cycle, name, list(getattr(cycle, name)))
     monkeypatch.setattr(cycle, "POOL_BY_SYMBOL", dict(cycle.POOL_BY_SYMBOL))
     monkeypatch.setattr(cycle, "INSTRUMENTS_FILE", tmp_path / "instruments_meta.json")
     monkeypatch.setattr(cycle, "LOG", tmp_path / "auto_trade.log")
     calls = []
-    monkeypatch.setattr(cycle, "okx_json", lambda *a: calls.append(a) or (inst if a[1] == "instruments" else ticks))
-    assert cycle.refresh_universe(now=NOW / 1000)
-    assert {"AAPL", "MSFT", "AMZN"} <= {s["symbol"] for s in cycle._active(cycle.POOL_STOCKS)}
-    assert {"ADA", "SUI"} <= {s["symbol"] for s in cycle._active(cycle.POOL_CRYPTO)}
-    assert cycle.POOL_BY_SYMBOL["ADA"]["ct_val"] == 100.0 and cycle.POOL_BY_SYMBOL["BTC"]["ct_val"] == 0.01
-    assert len(cycle.POOL) == len(cycle.POOL_STOCKS) + len(cycle.POOL_CRYPTO)
-    assert not cycle.refresh_universe(now=NOW / 1000 + 3600) and len(calls) == 2   # 6 小时内不重拉
-    monkeypatch.setattr(cycle, "okx_json", lambda *a: {})                     # 拉不到：沿用上次的
+    monkeypatch.setattr(cycle, "okx_json", lambda *a: calls.append(a) or {})
+    assert not cycle.refresh_universe(now=NOW / 1000)
     assert not cycle.refresh_universe(now=NOW / 1000 + 7 * 3600)
-    assert "ADA" in cycle.POOL_BY_SYMBOL
-    assert "候选池" in (tmp_path / "auto_trade.log").read_text(encoding="utf-8")
+    assert calls == []  # 一次都不拉
+    assert "动态筛选已关闭" in (tmp_path / "auto_trade.log").read_text(encoding="utf-8")
+
+
+def test_apply_universe_freezes_active_to_core_only(monkeypatch):
+    # r4.0：缓存里的 active 名单只取核心 16 个；之前筛进来的标的留在池子里 active=False，只防护、不开新仓
+    inst, ticks = _rows()
+    cache, _ = universe.build(inst, ticks, CORE, EXTRAS, PARAMS, NOW)
+    assert "ADA" in cache["active"]["crypto"] and "SUI" in cache["active"]["crypto"]  # 缓存里候选还是 active
+    for name in ("POOL_STOCKS", "POOL_CRYPTO", "POOL"):
+        monkeypatch.setattr(cycle, name, list(getattr(cycle, name)))
+    monkeypatch.setattr(cycle, "POOL_BY_SYMBOL", dict(cycle.POOL_BY_SYMBOL))
+    cycle._apply_universe(cache)
+    by = {s["symbol"]: s for s in cycle.POOL}
+    assert {s["symbol"] for s in cycle._active(cycle.POOL_CRYPTO)} <= {s["symbol"] for s in cycle._CORE_CRYPTO}
+    assert {s["symbol"] for s in cycle._active(cycle.POOL_STOCKS)} <= {s["symbol"] for s in cycle._CORE_STOCKS}
+    assert by["ADA"]["active"] is False and by["ADA"]["extra"]  # 只防护、不开新仓
+    assert by["BTC"]["active"] is True
 
 
 def test_inactive_symbols_are_not_analysed(monkeypatch):
@@ -139,7 +149,7 @@ def test_candidate_lists_are_clean():
     assert not set(cycle.EXTRA_STOCKS) & {s["symbol"] for s in cycle._CORE_CRYPTO}
     assert not set(cycle.EXTRA_CRYPTO) & {s["symbol"] for s in cycle._CORE_STOCKS}
     assert len(set(cycle.EXTRA_STOCKS)) == len(cycle.EXTRA_STOCKS) and len(set(cycle.EXTRA_CRYPTO)) == len(cycle.EXTRA_CRYPTO)
-    assert cycle.POOL_MAX_PER_MARKET == 24   # r3.13：16 → 24
+    assert cycle.POOL_MAX_PER_MARKET == 8   # r4.0：24 → 8，固定 8+8 核心池
 
 
 # ── r3.8 审查修正 ───────────────────────────────────────────────────────────────────

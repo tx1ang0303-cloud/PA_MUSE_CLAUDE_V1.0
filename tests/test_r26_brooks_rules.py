@@ -465,24 +465,25 @@ def test_balanced_requires_520_state(judges):
     down = {"ma5": 99.0, "ma10": 99.5, "ma20": 100.0, "ma20_prev3": 100.1, "above": False, "below": True,
             "align_bull": False, "align_bear": True}
     res = br.decide(_frame(LONG_BARS), tick=0.1, stance="均衡", trend_ma=down)
-    # r3.5：只差 520 这一条时按试仓做（八分之一仓）；关掉试仓档时照旧观望
-    assert res["outcome"] == "trade" and res["plan"]["tier"] == "试仓" and "520" in res["plan"]["trial_reasons"][0]
-    assert "试仓" in res["reason"]
-    br.TRIAL_ENABLED = False
+    # r4.0：试仓档默认关闭——只差 520 这一条时观望，不再试仓
+    assert res["outcome"] == "wait" and "520 状态不符" in res["reason"]
+    # 试仓机制本身仍在：显式打开时，只差 520 按试仓做（八分之一仓）；信号棒缩量时不试仓
+    br.TRIAL_ENABLED = True
     try:
         res = br.decide(_frame(LONG_BARS), tick=0.1, stance="均衡", trend_ma=down)
-        assert res["outcome"] == "wait" and "520 状态不符" in res["reason"]
+        assert res["outcome"] == "trade" and res["plan"]["tier"] == "试仓" and "520" in res["plan"]["trial_reasons"][0]
+        assert "试仓" in res["reason"]
+        weak = _frame(LONG_BARS)                                                     # 信号棒缩量：不试仓
+        k1 = weak.bars[0]
+        weak = KlineFrame(symbol=weak.symbol, timeframe=weak.timeframe, indicators=weak.indicators, snapshot_ts_local_ms=1,
+                          bars=(KlineBar(seq=1, ts_open=k1.ts_open, open=k1.open, high=k1.high, low=k1.low, close=k1.close,
+                                         volume=0.5, closed=True),) + tuple(weak.bars[1:]))
+        res = br.decide(weak, tick=0.1, stance="均衡", trend_ma=down)
+        assert res["outcome"] == "wait" and "试仓要信号棒的成交量" in res["reason"]
     finally:
-        br.TRIAL_ENABLED = True
+        br.TRIAL_ENABLED = False
     res = br.decide(_frame(LONG_BARS), tick=0.1, stance="保守", trend_ma=down)
     assert res["outcome"] == "wait" and "520 状态不符" in res["reason"]           # 保守档不试仓
-    weak = _frame(LONG_BARS)                                                     # 信号棒缩量：不试仓
-    k1 = weak.bars[0]
-    weak = KlineFrame(symbol=weak.symbol, timeframe=weak.timeframe, indicators=weak.indicators, snapshot_ts_local_ms=1,
-                      bars=(KlineBar(seq=1, ts_open=k1.ts_open, open=k1.open, high=k1.high, low=k1.low, close=k1.close,
-                                     volume=0.5, closed=True),) + tuple(weak.bars[1:]))
-    res = br.decide(weak, tick=0.1, stance="均衡", trend_ma=down)
-    assert res["outcome"] == "wait" and "试仓要信号棒的成交量" in res["reason"]
 
 
 BULL_MA = {"ma5": 101.0, "ma10": 100.6, "ma20": 100.2, "ma20_prev3": 100.0, "above": True, "below": False,
