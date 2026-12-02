@@ -151,11 +151,12 @@ LOCKED_R30_CYCLE = {"RANGE_MARGIN_FACTOR": 0.25, "RANGE_EDGE_TIER_WEIGHT": 0.5, 
                     "MAX_SYMBOLS_PER_MARKET": 5,   # r3.8：3 → 5（用户“币和票都可以放到5个吧”）
                     # r3.8 候选池（用户“标的的候选池也应该大一些”“你自行审查优化，按最优版本调整”）
                     # r3.13（用户“更大候选池”稳妥档）：每市场可开新仓上限 16 → 24，成交额门槛不变
-                    "POOL_MAX_PER_MARKET": 24, "UNIVERSE_REFRESH_HOURS": 6, "UNIVERSE_RETRY_MIN": 30,
+                    # r4.0（用户 2026-12-02“改为核心池”）：动态筛选关闭，每市场可开新仓上限 24 → 8
+                    "POOL_MAX_PER_MARKET": 8, "UNIVERSE_REFRESH_HOURS": 6, "UNIVERSE_RETRY_MIN": 30,
                     "UNIVERSE_PARAMS": {
-                        "stocks": {"max_pool": 24, "min_turnover": 1_000_000.0, "min_days": 7, "min_price": 1.0,
+                        "stocks": {"max_pool": 8, "min_turnover": 1_000_000.0, "min_days": 7, "min_price": 1.0,
                                    "min_lever": 10},
-                        "crypto": {"max_pool": 24, "min_turnover": 20_000_000.0, "min_days": 30, "min_price": 0.01,
+                        "crypto": {"max_pool": 8, "min_turnover": 20_000_000.0, "min_days": 30, "min_price": 0.01,
                                    "min_lever": 10}},
                     "RANGE_NO_NEW_BEFORE_MIN": 60, "RANGE_FLAT_BEFORE_MIN": 15,
                     "RANGE_UNDERLYING_START": (4, 0), "RANGE_UNDERLYING_END": (20, 0),

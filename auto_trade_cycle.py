@@ -102,7 +102,7 @@ MIN_RISK_PCT = 0.003
 # 2026-11-29 审查新增的开关与记录：
 ALLOW_HEDGE = False  # False：已有反向仓位时 Tier 2a/2b 不开对冲仓，直接跳过（Tier 1 仍是先平反向仓再开）
 TIER2B_MODE = "shadow"  # "shadow" 只记录本来会下的单、不下单；回放验证期望为正后再改 "live"
-CONFIG_VERSION = "2026-12-02-r3.28"  # 每次改参数或逻辑都更新（r3.28：趋势 MAX_TRIGGERS 3→5(用户「做好3.28」)——回撤里已触发几次判"趋势可能转弱"停手的上限 3→5。趋势闸回测 审查/trend_gate_sweep.py：币-顺势 总R +2.65→+46.7、胜率 36%→44%、信号更多(强趋势磨升时第4/5次回撤触发反而更好、SOXL 类错过的就是这段)；留 5 不设不限、保趋势衰竭/瀑布安全阀；仅改此一条，闸4 量比小正(币0.7)、闸6 RR 不清晰、闸1/2/3(不在回撤/K1定义/已触发)代码级待后续。r3.27：区间 RANGE_LOOKBACK 100→60(用户「改成 60 先」)——回测 审查/range_lookback_sweep.py 显示 60 与 100 合格区间数≈持平(748 vs 769)、期望在噪声内(48 反更差=非单调)，降更短(48/36)合格数反降+更多被最小止损门砍；碰沿次数 RANGE_MIN_TOUCHES=2 与前后三分之一结构闸不动；同步解锁 test_safety_bounds 的 LOCKED_R30_ENGINE。r3.26.1：GPT 复核 r3.26 发现 3 条修不彻底(只改单元/本地路径、漏并行生产路径)，本版全补完——#2 撤单先查状态、状态未知/仍live 都不释放预留(原先读成交量后再查状态、第二次查询失败会误释放)；#3 回踩单只走每轮检查、不挂交易所条件单(交易所条件单在回踩价就触发、绕过突破确认)；#4 runner 端到端穿进 detail/state(原 detail 无 runner→尾仓是空操作)+attach_missing_oco/reconcile 按「持仓−固定尾仓」定量(原对账把尾仓当差额重分成满仓、r3.18 从没真生效)，尾仓按原始开仓张数固定。r3.26：GPT 执行层审查修复 5 项——①杠杆命令硬失败也停不下主单、②撤单补"待终态确认"再释放预留、③回踩单先确认突破再等回踩入场、④runner 单给末段留尾仓(r3.18 才真生效)、⑤r3.25 抢占门槛改"挂得久为主+期望护栏+埋点"(原 0.30R 数学不可达=死功能)；r3.25：额度抢占/撤旧换新——更优的新区间信号被"额度不够"挡住时，撤掉别的标的上期望更低、挂够久、记录了期望的旧区间单腾额度，三重保守闸，只动区间挂单；r3.24.2：只读工具改动、交易逻辑不变——export_history 加 --insts CLI，可拉动态筛进来的山寨 ZEC/ENA/UNI 等历史供"高波动→只做区间"选标调整回测验证；r3.24.1：P0-1 回测收敛去质量闸留量闸 + export_data 上传带 sha 修 422；r3.24：对抗式深度审计修复 9 项）
+CONFIG_VERSION = "2026-12-02-r4.0"  # 每次改参数或逻辑都更新（r4.0：试仓档关闭（TRIAL_ENABLED=False）+ 动态筛选关闭、固定 8+8 核心池（用户 2026-12-02“在 3.28 基础上去掉试仓，改为核心池，直接变为 4.0”）；其余继承 r3.28（MAX_TRIGGERS=5、RANGE_LOOKBACK=60、r3.26/26.1 修复）。r3.28：趋势 MAX_TRIGGERS 3→5(用户「做好3.28」)——回撤里已触发几次判"趋势可能转弱"停手的上限 3→5。趋势闸回测 审查/trend_gate_sweep.py：币-顺势 总R +2.65→+46.7、胜率 36%→44%、信号更多(强趋势磨升时第4/5次回撤触发反而更好、SOXL 类错过的就是这段)；留 5 不设不限、保趋势衰竭/瀑布安全阀；仅改此一条，闸4 量比小正(币0.7)、闸6 RR 不清晰、闸1/2/3(不在回撤/K1定义/已触发)代码级待后续。r3.27：区间 RANGE_LOOKBACK 100→60(用户「改成 60 先」)——回测 审查/range_lookback_sweep.py 显示 60 与 100 合格区间数≈持平(748 vs 769)、期望在噪声内(48 反更差=非单调)，降更短(48/36)合格数反降+更多被最小止损门砍；碰沿次数 RANGE_MIN_TOUCHES=2 与前后三分之一结构闸不动；同步解锁 test_safety_bounds 的 LOCKED_R30_ENGINE。r3.26.1：GPT 复核 r3.26 发现 3 条修不彻底(只改单元/本地路径、漏并行生产路径)，本版全补完——#2 撤单先查状态、状态未知/仍live 都不释放预留(原先读成交量后再查状态、第二次查询失败会误释放)；#3 回踩单只走每轮检查、不挂交易所条件单(交易所条件单在回踩价就触发、绕过突破确认)；#4 runner 端到端穿进 detail/state(原 detail 无 runner→尾仓是空操作)+attach_missing_oco/reconcile 按「持仓−固定尾仓」定量(原对账把尾仓当差额重分成满仓、r3.18 从没真生效)，尾仓按原始开仓张数固定。r3.26：GPT 执行层审查修复 5 项——①杠杆命令硬失败也停不下主单、②撤单补"待终态确认"再释放预留、③回踩单先确认突破再等回踩入场、④runner 单给末段留尾仓(r3.18 才真生效)、⑤r3.25 抢占门槛改"挂得久为主+期望护栏+埋点"(原 0.30R 数学不可达=死功能)；r3.25：额度抢占/撤旧换新——更优的新区间信号被"额度不够"挡住时，撤掉别的标的上期望更低、挂够久、记录了期望的旧区间单腾额度，三重保守闸，只动区间挂单；r3.24.2：只读工具改动、交易逻辑不变——export_history 加 --insts CLI，可拉动态筛进来的山寨 ZEC/ENA/UNI 等历史供"高波动→只做区间"选标调整回测验证；r3.24.1：P0-1 回测收敛去质量闸留量闸 + export_data 上传带 sha 修 422；r3.24：对抗式深度审计修复 9 项）
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 TIER2B_SHADOW_LOG = BASE / "tier2b_shadow.jsonl"  # Tier 2b 影子单记录
 
@@ -306,6 +306,8 @@ POOL_BY_SYMBOL = {s["symbol"]: s for s in POOL}
 # 上面的核心池之外，从下面的候选里按交易所的合约信息和 24 小时成交额挑（universe.py；每 UNIVERSE_REFRESH_HOURS 小时刷新），
 # 每个市场最多 POOL_MAX_PER_MARKET 个能开新仓。合约信息（面值、张数单位、价格精度、最大杠杆）用交易所的，不手写。
 # 挑上过又被挑掉的标的留在池子里只防护、不开新仓（条目 active=False）。
+# r4.0（用户 2026-12-02“改为核心池”）：下面的 EXTRA 列表不再用于挑新标的，只用于把之前筛进来、缓存里有合约信息的标的
+# 留在池子里只防护（active=False）；新开仓只从上面 8+8 核心里挑。
 EXTRA_STOCKS = ["AAPL", "MSFT", "AMZN", "GOOGL", "META", "AMD", "AVGO", "NFLX", "ORCL", "MU", "INTC", "TSM",
                 "ARM", "SMCI", "SPY", "IWM", "HOOD", "CRCL", "MARA", "RIOT", "IREN", "GLXY", "BMNR", "SBET",
                 "BABA", "UBER", "SHOP", "APP", "RDDT", "IONQ", "RKLB", "OKLO", "GME",
@@ -316,7 +318,7 @@ EXTRA_CRYPTO = ["ADA", "LTC", "TRX", "SUI", "TON", "DOT", "BCH", "HYPE", "APT", 
                 "LDO", "CRV", "TAO", "ICP", "ATOM", "HBAR", "XLM", "ZEC", "PENGU", "FARTCOIN", "VIRTUAL", "PUMP",
                 # r3.13
                 "POL", "SHIB", "PEPE", "BONK", "JUP", "PYTH", "RENDER", "FET", "MKR", "STX"]
-POOL_MAX_PER_MARKET = 24  # r3.8 定 16；r3.13（原 r3.12 扩池并入，用户“更大候选池”稳妥档）→ 24：每市场可开新仓的标的上限（每轮仍只做 MAX_SLOTS/CRYPTO_SLOTS 个、总额度不变，不多耗 token）
+POOL_MAX_PER_MARKET = 8  # r4.0：动态筛选关闭，固定 8+8 核心池，每市场可开新仓的标的上限就是 8（r3.8 定 16；r3.13 → 24 的扩池已废止）
 UNIVERSE_PARAMS = {   # 候选的门槛：24 小时成交额（USDT）、上线天数、最低价格、交易所最大杠杆
     "stocks": {"max_pool": POOL_MAX_PER_MARKET, "min_turnover": 1_000_000.0, "min_days": 7, "min_price": 1.0, "min_lever": 10},
     "crypto": {"max_pool": POOL_MAX_PER_MARKET, "min_turnover": 20_000_000.0, "min_days": 30, "min_price": 0.01,
@@ -334,9 +336,13 @@ _CORE_CRYPTO = [dict(s) for s in POOL_CRYPTO]
 
 
 def _apply_universe(cache):
-    """把候选池缓存用到标的池：原地换内容（别的模块拿着的引用跟着变）。没有缓存时就是核心池。"""
+    """把候选池缓存用到标的池：原地换内容（别的模块拿着的引用跟着变）。没有缓存时就是核心池。
+    r4.0（用户 2026-12-02“改为核心池”）：动态筛选已关闭——缓存里的 active 名单只取核心 16 个，之前筛进来的
+    标的（缓存里有合约信息、可能还有仓，如 ARB/ENA）仍留在池子里 active=False，只防护、不开新仓。"""
     import universe
-    st, cr = universe.pools(cache, _CORE_STOCKS, _CORE_CRYPTO, {"stocks": EXTRA_STOCKS, "crypto": EXTRA_CRYPTO})
+    core_active = {"stocks": [s["symbol"] for s in _CORE_STOCKS], "crypto": [s["symbol"] for s in _CORE_CRYPTO]}
+    frozen = dict(cache or {}, active=core_active)
+    st, cr = universe.pools(frozen, _CORE_STOCKS, _CORE_CRYPTO, {"stocks": EXTRA_STOCKS, "crypto": EXTRA_CRYPTO})
     POOL_STOCKS[:] = st
     POOL_CRYPTO[:] = cr
     POOL[:] = POOL_STOCKS + POOL_CRYPTO
@@ -660,7 +666,10 @@ def pick_uncorrelated(ranked, n):
 def refresh_universe(now=None):
     """r3.8：每 UNIVERSE_REFRESH_HOURS 小时从交易所拉一次合约列表和 24 小时行情（两次查询，公开数据），重挑候选池
     （universe.build），存 INSTRUMENTS_FILE 并用到标的池。拉不到或数据不对就沿用上次的（UNIVERSE_RETRY_MIN 分钟后再试）。
-    返回这次有没有刷新。"""
+    返回这次有没有刷新。
+    r4.0（用户 2026-12-02“改为核心池”）：动态筛选已关闭，本函数不再拉取、不再重挑，直接返回 False。"""
+    log("[候选池] r4.0：动态筛选已关闭，固定 8+8 核心池，不刷新")
+    return False
     import universe
     now = time.time() if now is None else now
     old = universe.load(INSTRUMENTS_FILE)
