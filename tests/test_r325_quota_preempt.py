@@ -19,6 +19,7 @@ NOW = 1_000_000.0
 
 @pytest.fixture
 def pre(monkeypatch, tmp_path):
+    monkeypatch.setenv("PA_RANGE_MODE", "fixed60")   # 本组回归验证既有固定窗口订单与对账路径
     monkeypatch.setattr(cycle, "LOG", tmp_path / "auto_trade.log")
     monkeypatch.setattr(cycle, "total_margin", lambda: 250.0)
     monkeypatch.setattr(cycle, "_trigger_reserved_margin", lambda: 0.0)

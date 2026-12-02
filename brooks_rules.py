@@ -29,7 +29,10 @@
 from __future__ import annotations
 
 import math
+import os
 from typing import Any
+
+FIRST_ENTRY_STRENGTH_MODE = os.environ.get("PA_FIRST_ENTRY_STRENGTH_MODE", "structural")
 
 MIN_STOP_PCT = 0.003            # 与 trade_metrics.MIN_STOP_DISTANCE_PCT、auto_trade_cycle.MIN_RISK_PCT 一致（测试检查）
 MAX_STOP_PCT = 0.03             # 结构止损超过 3%：日内不做
@@ -72,6 +75,41 @@ def _costs(extra: float = STOP_ENTRY_EXTRA_COST):
 def expectancy_r(p: float, rr: float, stop_pct: float, cost_win_pct: float, cost_loss_pct: float) -> float:
     """扣盈亏两侧成本后的期望（单位 R）；纯计算，不导入 PA_Agent（周期进程里也能用）。"""
     return p * (rr - cost_win_pct / stop_pct) - (1.0 - p) * (1.0 + cost_loss_pct / stop_pct)
+
+
+def rule_market_quote_rejection(is_long, entry, stop, tp1, quote, max_chase_r, *,
+                                cost_win_pct=None, cost_loss_pct=None, min_stop_pct=MIN_STOP_PCT):
+    """Check a polled trend entry at the observed price; None means it may proceed."""
+    try:
+        entry, stop, tp1, quote, max_chase_r, min_stop_pct = map(
+            float, (entry, stop, tp1, quote, max_chase_r, min_stop_pct))
+        cw = 0.0008 if cost_win_pct is None else float(cost_win_pct)
+        cl = 0.0012 if cost_loss_pct is None else float(cost_loss_pct)
+    except (TypeError, ValueError, OverflowError):
+        return "报价、计划价或成本缺失，不追"
+    if (not all(math.isfinite(x) for x in (entry, stop, tp1, quote, max_chase_r, min_stop_pct, cw, cl))
+            or min(entry, stop, tp1, quote) <= 0 or min(max_chase_r, min_stop_pct, cw, cl) < 0):
+        return "报价、计划价或成本无效，不追"
+    sign = 1 if is_long else -1
+    plan_risk = sign * (entry - stop)
+    risk = sign * (quote - stop)
+    reward = sign * (tp1 - quote)
+    if min(plan_risk, risk, reward, sign * (tp1 - entry)) <= 0:
+        return f"现价 {quote} 或计划价位已越过止损/止盈，形态失效，不追"
+    if sign * (quote - entry) > max_chase_r * plan_risk + math.ulp(quote):
+        return f"现价 {quote} 离入场价超过 {max_chase_r:g} 倍风险，不追"
+    rr = reward / risk
+    if rr < MIN_RR - 1e-9:
+        return f"按现价 {quote} 重算盈亏比 {rr:.2f} 不足 {MIN_RR:g}，不追"
+    stop_pct = risk / quote
+    if stop_pct < min_stop_pct - 1e-9:
+        return f"现价 {quote} 距止损不足 {min_stop_pct:.2%}，不追"
+    if stop_pct > MAX_STOP_PCT + 1e-9:
+        return f"现价 {quote} 距止损超过 {MAX_STOP_PCT:.2%}，不追"
+    ev = expectancy_r(win_prob(rr), rr, stop_pct, cw, cl)
+    if ev <= 0 or not math.isfinite(ev):
+        return f"按现价 {quote} 重算扣成本期望 {ev:+.3f}R 不为正，不追"
+    return None
 
 
 def equation(p: float, rr: float, stop_pct: float, extra: float = STOP_ENTRY_EXTRA_COST):
@@ -306,12 +344,18 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
         if stance == "保守":
             return done("wait", f"保守档不做 {tag}，等第二次入场")
         need_strong = stance != "极度激进"
-        if (need_strong and strength != "强") or f25.answer != "是":
+        first_strength = strength
+        if stance == "均衡" and FIRST_ENTRY_STRENGTH_MODE != "legacy":
+            first_ai = judge_always_in(frame, strength_mode=FIRST_ENTRY_STRENGTH_MODE)
+            confirmed = first_ai.branch == f24.branch and f"强{f24.branch}" in (first_ai.reason or "")
+            first_strength = "强" if confirmed else "未确认"
+            note("2.4.H1L1", "是" if confirmed else "否", f"{tag} 结构强度：{first_strength}")
+        if (need_strong and first_strength != "强") or f25.answer != "是":
             msg = (f"{tag} 只在{'强 Always In 且' if need_strong else ''}惯性强时做"
-                   f"（§2.4 {strength}、§2.5 {f25.answer}），等第二次入场")
+                   f"（§2.4 {first_strength}、§2.5 {f25.answer}），等第二次入场")
             if stance != "均衡" or not TRIAL_ENABLED:
                 return done("wait", msg)
-            trial.append(f"{tag} 趋势不够强（§2.4 {strength}、§2.5 {f25.answer}）")
+            trial.append(f"{tag} 趋势不够强（§2.4 {first_strength}、§2.5 {f25.answer}）")
             note("TRIAL", "是", msg + "——试仓档放行")
     note("9.4", "是", f"下一次触发是 {tag}（回撤起点 K{leg_start}）")
 
@@ -479,6 +523,7 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
 # 这就是 Brooks 的区间打法（规则书 §11.3：交易区间用限价单，低买高卖）：区间要先走出来（上下沿各碰过几次）
 # 再在两头反着做；区间里多数突破会失败，所以两头挂单多数时候是对的；真突破时止损在区间外认赔，之后先停一停。
 # 阈值是 Brooks 定性规则的保守落地，不用历史数据调参。
+DEFAULT_RANGE_MODE = "structure"
 RANGE_LOOKBACK = 60          # 区间看最近 60 根 5m K 线（约 5 小时）。r3.27（用户 2026-12-02「改成 60 先」）：100→60。
 #                              回测(审查/range_lookback_sweep.py，25 符号×8.5 天 5m)显示 60 与 100 合格区间数≈持平(748 vs 769)、
 #                              期望在噪声内(48 反更差=非单调)；更短(48/36)合格数反降(短窗口凑不够每边≥2 次碰沿)、更多被最小止损门砍。
@@ -665,7 +710,7 @@ def _range_plan(long: bool, entry: float, exit_px: float, mid: float, stop: floa
     return plan, None
 
 
-def decide_range(frame: Any, tick: float | None = None) -> dict:
+def decide_range(frame: Any, tick: float | None = None, *, structure: dict | None = None) -> dict:
     """区间系统（r3.0）：对 5m 已收盘 K 线（bars[0] = K1）判断是不是走出来的交易区间，是的话给出两头的
     限价单计划（plans 里的 long / short，可能只有一边）。结论 trade / wait / reject。
     顺序：数据（§1.1）→ 铁丝网（§6.4）→ 强 Always In（在走趋势）→ 区间高度 ≥ 2 ATR → K1 没收在区间外
@@ -681,11 +726,18 @@ def decide_range(frame: Any, tick: float | None = None) -> dict:
         checks.append({"node": node, "answer": answer, "note": text[:200]})
 
     ctx: dict = {}
+    geometry = None
+    if structure is not None:
+        geometry = {"mode": "structure", "structure_id": structure.get("id"),
+                    "status": structure.get("status"), "high": structure.get("high"),
+                    "low": structure.get("low"), "touches_high": structure.get("touches_high", 0),
+                    "touches_low": structure.get("touches_low", 0),
+                    "crossings": structure.get("crossings", 0), "last_ts": structure.get("last_ts")}
 
     def done(outcome: str, reason: str, **extra) -> dict:
         return {"engine": ENGINE_VERSION, "kind": "range", "stance": "区间", "outcome": outcome,
                 "reason": reason, "checks": checks, "setup": "区间", "plan": None,
-                "plans": extra.pop("plans", {}), "range": extra.pop("range", None),
+                "plans": extra.pop("plans", {}), "range": extra.pop("range", geometry),
                 "volume": ctx.get("volume"), "push": ctx.get("push"), **extra}
 
     pre = check_preflight_data(frame)
@@ -695,7 +747,7 @@ def decide_range(frame: Any, tick: float | None = None) -> dict:
     bars = frame.bars
     ctx["volume"] = volume_state(bars)
     ctx["push"] = bar_push(bars, ctx["volume"])   # r3.6：每个结论都带上（拿着区间仓时周期用它判断要不要让最后三分之一跟着走）
-    if len(bars) < RANGE_LOOKBACK + 1:
+    if structure is None and len(bars) < RANGE_LOOKBACK + 1:
         return done("wait", f"K 线不足 {RANGE_LOOKBACK + 1} 根")
     tick = _tick_of(frame, tick)
     feats = compute_simple_market_features(frame)
@@ -710,45 +762,65 @@ def decide_range(frame: Any, tick: float | None = None) -> dict:
     # P1-2/3（r3.24 审计）：§2.4 有（弱/中）AIL/AIS = 有趋势在推（强的上面已 wait），逆势腿别去 fade——
     # 只保留顺 Always-In 方向那腿。纯震荡（§2.4 无分支，ai_dir=None）仍按 r3.21 弱偏向两头双吃。
     ai_dir = "long" if f24.branch == "AIL" else "short" if f24.branch == "AIS" else None
-    win = bars[:RANGE_LOOKBACK]
-    hi = max(float(b.high) for b in win)
-    lo = min(float(b.low) for b in win)
+    if structure is None:
+        win = bars[:RANGE_LOOKBACK]
+        hi = max(float(b.high) for b in win)
+        lo = min(float(b.low) for b in win)
+    else:
+        if structure.get("last_ts") != bars[0].ts_open:
+            return done("wait", "结构状态与最新收盘 K 线不同步")
+        if structure.get("status") != "confirmed":
+            return done("wait", structure.get("reason") or "等待区间结构确认")
+        hi, lo = structure.get("high"), structure.get("low")
+        if (not structure.get("id") or not isinstance(hi, (int, float)) or not isinstance(lo, (int, float))
+                or not math.isfinite(hi) or not math.isfinite(lo) or not 0 < lo < hi):
+            return done("wait", "已确认结构的边界或编号无效")
     height = hi - lo
     mid = (hi + lo) / 2
     atr = _atr_of(frame)
     if height <= 0 or not atr:
         return done("wait", "区间高度或 ATR 算不出")
     rng = {"high": hi, "low": lo, "height": round(height, 8), "height_pct": round(height / mid, 5),
-           "atr": round(atr, 8), "height_atr": round(height / atr, 2), "bars": RANGE_LOOKBACK}
+           "atr": round(atr, 8), "height_atr": round(height / atr, 2)}
+    if geometry is None:
+        rng["bars"] = RANGE_LOOKBACK
+    else:
+        rng.update(geometry)
     if height < RANGE_MIN_HEIGHT_ATR * atr:
         return done("wait", f"区间高度只有 {height / atr:.1f} 个 ATR（至少 {RANGE_MIN_HEIGHT_ATR:g}），太窄",
                     range=rng)
     k1 = bars[0]
-    prev = win[1:]
-    if float(k1.close) > max(float(b.high) for b in prev) or float(k1.close) < min(float(b.low) for b in prev):
-        return done("wait", "K1 收在前面的区间之外：可能在突破，等它失败或走出来", range=rng)
-    highs, lows = _pivots(win)
-    top = [p for p in highs if p[1] >= hi - RANGE_EDGE_ZONE * height]
-    bottom = [p for p in lows if p[1] <= lo + RANGE_EDGE_ZONE * height]
-    th, tl = _touch_count(top), _touch_count(bottom)
-    # 横盘要走满整个窗口（r3.0 区间看 100 根后加）：上下沿在前半段和后半段都碰过。只在一头碰、另一头后来
-    # 才碰（先碰下沿、后碰上沿）是趋势里的一段——2026-11-29 周日 SOXL 从 35.7 涨到 38.46 就是这样，
-    # 按 100 根的高低点在上沿挂空会一路被打止损（回放看到的）
-    third = len(win) // 3   # r3.1 审查修正：前后各三分之一（原来按一半切，中间一次大摆动也能过关）
-    old_from = len(win) - third
-    spread = {"high_new": any(i < third for i, _ in top), "high_old": any(i >= old_from for i, _ in top),
-              "low_new": any(i < third for i, _ in bottom), "low_old": any(i >= old_from for i, _ in bottom)}
-    rng.update(touches_high=th, touches_low=tl, spread=spread)
-    note("11.3", "是" if min(th, tl) >= RANGE_MIN_TOUCHES else "否",
-         f"区间 {lo:.6g}–{hi:.6g}（{height / mid:.2%}，{height / atr:.1f} ATR），上沿碰 {th} 次、下沿碰 {tl} 次")
-    if th < RANGE_MIN_TOUCHES or tl < RANGE_MIN_TOUCHES:
-        return done("wait", f"区间还没走出来：上沿碰了 {th} 次、下沿碰了 {tl} 次（各需 ≥{RANGE_MIN_TOUCHES}）",
-                    range=rng)
-    if not all(spread.values()):
-        miss = "、".join(n for k, n in (("high_old", "最早三分之一没碰过上沿"), ("high_new", "最近三分之一没碰过上沿"),
-                                       ("low_old", "最早三分之一没碰过下沿"), ("low_new", "最近三分之一没碰过下沿"))
-                         if not spread[k])
-        return done("wait", f"没有横盘走满 {len(win)} 根（{miss}）：更像趋势里的一段，不是区间", range=rng)
+    if structure is None:
+        prev = win[1:]
+        if float(k1.close) > max(float(b.high) for b in prev) or float(k1.close) < min(float(b.low) for b in prev):
+            return done("wait", "K1 收在前面的区间之外：可能在突破，等它失败或走出来", range=rng)
+        highs, lows = _pivots(win)
+        top = [p for p in highs if p[1] >= hi - RANGE_EDGE_ZONE * height]
+        bottom = [p for p in lows if p[1] <= lo + RANGE_EDGE_ZONE * height]
+        th, tl = _touch_count(top), _touch_count(bottom)
+        # 横盘要走满整个窗口（r3.0 区间看 100 根后加）：上下沿在前半段和后半段都碰过。只在一头碰、另一头后来
+        # 才碰（先碰下沿、后碰上沿）是趋势里的一段——2026-11-29 周日 SOXL 从 35.7 涨到 38.46 就是这样，
+        # 按 100 根的高低点在上沿挂空会一路被打止损（回放看到的）
+        third = len(win) // 3   # r3.1 审查修正：前后各三分之一（原来按一半切，中间一次大摆动也能过关）
+        old_from = len(win) - third
+        spread = {"high_new": any(i < third for i, _ in top), "high_old": any(i >= old_from for i, _ in top),
+                  "low_new": any(i < third for i, _ in bottom), "low_old": any(i >= old_from for i, _ in bottom)}
+        rng.update(touches_high=th, touches_low=tl, spread=spread)
+        note("11.3", "是" if min(th, tl) >= RANGE_MIN_TOUCHES else "否",
+             f"区间 {lo:.6g}–{hi:.6g}（{height / mid:.2%}，{height / atr:.1f} ATR），上沿碰 {th} 次、下沿碰 {tl} 次")
+        if th < RANGE_MIN_TOUCHES or tl < RANGE_MIN_TOUCHES:
+            return done("wait", f"区间还没走出来：上沿碰了 {th} 次、下沿碰了 {tl} 次（各需 ≥{RANGE_MIN_TOUCHES}）",
+                        range=rng)
+        if not all(spread.values()):
+            miss = "、".join(n for k, n in (("high_old", "最早三分之一没碰过上沿"), ("high_new", "最近三分之一没碰过上沿"),
+                                           ("low_old", "最早三分之一没碰过下沿"), ("low_new", "最近三分之一没碰过下沿"))
+                             if not spread[k])
+            return done("wait", f"没有横盘走满 {len(win)} 根（{miss}）：更像趋势里的一段，不是区间", range=rng)
+    else:
+        th, tl = rng["touches_high"], rng["touches_low"]
+        if not lo <= float(k1.close) <= hi or min(th, tl) < RANGE_MIN_TOUCHES:
+            return done("wait", "结构触边未确认或最新收盘价已越界", range=rng)
+        note("6.1", "是", f"结构 {rng['structure_id']} 上沿测试 {th} 次，下沿测试 {tl} 次")
     # r3.23 两档各自的入场价：内档往里 15%（保底）、边缘档往里 8%（更好价）。买侧向下取整、卖侧向上，同 r3.0。
     buy_inner = round_to_tick(lo + RANGE_INNER_INSET * height, tick, up=False)
     buy_edge = round_to_tick(lo + RANGE_EDGE_INSET * height, tick, up=False)

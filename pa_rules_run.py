@@ -7,6 +7,8 @@ brooks_rules.decide → 写 JSON。不调用模型、不花 token、不下单；
   币：  --timeframe 1h --early-timeframe 15m --stance 均衡        （均线用 1H 自己的收盘价）
   股票：--timeframe 15m --stance 均衡 --trend-timeframe 1d          （均线用日线）
   区间：--range --timeframe 5m                                       （r3.0 股票区间系统，两头挂单）
+  结构区间：--range --timeframe 5m --range-mode structure
+  CLI 默认 structure，PA_RANGE_MODE=fixed60 可回退。PA_RANGE_STATE_DB 可指定独立检查点库。
 """
 from __future__ import annotations
 
@@ -87,22 +89,58 @@ def run(symbols, timeframe: str = "15m", bars: int = 100, fetch=None, early_time
     return out
 
 
-def run_range(symbols, timeframe: str = "5m", bars: int = 160, fetch=None) -> list:
+def _range_mode(explicit):
+    return explicit if explicit is not None else os.environ.get("PA_RANGE_MODE", brooks_rules.DEFAULT_RANGE_MODE)
+
+
+def _observe_range(frame, tick, *, structure):
+    geometry = {key: structure.get(key) for key in
+                ("status", "low", "high", "last_ts", "touches_high", "touches_low", "crossings")}
+    geometry.update(mode="structure", structure_id=structure.get("id"))
+    return {"engine": brooks_rules.ENGINE_VERSION, "kind": "range", "stance": "区间",
+            "outcome": "observe", "reason": "仅更新已收盘结构", "range": geometry,
+            "checks": [], "setup": None, "plan": None, "plans": {}}
+
+
+def run_range(symbols, timeframe: str = "5m", bars: int = 160, fetch=None, *,
+              range_mode=None, state_db=None, now_ms=None, observe_only=False) -> list:
     """区间系统（r3.0）：每个标的跑 brooks_rules.decide_range，结论里 plans 有两头的挂单计划。"""
-    fetch = fetch or (lambda sym, tf: pa_headless_run.fetch_frame(sym, tf, bars, "okx")[0])
+    mode = _range_mode(range_mode)
+    if mode not in ("fixed60", "structure"):
+        raise ValueError(f"未知区间模式 {mode!r}，可用 fixed60 或 structure")
+    if mode == "structure":
+        import range_structure_store as store
+        state_db = state_db or os.environ.get("PA_RANGE_STATE_DB") or HERE / "rules_out" / "range_structure.sqlite3"
+        fetch = fetch or (lambda sym, tf: store.fetch_confirmed_frame(sym, tf, bars))
+    else:
+        if observe_only:
+            raise ValueError("区间观察需要 structure 模式")
+        fetch = fetch or (lambda sym, tf: pa_headless_run.fetch_frame(sym, tf, bars, "okx")[0])
     out = []
     for spec in symbols:
         sym, _, tick = str(spec).partition(":")
         t0 = time.time()
         try:
             frame = fetch(sym, timeframe)
-            res = brooks_rules.decide_range(frame, float(tick) if tick else None)
+            tick_value = float(tick) if tick else None
+            if mode == "structure":
+                if frame.symbol.upper() != sym.upper() or frame.timeframe.lower() != timeframe.lower():
+                    raise ValueError("行情标的或周期与请求不一致")
+                tick_value = brooks_rules._tick_of(frame, tick_value)
+                callback = _observe_range if observe_only else brooks_rules.decide_range
+                res = store.evaluate(state_db, frame, tick_value, callback, now_ms=now_ms)
+            else:
+                res = brooks_rules.decide_range(frame, tick_value)
             res["k1_ts"] = frame.bars[0].ts_open
             res["k1_close"] = frame.bars[0].close
         except Exception as e:   # 单个标的出错不影响其他标的
             res = {"engine": brooks_rules.ENGINE_VERSION, "kind": "range", "stance": "区间",
                    "outcome": "error", "reason": f"{type(e).__name__}: {e}"[:300], "checks": [],
                    "setup": None, "plan": None, "plans": {}, "range": None}
+            if mode == "structure" and isinstance(e, store.SnapshotUnavailable):
+                res.update(outcome="wait", reason=str(e), checkpoint_ts=e.last_ts)
+        if mode == "structure":
+            res["range_mode"] = mode
         res.update({"symbol": sym, "timeframe": timeframe, "elapsed_s": round(time.time() - t0, 2)})
         out.append(res)
     return out
@@ -116,11 +154,22 @@ def main(argv=None) -> int:
     ap.add_argument("--stance", default=brooks_rules.DEFAULT_STANCE, choices=list(brooks_rules.STANCES))
     ap.add_argument("--trend-timeframe", default="")
     ap.add_argument("--range", action="store_true", help="区间系统（r3.0）：两头挂单的区间判断")
+    ap.add_argument("--range-mode", choices=("fixed60", "structure"),
+                    help="区间识别方式；默认取 PA_RANGE_MODE，未设置时使用 structure")
     ap.add_argument("--out", required=True)
+    ap.add_argument("--range-observe-only", action="store_true",
+                    help="仅更新结构状态，不计算订单（需要 --range 且模式为 structure）")
     args = ap.parse_args(argv)
     if args.range:
-        results = run_range(args.symbols, args.timeframe)
+        mode = _range_mode(args.range_mode)
+        if mode not in ("fixed60", "structure"):
+            ap.error("PA_RANGE_MODE 应为 fixed60 或 structure")
+        if args.range_observe_only and mode != "structure":
+            ap.error("--range-observe-only 需要 structure 模式")
+        results = run_range(args.symbols, args.timeframe, range_mode=mode, observe_only=args.range_observe_only)
     else:
+        if args.range_mode is not None or args.range_observe_only:
+            ap.error("--range-mode 和 --range-observe-only 需要 --range")
         results = run(args.symbols, args.timeframe, early_timeframe=args.early_timeframe or None,
                       stance=args.stance, trend_timeframe=args.trend_timeframe or None)
     p = Path(args.out)

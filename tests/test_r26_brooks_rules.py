@@ -4,6 +4,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import math
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -59,8 +60,11 @@ def judges(monkeypatch):
              "sig_dir": "是", "sig_long": "否", "feats": _feats()}
     monkeypatch.setattr(dn, "check_preflight_data", lambda f: PreflightResult(True, "ok", None))
     monkeypatch.setattr(dn, "judge_direction", lambda f: (state["direction"], NodeFill("2.3", "是", "x", "K8-K1")))
-    monkeypatch.setattr(dn, "judge_always_in", lambda f: NodeFill("2.4", "是" if state["ai"] else "否",
-                                                                  state["ai_reason"], "K8-K1", branch=state["ai"]))
+    def fake_always_in(frame, *, strength_mode="legacy"):
+        reason = state.get("structural_reason", state["ai_reason"]) if strength_mode == "structural" else state["ai_reason"]
+        return NodeFill("2.4", "是" if state["ai"] else "否", reason, "K8-K1", branch=state["ai"])
+
+    monkeypatch.setattr(dn, "judge_always_in", fake_always_in)
     monkeypatch.setattr(dn, "judge_momentum_strength", lambda f, direction="neutral": NodeFill(
         "2.5", state["mom"], "x", "K8-K1"))
     monkeypatch.setattr(dn, "judge_signal_bar_direction", lambda s, d, g: NodeFill(
@@ -95,6 +99,30 @@ def test_h2_long_plan(judges):
     assert p["take_profit_price_2"] == 103.0     # 等距目标（比 2 倍 TP1 距离更远）
     assert p["estimated_win_rate"] == 60 and p["expectancy_r"] > 0
     assert [c["node"] for c in res["checks"]][:3] == ["2.3", "2.4", "2.5"]
+
+
+def test_first_entry_structural_strength_only_controls_balanced_first_entries(judges, monkeypatch):
+    judges.update(ai_reason="弱AIL", structural_reason="强AIL", mom="是")
+    frame = _frame(LONG_BARS)
+    # High enough for a runner if the new H1-only label leaks into normal pricing.
+    frame = replace(frame, bars=(replace(frame.bars[0], volume=2.0), *frame.bars[1:]))
+    monkeypatch.setattr(br, "FIRST_ENTRY_STRENGTH_MODE", "legacy")
+    second_entry = br.decide(frame, tick=0.1, stance="均衡")
+    assert second_entry["setup"] == "H2" and second_entry["outcome"] == "trade"
+    monkeypatch.setattr(br, "FIRST_ENTRY_STRENGTH_MODE", "structural")
+    assert br.decide(frame, tick=0.1, stance="均衡") == second_entry
+
+    judges["feats"] = _feats(hl_count=HLCountState(0, 0, None, None, "none", "none", "K4-K1", 4, None))
+    monkeypatch.setattr(br, "FIRST_ENTRY_STRENGTH_MODE", "legacy")
+    assert br.decide(frame, tick=0.1, stance="均衡")["outcome"] == "wait"
+    monkeypatch.setattr(br, "FIRST_ENTRY_STRENGTH_MODE", "structural")
+    assert br.decide(frame, tick=0.1, stance="激进")["outcome"] == "wait"
+    first = br.decide(frame, tick=0.1, stance="均衡")
+    assert first["outcome"] == "trade" and first["setup"] == "H1"
+    assert not first["plan"]["runner"]
+    assert any(check["node"] == "2.4.H1L1" and check["answer"] == "是" for check in first["checks"])
+    judges["mom"] = "否"
+    assert br.decide(frame, tick=0.1, stance="均衡")["outcome"] == "wait"
 
 
 def test_h1_needs_strong_momentum(judges):
@@ -359,7 +387,7 @@ def test_register_setups_only_trades(live_sandbox):
 
 @pytest.mark.parametrize("live, now_off, executed, kept, why", [
     (70.40, 60, False, True, None),                  # 没触发：保留
-    (70.50, 60, True, False, "已执行"),               # 正好在入场价触发：盈亏比仍是 1，期望为正，执行
+    (70.50, 60, True, False, "突破单已触发"),          # 调用执行入口；这个桩没有向交易所发单
     (70.70, 60, False, False, "不追"),                # 超出 0.5R：不追
     (70.05, 60, False, False, "形态失效"),            # 触发前先到止损位
     (70.55, 121 * 60, False, False, "没有触发，作废"),  # 过期（币确认单 120 分钟）

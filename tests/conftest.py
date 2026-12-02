@@ -72,6 +72,24 @@ def _no_history_network(monkeypatch, tmp_path):
     monkeypatch.setattr(market_history, "_MEM", {})
 
 
+@pytest.fixture
+def verified_trigger(monkeypatch):
+    """提供真实 OKX 形状的已触发 / 已撤父单和开仓子单，不从净仓猜成交。"""
+    import auto_trade_cycle as c
+    def provide(inst, algo_id, side, filled, when):
+        parent = {"instId": inst, "algoId": algo_id, "ordType": "trigger", "posSide": side,
+                  "state": "effective" if filled else "canceled", "ordId": "child" if filled else ""}
+        order = {"instId": inst, "ordId": "child", "posSide": side, "side": "buy" if side == "long" else "sell",
+                 "state": "filled", "accFillSz": str(filled), "cTime": str(when - 1), "fillTime": str(when)}
+        monkeypatch.setattr(c, "_trigger_algo_row", lambda i, a: parent if (inst, algo_id) == (i, a) else None)
+        fill = {"instId": inst, "ordId": "child", "tradeId": "child-fill", "posSide": side,
+                "side": order["side"], "fillTime": str(when), "fillSz": str(filled)}
+        rows = {("swap", "get"): [order], ("swap", "fills"): [fill] if filled else []}
+        monkeypatch.setattr(c, "okx_json", lambda *a: rows.get(a[:2], []))
+        monkeypatch.setattr(c.trade_guard, "mark_owned", lambda *args: None)
+    return provide
+
+
 @pytest.fixture(autouse=True)
 def _reset_dynamic_quota():
     """r3.13：每个测试前把动态总额度 _DYN_* 重置回基础值，避免某个测试调了 refresh_quota 后污染别的测试
@@ -104,6 +122,9 @@ def _isolate_cycle_files(monkeypatch, tmp_path):
     if c is not None:
         monkeypatch.setattr(c, "RANGE_STATE_FILE", tmp_path / "range_state.json", raising=False)
         monkeypatch.setattr(c, "RULES_PENDING_FILE", tmp_path / "rules_pending.json", raising=False)
+        # 条件单私有查询在测试中绝不能读取实际账户资料或访问交易所。各用例显式提供父单和子单。
+        monkeypatch.setattr(c, "_trigger_algo_row", lambda inst, algo_id: None, raising=False)
+        monkeypatch.setattr(c, "_trigger_algo_detail", lambda *args, **kwargs: None, raising=False)
         # r3.26（#2）：_order_state 会查真实交易所（okx swap get）确认撤单终态。默认桩成终态 "canceled"，
         # 既不触碰真实 OKX（本机 Pyodide 无子进程、VM 原生 pytest 会真连），又让 _drop_range_order 走正常结清路径；
         # r3.26.1：代码改成"状态未知(None)或仍 live 都不释放预留"，默认桩必须是终态，否则所有撤单测试都卡在

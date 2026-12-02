@@ -178,12 +178,12 @@ def test_run_range_uses_decide_range(monkeypatch):
     frame = _frame(RANGE_BARS)
     monkeypatch.setattr(br, "decide_range", lambda f, tick=None: {"outcome": "trade", "kind": "range",
                                                                   "plans": {"long": {"entry_price": 1}}})
-    out = pa_rules_run.run_range(["SOXL:0.01"], fetch=lambda sym, tf: frame)
+    out = pa_rules_run.run_range(["SOXL:0.01"], fetch=lambda sym, tf: frame, range_mode="fixed60")
     assert out[0]["symbol"] == "SOXL" and out[0]["timeframe"] == "5m" and out[0]["k1_close"] == frame.bars[0].close
 
     def boom(sym, tf):
         raise RuntimeError("网络断了")
-    bad = pa_rules_run.run_range(["SOXL:0.01"], fetch=boom)
+    bad = pa_rules_run.run_range(["SOXL:0.01"], fetch=boom, range_mode="fixed60")
     assert bad[0]["outcome"] == "error" and bad[0]["plans"] == {} and "网络断了" in bad[0]["reason"]
 
 
@@ -239,6 +239,7 @@ def test_parse_ord_id_and_place_range_entry():
 
 @pytest.fixture
 def rsb(monkeypatch, tmp_path):
+    monkeypatch.setenv("PA_RANGE_MODE", "fixed60")   # 本组回归验证既有固定窗口订单与对账路径
     for name, val in (("BASE", tmp_path), ("LOG", tmp_path / "auto_trade.log"),
                       ("TRADE_JOURNAL", tmp_path / "trade_journal.jsonl"),
                       ("RULES_PENDING_FILE", tmp_path / "rules_pending.json"),
@@ -321,6 +322,10 @@ def placer(monkeypatch):
     monkeypatch.setattr(cycle, "_sync_range", lambda inst, st, now: (st.setdefault("orders", {}),
                                                                      st.setdefault("filled", {}), ({}, []))[-1])
     monkeypatch.setattr(cycle, "_order_fill", lambda inst, oid: 0.0)
+    monkeypatch.setattr(cycle, "_order_detail", lambda inst, oid: {
+        "ordId": oid, "accFillSz": "0",
+        "state": "canceled" if any(c[1] == oid for c in calls["cancelled"]) else "live",
+    })
     monkeypatch.setattr(cycle.trade_guard, "recent_losing_closes", lambda inst, hours=2: 0)
     return calls
 
@@ -550,7 +555,8 @@ def test_run_range_rules_logs_and_records(monkeypatch, rsb):
     res = cycle.run_range_rules()
     assert [r["system"] for r in res] == ["stocks_range", "stocks_range"]
     assert "--range" in seen[0] and seen[0][seen[0].index("--timeframe") + 1] == "5m"
-    assert len([a for a in seen[0] if ":" in a]) == len(cycle.POOL_STOCKS)
+    specs = seen[0][seen[0].index("--out") + 2:]
+    assert specs == [f"{item['symbol']}:{item['tick_sz']}" for item in cycle.POOL_STOCKS]
     rows = [json.loads(x) for x in (rsb / "rules_shadow.jsonl").read_text(encoding="utf-8").splitlines()]
     assert rows[0]["system"] == "stocks_range" and rows[0]["plan"] is None
     assert rows[0]["plans"]["long"][0]["entry_price"] == 38.05 and rows[1]["outcome"] == "wait"
@@ -719,7 +725,8 @@ def test_flat_before_close_leaves_manual_stock_positions(monkeypatch, rsb):
     assert not closed
 
 
-def test_trigger_fill_marks_the_position_as_system(monkeypatch, rsb):
+def test_trigger_fill_marks_the_position_as_system(monkeypatch, rsb, verified_trigger):
+    verified_trigger("SOL-USDT-SWAP", "A1", "long", 1, 1060000)
     monkeypatch.setattr(cycle, "place_rule_trigger", lambda sym, st, reserved=0.0: ("A1", 50.0))
     trade = {"symbol": "SOL", "outcome": "trade", "setup": "H2", "system": "crypto",
              "plan": {"order_direction": "做多", "entry_price": 70.5, "stop_loss_price": 70.1,
@@ -731,7 +738,7 @@ def test_trigger_fill_marks_the_position_as_system(monkeypatch, rsb):
     owned = []
     monkeypatch.setattr(cycle.trade_guard, "mark_owned", lambda *a: owned.append(a))
     cycle.process_rule_triggers(now=1060.0)
-    assert owned == [("SOL-USDT-SWAP", "long", 1060000.0, "trigger", 1.0)]   # r3.2：记下成交张数
+    assert owned == [("SOL-USDT-SWAP", "long", 1060000.0, "trigger", 1.0, ["child"])]
 
 
 # ── r3.1 发布前审查修正 ─────────────────────────────────────────────────────────────
@@ -793,7 +800,8 @@ def test_register_survives_one_bad_instrument(monkeypatch, rsb, placer):
     assert "TQQQ-USDT-SWAP" in cycle._load_range()
 
 
-def test_trigger_fills_are_marked_before_protection(monkeypatch, rsb):
+def test_trigger_fills_are_marked_before_protection(monkeypatch, rsb, verified_trigger):
+    verified_trigger("SOL-USDT-SWAP", "A1", "long", 1, 1030000)
     cycle._save_pending({"SOL-USDT-SWAP": {"symbol": "SOL", "side": "long", "algo_id": "A1", "created": 1000.0},
                          "ETH-USDT-SWAP": {"symbol": "ETH", "side": "short", "algo_id": "A2", "created": 1000.0}})
     monkeypatch.setattr(cycle, "_pending_trigger_ids", lambda inst: {"A2"})       # SOL 的触发单没了，ETH 的还在
@@ -802,7 +810,7 @@ def test_trigger_fills_are_marked_before_protection(monkeypatch, rsb):
     owned = []
     monkeypatch.setattr(cycle.trade_guard, "mark_owned", lambda *a: owned.append(a))
     cycle.mark_trigger_fills()
-    assert owned == [("SOL-USDT-SWAP", "long", 1030000.0, "trigger", 1.0)]   # r3.2：记下成交张数
+    assert owned == [("SOL-USDT-SWAP", "long", 1030000.0, "trigger", 1.0, ["child"])]
     assert set(cycle._load_pending()) == {"SOL-USDT-SWAP", "ETH-USDT-SWAP"}       # 只记录，不改待触发单
     src = (ROOT / "auto_trade_cycle.py").read_text(encoding="utf-8")
     body = src[src.index("def main():"):]
@@ -906,7 +914,7 @@ def test_plans_of_live_range_orders_are_not_pruned(monkeypatch, tmp_path):
     assert not tg._range_keeps_plan({"instId": "ETH-USDT-SWAP", "posSide": "long", "entry": 38.05})
 
 
-def test_market_fallback_marks_its_position(monkeypatch, rsb):
+def test_market_fallback_cannot_claim_by_position_time_alone(monkeypatch, rsb):
     monkeypatch.setattr(cycle, "_rule_order_context", lambda sym, st, t: ({"order_direction": "做多"}, rsb / "d.json",
                                                                            "币-确认", 0.5))
     monkeypatch.setattr(cycle, "guards_and_execute", lambda *a, **kw: SimpleNamespace(stdout="", returncode=0))
@@ -914,7 +922,7 @@ def test_market_fallback_marks_its_position(monkeypatch, rsb):
     owned = []
     monkeypatch.setattr(cycle.trade_guard, "mark_owned", lambda *a: owned.append(a))
     cycle.execute_rule_setup(cycle.POOL_BY_SYMBOL["SOL"], {"side": "long"})
-    assert len(owned) == 1 and owned[0][:2] == ("SOL-USDT-SWAP", "long") and owned[0][3] == "market"
+    assert owned == []
     owned.clear()
     monkeypatch.setattr(cycle, "positions", lambda inst: [{"posSide": "long", "pos": 1.0, "cTime": 777.0}])   # 以前就有的仓
     cycle.execute_rule_setup(cycle.POOL_BY_SYMBOL["SOL"], {"side": "long"})
@@ -966,7 +974,8 @@ def test_range_main_fetches_enough_bars(monkeypatch, tmp_path):
                         lambda sym, tf, bars, src: seen.append((sym, tf, bars)) or (_frame(_rows()), None))
     monkeypatch.setattr(br, "decide_range", lambda f, tick=None: {"outcome": "wait", "plans": {}})
     out = tmp_path / "r.json"
-    assert pa_rules_run.main(["--range", "--timeframe", "5m", "--out", str(out), "SOXL:0.01"]) == 0
+    assert pa_rules_run.main(["--range", "--range-mode", "fixed60", "--timeframe", "5m",
+                              "--out", str(out), "SOXL:0.01"]) == 0
     assert seen == [("SOXL", "5m", 160)] and json.loads(out.read_text(encoding="utf-8"))[0]["symbol"] == "SOXL"
 
 
