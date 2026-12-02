@@ -182,6 +182,18 @@ def live_price(inst_id: str):
     return find_last(okx_json("market", "ticker", inst_id))
 
 
+def rule_market_quote(inst_id, is_long):
+    """Most immediately executable side of the matching contract's top of book."""
+    for row in query_rows("market", "ticker", inst_id) or []:
+        if isinstance(row, dict) and row.get("instId") == inst_id:
+            bid, ask = parse_float(row.get("bidPx")), parse_float(row.get("askPx"))
+            if bid is not None and ask is not None and bid > ask > 0:
+                return None
+            px = ask if is_long else bid
+            return px if px is not None and px > 0 else None
+    return None
+
+
 def mark_price(inst_id: str):
     """标记价格（r3.2）；查不到返回 None。"""
     rows = query_rows("market", "mark-price", "--instType", "SWAP", "--instId", inst_id)
@@ -749,13 +761,17 @@ def record_protection(detail: dict):
 # 成交那一刻止损就在；止盈在成交后由每轮防护按记录的计划挂限价单（同 r2.4）。
 # 注意：值为负数的参数必须用等号连起来（--orderPx=-1），否则 CLI 把 -1 当成另一个选项（实测报错）。
 def build_trigger_entry_cmd(inst_id: str, detail: dict):
-    return ["okx", "--profile", "live", "--json", "swap", "algo", "place",
+    cmd = ["okx", "--profile", "live", "--json", "swap", "algo", "place",
             "--instId", inst_id, "--tdMode", "isolated",
             "--side", detail["side"], "--posSide", detail["posSide"],
             "--ordType", "trigger", "--sz", str(detail["sz"]),
             f"--triggerPx={detail['entry_price']}", "--orderPx=-1",
             f"--slTriggerPx={detail['stop_loss_price']}", "--slOrdPx=-1",
             f"--triggerPxType={trigger_px_type(inst_id)}", f"--slTriggerPxType={trigger_px_type(inst_id)}"]
+    if detail.get("trigger_client_id"):
+        # The swap algo CLI maps --clOrdId to the REST algoClOrdId field.
+        cmd += ["--clOrdId", detail["trigger_client_id"]]
+    return cmd
 
 
 def parse_algo_id(stdout: str):
@@ -766,6 +782,31 @@ def parse_algo_id(stdout: str):
 def parse_ord_id(stdout: str):
     """从 --json 输出里取 ordId（r3.0 区间单）；取不到返回 None。"""
     return _parse_result_id(stdout, "ordId")
+
+
+def submit_rule_market_order(cmd, detail, dec):
+    import range_order_intent as intent
+    client_id, db = dec.get("market_client_id"), dec.get("market_send_db")
+    if not client_id or not db or not intent.begin_send(db, client_id):
+        print("缺少已持久化的轮询订单标识，或该标识已尝试发送。", flush=True)
+        return None
+    # Protect this entry at the exchange while the cycle correlates its fills.
+    json_cmd = [*cmd[:3], "--json", *cmd[3:], "--clOrdId", client_id,
+                f"--slTriggerPx={detail['stop_loss_price']}", "--slOrdPx=-1",
+                f"--slTriggerPxType={trigger_px_type(detail['instId'])}"]
+    print("执行：", " ".join(json_cmd), flush=True)
+    try:
+        reply = subprocess.run(json_cmd, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(f"轮询市价单未取得提交回执：{exc}", flush=True)
+        return False
+    order_id = intent.confirmed_order_id(reply.stdout, client_id) if reply.returncode == 0 else None
+    intent.settle(db, client_id, order_id, rejected=intent.definite_rejection(reply.stdout, client_id))
+    if not order_id:
+        print(f"轮询市价单未取得有效 ordId：{(reply.stdout or '')[-500:]} {(reply.stderr or '')[-300:]}", flush=True)
+        return False
+    print(f"交易所已受理轮询市价单 {order_id}", flush=True)
+    return order_id
 
 
 def _parse_result_id(stdout: str, key: str):
@@ -789,6 +830,14 @@ def place_trigger_entry(inst_id: str, detail: dict, run=None):
     """挂条件触发单；返回 algoId 或 None。run 用于测试替换（输入命令，返回 stdout）。"""
     cmd = build_trigger_entry_cmd(inst_id, detail)
     print("触发单：", " ".join(cmd), flush=True)
+    client_id = detail.get("trigger_client_id")
+    if client_id:
+        import range_order_intent as intent
+        if not intent.begin_send(detail["trigger_intent_db"], client_id):
+            print("条件单发送意图已进入核对或关闭，停止重复提交。", flush=True)
+            return None
+        # The process can disappear after OKX accepts the request, before its reply.
+        record_plan(detail)
     if run is None:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
         out = r.stdout or ""
@@ -796,7 +845,12 @@ def place_trigger_entry(inst_id: str, detail: dict, run=None):
             print(r.stderr[-500:], file=sys.stderr)
     else:
         out = run(cmd)
-    algo_id = parse_algo_id(out)
+    if client_id:
+        from rule_trigger_receipt import placement
+        algo_id, rejected = placement(out, client_id, inst_id, detail["posSide"])
+        intent.settle(detail["trigger_intent_db"], client_id, algo_id, rejected=rejected)
+    else:
+        algo_id = parse_algo_id(out)
     if not algo_id:
         print(f"触发单挂单失败：{out[-500:]}", flush=True)
     return algo_id
@@ -807,18 +861,28 @@ def place_trigger_entry(inst_id: str, detail: dict, run=None):
 # 成交那一刻止损就在；止盈在成交后由每轮防护按计划挂（TP1 区间中线，TP2 对面边缘——也就是反手单的价位）。
 # post_only 在价格已越过挂单价时会被交易所直接撤掉（它会吃单），周期下一轮发现没挂上会重挂。
 def build_range_entry_cmd(inst_id: str, detail: dict):
-    return ["okx", "--profile", "live", "--json", "swap", "place",
+    cmd = ["okx", "--profile", "live", "--json", "swap", "place",
             "--instId", inst_id, "--tdMode", "isolated",
             "--side", detail["side"], "--posSide", detail["posSide"],
             "--ordType", "post_only", "--px", str(detail["entry_price"]), "--sz", str(detail["sz"]),
             f"--slTriggerPx={detail['stop_loss_price']}", "--slOrdPx=-1",
             f"--slTriggerPxType={trigger_px_type(inst_id)}"]
+    if detail.get("range_client_id"):
+        cmd += ["--clOrdId", detail["range_client_id"]]
+    return cmd
 
 
 def place_range_entry(inst_id: str, detail: dict, run=None):
     """挂区间单；返回 ordId 或 None。run 用于测试替换（输入命令，返回 stdout）。"""
     cmd = build_range_entry_cmd(inst_id, detail)
     print("区间单：", " ".join(cmd), flush=True)
+    client_id = detail.get("range_client_id")
+    if client_id:
+        import range_order_intent as intent
+        path = detail["range_intent_db"]
+        if not intent.begin_send(path, client_id):
+            print("区间单发送意图已关闭或正在核对，停止重复发送。", flush=True)
+            return None
     if run is None:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
         out = r.stdout or ""
@@ -826,7 +890,9 @@ def place_range_entry(inst_id: str, detail: dict, run=None):
             print(r.stderr[-500:], file=sys.stderr)
     else:
         out = run(cmd)
-    ord_id = parse_ord_id(out)
+    ord_id = intent.confirmed_order_id(out, client_id) if client_id else parse_ord_id(out)
+    if client_id:
+        intent.settle(path, client_id, ord_id, rejected=intent.definite_rejection(out, client_id))
     if not ord_id:
         print(f"区间单挂单失败：{out[-500:]}", flush=True)
     return ord_id
@@ -855,6 +921,9 @@ def record_plan(detail: dict):
         "runner": bool(detail.get("runner")), "runner_atr": detail.get("runner_atr"),   # r3.18：强趋势末段 ATR 跟踪
         "placed_at": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
+    if detail.get("market_order_id"):
+        plans[key]["market_order_id"] = detail["market_order_id"]
+        plans[key]["cTime"] = detail["ctime"]
     state["plans"] = plans
     _write_state_atomic(state)
 
@@ -879,6 +948,8 @@ def main():
     ap.add_argument("--max-margin", type=float, default=None, help="r3.7：这一单最多用多少保证金（单笔上限、总额度剩余、可用余额）")
     ap.add_argument("--min-risk-pct", type=float, default=None,
                     help="r3.7：市价执行时现价离止损不到这个比例就不追")
+    ap.add_argument("--rule-market-max-chase-r", type=float, default=None,
+                    help="仅用于规则轮询市价入场：主单提交前按买一/卖一重验触发价、追价、RR 和扣费期望")
     ap.add_argument("--execute", action="store_true")
     ap.add_argument("--confirm-live", action="store_true",
                     help="二次确认：真的要下实盘单")
@@ -891,6 +962,10 @@ def main():
     ap.add_argument("--trigger-entry", action="store_true",
                     help="条件触发单入场（r2.9）：价格到入场价才按市价成交，同时附带止损；止盈在成交后由每轮防护挂。"
                          "成功时输出 TRIGGER_ALGO_ID=<algoId>")
+    ap.add_argument("--trigger-client-id")
+    ap.add_argument("--trigger-intent-db")
+    ap.add_argument("--range-client-id")
+    ap.add_argument("--range-intent-db")
     ap.add_argument("--range-entry", action="store_true",
                     help="区间单入场（r3.0）：只做挂单的限价单，同时附带止损；不等成交，止盈在成交后由每轮防护挂。"
                          "成功时输出 RANGE_ORD_ID=<ordId>")
@@ -899,6 +974,13 @@ def main():
                          "只和 --force-market 联用；风险取计划风险与成交价 0.3% 的较大值，"
                          "TP1 2:1、TP2 3:1；跳过计划有效性校验（计划价位已过期，保护单按成交价算）")
     args = ap.parse_args()
+    if bool(args.trigger_client_id) != bool(args.trigger_intent_db) or (args.trigger_client_id and not args.trigger_entry):
+        ap.error("条件单客户端号和发送意图数据库须成对用于 --trigger-entry")
+    if bool(args.range_client_id) != bool(args.range_intent_db) or (args.range_client_id and not args.range_entry):
+        ap.error("区间客户端订单号和发送意图数据库须成对用于区间单")
+    rule_market = args.rule_market_max_chase_r is not None
+    if rule_market and (not args.force_market or args.range_entry or args.trigger_entry or args.recompute_protection):
+        ap.error("--rule-market-max-chase-r 仅适用于普通 --force-market 轮询入场")
 
     execute = args.execute and args.confirm_live
     if args.execute and not args.confirm_live:
@@ -933,14 +1015,17 @@ def main():
             print("市价执行拿不到实时价，保守跳过，不下单。", flush=True)
             return 0
         print(f"市价执行：实时价 {live_px}（计划入场 {dec.get('entry_price')}）", flush=True)
-    cmds, detail = build_commands(dec, args.inst_id, args.long_margin,
-                                  args.short_margin, args.ct_val, args.lot_sz,
-                                  args.tick_sz, force_market=args.force_market,
-                                  live_px=live_px,
-                                  recompute_protection=args.recompute_protection,
-                                  lev_mult=args.lev_mult, risk_usdt=args.risk_usdt,
-                                  max_margin=args.max_margin, max_lever=args.max_lever)
-    print("决策详情：", json.dumps(detail, ensure_ascii=False), flush=True)
+    def commands_at(price, max_lever):
+        return build_commands(dec, args.inst_id, args.long_margin, args.short_margin, args.ct_val,
+                              args.lot_sz, args.tick_sz, force_market=args.force_market, live_px=price,
+                              recompute_protection=args.recompute_protection, lev_mult=args.lev_mult,
+                              risk_usdt=args.risk_usdt, max_margin=args.max_margin, max_lever=max_lever)
+
+    cmds, detail = commands_at(live_px, args.max_lever)
+    # The scheduler reads this JSON to record actual sized margin and risk.
+    # A polled entry publishes the detail built from the final executable quote.
+    if not rule_market or not execute:
+        print("决策详情：", json.dumps(detail, ensure_ascii=False), flush=True)
     if (args.risk_usdt and args.min_risk_pct and args.force_market and not args.recompute_protection
             and too_close_to_stop(detail["entry_price"], detail["stop_loss_price"], args.min_risk_pct)):
         print(f"现价 {detail['entry_price']} 离止损 {detail['stop_loss_price']} 不到 {args.min_risk_pct:.2%}，"
@@ -981,6 +1066,8 @@ def main():
                           "交易所会把突破单当成回落单。", flush=True)
                     return 0
     if args.range_entry:
+        if args.range_client_id:
+            detail.update(range_client_id=args.range_client_id, range_intent_db=args.range_intent_db)
         # r3.0：设杠杆 → 挂只做挂单的区间单（附带止损）→ 记下单计划（成交后防护按计划挂止盈）。不等成交。
         print("OKX 命令：", " ".join(cmds[0]), flush=True)
         print("区间单（预览）：", " ".join(build_range_entry_cmd(args.inst_id, detail)), flush=True)
@@ -999,6 +1086,8 @@ def main():
         print(f"RANGE_ORD_ID={ord_id}", flush=True)
         return 0
     if args.trigger_entry:
+        if args.trigger_client_id:
+            detail.update(trigger_client_id=args.trigger_client_id, trigger_intent_db=args.trigger_intent_db)
         # r2.9：设杠杆 → 挂条件触发单（附带止损）→ 记下单计划（成交后防护按计划挂止盈）。不在这里挂保护单。
         print("OKX 命令：", " ".join(cmds[0]), flush=True)
         print("触发单（预览）：", " ".join(build_trigger_entry_cmd(args.inst_id, detail)), flush=True)
@@ -1011,18 +1100,49 @@ def main():
         algo_id = place_trigger_entry(args.inst_id, detail)
         if not algo_id:
             return 0
-        record_plan(detail)
+        if not args.trigger_client_id:
+            record_plan(detail)
         print(f"触发单已挂：价格到 {detail['entry_price']} 按市价成交，附带止损 {detail['stop_loss_price']}；"
               "成交后每轮防护按计划挂止盈。", flush=True)
         print(f"TRIGGER_ALGO_ID={algo_id}", flush=True)
         return 0
-    for c in cmds:
+    for c in (cmds[:1] if rule_market and execute else cmds):
         print("OKX 命令：", " ".join(c), flush=True)
     if execute:
         # 顺序执行：设杠杆 -> 主单 ->（确认成交后）-> 保护单
         # 主单若是限价单未成交，绝不挂保护单，否则可能在没有仓位的情况下挂出反向单
         for i, c in enumerate(cmds):
-            ok_run = run_cmd(c)
+            if i == 1 and rule_market:
+                from brooks_rules import MIN_STOP_PCT, rule_market_quote_rejection
+                is_long = detail["posSide"] == "long"
+                entry = parse_float(dec.get("entry_price"))
+                px = rule_market_quote(args.inst_id, is_long)
+                reason = rule_market_quote_rejection(
+                    is_long, entry, detail["stop_loss_price"], detail["take_profit_price"], px,
+                    args.rule_market_max_chase_r, cost_win_pct=dec.get("cost_win_pct"),
+                    cost_loss_pct=dec.get("cost_loss_pct"),
+                    min_stop_pct=args.min_risk_pct if args.min_risk_pct is not None else MIN_STOP_PCT)
+                if reason:
+                    print(f"规则轮询最终报价检查：{reason}", flush=True)
+                    return 0
+                offset = px - entry if is_long else entry - px
+                triggered = offset <= 0 if dec.get("pullback") else offset >= 0
+                if not triggered:
+                    print(f"可成交报价 {px} 已离开计划入场 {entry} 的触发一侧，跳过。", flush=True)
+                    return 0
+                # Never assume a different account leverage after verification.
+                # A tighter risk cap can require lower leverage at the new price.
+                verified_lever = int(detail["lever"])
+                final_cmds, detail = commands_at(px, verified_lever)
+                if not math.isclose(detail["entry_price"], px, rel_tol=0, abs_tol=math.ulp(px)):
+                    print("盘口报价与合约价格步长不一致，停止，不下主单。", flush=True)
+                    return 0
+                if int(detail["lever"]) != verified_lever or detail["sz"] <= 0:
+                    print("最终报价需要更低杠杆或可开张数不足，停止，不下主单。", flush=True)
+                    return 0
+                c = final_cmds[1]
+                print("决策详情：", json.dumps(detail, ensure_ascii=False), flush=True)
+            ok_run = submit_rule_market_order(c, detail, dec) if i == 1 and rule_market else run_cmd(c)
             if i == 0 and (not ok_run or not leverage_ok(args.inst_id, detail["posSide"], detail["lever"])):
                 # 2026-11-28 复查 M4：杠杆设置失败不能静默忽略，否则主单按账户现有杠杆执行，实际保证金会被
                 # 放大（计划 15x、实际 3x 时 40 USDT 的单实际占用 200 USDT）。设不上杠杆就不下单。
@@ -1034,6 +1154,10 @@ def main():
             if i == 1:  # 主单刚下完
                 if not ok_run:
                     print("主单下单失败，停止，不挂止盈止损。", flush=True)
+                    return 0
+                if rule_market:
+                    print(f"RULE_MARKET_ORD_ID={ok_run}", flush=True)
+                    print("RULE_MARKET_SUBMITTED=1", flush=True)
                     return 0
                 # 2026-11-29 修复：下单成功就记计划（不管 60 秒内成没成交），
                 # 否则限价单两轮之间成交时，防护没有原计划可取，只能用最新决策。

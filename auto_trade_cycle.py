@@ -53,6 +53,7 @@ import time
 from datetime import datetime, time as dtime, timedelta, timezone
 from types import SimpleNamespace
 from pathlib import Path
+import brooks_rules
 
 BASE = Path("/home/hatch/workspace/okx-demo-setup")
 VENV_PY = BASE / ".venv-pa" / "bin" / "python"
@@ -102,7 +103,8 @@ MIN_RISK_PCT = 0.003
 # 2026-11-29 审查新增的开关与记录：
 ALLOW_HEDGE = False  # False：已有反向仓位时 Tier 2a/2b 不开对冲仓，直接跳过（Tier 1 仍是先平反向仓再开）
 TIER2B_MODE = "shadow"  # "shadow" 只记录本来会下的单、不下单；回放验证期望为正后再改 "live"
-CONFIG_VERSION = "2026-12-02-r4.0"  # 每次改参数或逻辑都更新（r4.0：试仓档关闭（TRIAL_ENABLED=False）+ 动态筛选关闭、固定 8+8 核心池（用户 2026-12-02“在 3.28 基础上去掉试仓，改为核心池，直接变为 4.0”）；其余继承 r3.28（MAX_TRIGGERS=5、RANGE_LOOKBACK=60、r3.26/26.1 修复）。r3.28：趋势 MAX_TRIGGERS 3→5(用户「做好3.28」)——回撤里已触发几次判"趋势可能转弱"停手的上限 3→5。趋势闸回测 审查/trend_gate_sweep.py：币-顺势 总R +2.65→+46.7、胜率 36%→44%、信号更多(强趋势磨升时第4/5次回撤触发反而更好、SOXL 类错过的就是这段)；留 5 不设不限、保趋势衰竭/瀑布安全阀；仅改此一条，闸4 量比小正(币0.7)、闸6 RR 不清晰、闸1/2/3(不在回撤/K1定义/已触发)代码级待后续。r3.27：区间 RANGE_LOOKBACK 100→60(用户「改成 60 先」)——回测 审查/range_lookback_sweep.py 显示 60 与 100 合格区间数≈持平(748 vs 769)、期望在噪声内(48 反更差=非单调)，降更短(48/36)合格数反降+更多被最小止损门砍；碰沿次数 RANGE_MIN_TOUCHES=2 与前后三分之一结构闸不动；同步解锁 test_safety_bounds 的 LOCKED_R30_ENGINE。r3.26.1：GPT 复核 r3.26 发现 3 条修不彻底(只改单元/本地路径、漏并行生产路径)，本版全补完——#2 撤单先查状态、状态未知/仍live 都不释放预留(原先读成交量后再查状态、第二次查询失败会误释放)；#3 回踩单只走每轮检查、不挂交易所条件单(交易所条件单在回踩价就触发、绕过突破确认)；#4 runner 端到端穿进 detail/state(原 detail 无 runner→尾仓是空操作)+attach_missing_oco/reconcile 按「持仓−固定尾仓」定量(原对账把尾仓当差额重分成满仓、r3.18 从没真生效)，尾仓按原始开仓张数固定。r3.26：GPT 执行层审查修复 5 项——①杠杆命令硬失败也停不下主单、②撤单补"待终态确认"再释放预留、③回踩单先确认突破再等回踩入场、④runner 单给末段留尾仓(r3.18 才真生效)、⑤r3.25 抢占门槛改"挂得久为主+期望护栏+埋点"(原 0.30R 数学不可达=死功能)；r3.25：额度抢占/撤旧换新——更优的新区间信号被"额度不够"挡住时，撤掉别的标的上期望更低、挂够久、记录了期望的旧区间单腾额度，三重保守闸，只动区间挂单；r3.24.2：只读工具改动、交易逻辑不变——export_history 加 --insts CLI，可拉动态筛进来的山寨 ZEC/ENA/UNI 等历史供"高波动→只做区间"选标调整回测验证；r3.24.1：P0-1 回测收敛去质量闸留量闸 + export_data 上传带 sha 修 422；r3.24：对抗式深度审计修复 9 项）
+# r4.0.1：区间边界与强趋势判定、旧入场单对账及市价执行前复核。
+CONFIG_VERSION = "2026-12-02-r4.0.1"  # 每次改参数或逻辑都更新（r4.0：试仓档关闭（TRIAL_ENABLED=False）+ 动态筛选关闭、固定 8+8 核心池（用户 2026-12-02“在 3.28 基础上去掉试仓，改为核心池，直接变为 4.0”）；其余继承 r3.28（MAX_TRIGGERS=5、RANGE_LOOKBACK=60、r3.26/26.1 修复）。r3.28：趋势 MAX_TRIGGERS 3→5(用户「做好3.28」)——回撤里已触发几次判"趋势可能转弱"停手的上限 3→5。趋势闸回测 审查/trend_gate_sweep.py：币-顺势 总R +2.65→+46.7、胜率 36%→44%、信号更多(强趋势磨升时第4/5次回撤触发反而更好、SOXL 类错过的就是这段)；留 5 不设不限、保趋势衰竭/瀑布安全阀；仅改此一条，闸4 量比小正(币0.7)、闸6 RR 不清晰、闸1/2/3(不在回撤/K1定义/已触发)代码级待后续。r3.27：区间 RANGE_LOOKBACK 100→60(用户「改成 60 先」)——回测 审查/range_lookback_sweep.py 显示 60 与 100 合格区间数≈持平(748 vs 769)、期望在噪声内(48 反更差=非单调)，降更短(48/36)合格数反降+更多被最小止损门砍；碰沿次数 RANGE_MIN_TOUCHES=2 与前后三分之一结构闸不动；同步解锁 test_safety_bounds 的 LOCKED_R30_ENGINE。r3.26.1：GPT 复核 r3.26 发现 3 条修不彻底(只改单元/本地路径、漏并行生产路径)，本版全补完——#2 撤单先查状态、状态未知/仍live 都不释放预留(原先读成交量后再查状态、第二次查询失败会误释放)；#3 回踩单只走每轮检查、不挂交易所条件单(交易所条件单在回踩价就触发、绕过突破确认)；#4 runner 端到端穿进 detail/state(原 detail 无 runner→尾仓是空操作)+attach_missing_oco/reconcile 按「持仓−固定尾仓」定量(原对账把尾仓当差额重分成满仓、r3.18 从没真生效)，尾仓按原始开仓张数固定。r3.26：GPT 执行层审查修复 5 项——①杠杆命令硬失败也停不下主单、②撤单补"待终态确认"再释放预留、③回踩单先确认突破再等回踩入场、④runner 单给末段留尾仓(r3.18 才真生效)、⑤r3.25 抢占门槛改"挂得久为主+期望护栏+埋点"(原 0.30R 数学不可达=死功能)；r3.25：额度抢占/撤旧换新——更优的新区间信号被"额度不够"挡住时，撤掉别的标的上期望更低、挂够久、记录了期望的旧区间单腾额度，三重保守闸，只动区间挂单；r3.24.2：只读工具改动、交易逻辑不变——export_history 加 --insts CLI，可拉动态筛进来的山寨 ZEC/ENA/UNI 等历史供"高波动→只做区间"选标调整回测验证；r3.24.1：P0-1 回测收敛去质量闸留量闸 + export_data 上传带 sha 修 422；r3.24：对抗式深度审计修复 9 项）
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 TIER2B_SHADOW_LOG = BASE / "tier2b_shadow.jsonl"  # Tier 2b 影子单记录
 
@@ -353,6 +355,21 @@ def _apply_universe(cache):
 def _active(pool):
     """这一轮能开新仓的标的（r3.8：候选池里被挑掉的只防护、不开新仓）。"""
     return [s for s in pool if s.get("active", True)]
+
+
+def _entry_block_reason(inst, tier=None, *, range_entry=False):
+    """当前配置是否仍允许这张入场单。旧计划和新的规则判定共用此检查。"""
+    if not range_entry and brooks_rules.range_net_rr_profile_enabled():
+        return "净赔率区间模式仅允许区间入场"
+    if not any(s["inst"] == inst and s.get("active", True) for s in POOL):
+        return "标的不在当前可开仓池中"
+    if tier and tier.rsplit("-", 1)[-1] == "试仓":
+        from brooks_rules import TRIAL_ENABLED
+        if not TRIAL_ENABLED:
+            return "试仓档已关闭"
+    return None
+
+
 SELECTION_FILE = Path(os.environ.get("PA_SELECTION_FILE") or (BASE / "selection.json"))   # P2-3（r3.24 审计）：可由 env 覆盖到临时目录，避免美股时段手动跑 test_us_session.py 改写线上当日选标缓存（与 INSTRUMENTS_FILE/QUOTA_FILE 一致）
 MAX_SLOTS = 5  # r3.8：3 → 5（用户 2026-11-30“币和票都可以放到5个吧”；2026-11-29 01:05 定的 3 个，原 2 个）
 # 相关组（2026-11-29 审查）：同组标的走势高度相关，选标时每组先只取 1 个（r3.8：不够名额再按振幅补同组的），
@@ -1296,7 +1313,7 @@ def _today_loss():
     return None if pnl is None else max(0.0, -float(pnl))
 
 
-def _open_risk_usdt(all_pos):
+def _open_risk_usdt(all_pos, exclude_range_client=None):
     """r3.10：系统所有在做的单打到止损（含成本）一共还会亏多少（USDT）。
     系统仓按记录里的当前止损（挪到保本 / 锁利以后只剩成本）；还没成交的触发单、区间挂单按下单时记的风险；
     对不上记录的系统仓、没记风险的挂单按一单确认单 / 区间单的风险算（宁多不少）。手动仓不算。"""
@@ -1331,18 +1348,22 @@ def _open_risk_usdt(all_pos):
         adverse = (entry - sl) if p.get("posSide") == "long" else (sl - entry)
         total += float(p["pos"]) * ct * (max(adverse, 0.0) + DEFAULT_COST_LOSS_PCT * entry)
     for v in _load_pending().values():
-        if v.get("algo_id"):
+        if (_has_trigger(v) or v.get("market_client_id")) and not (
+                exclude_range_client and exclude_range_client in (v.get("trigger_client_id"), v.get("market_client_id"))):
             total += _num(v.get("risk")) or full
     for v in _load_range().values():
         for lst in (v.get("orders") or {}).values():   # r3.23：每边 orders 是各档的 list
             for o in lst:
+                if exclude_range_client and o.get("client_id") == exclude_range_client:
+                    continue  # current prewritten intent will be charged by the new-order guard itself
                 total += _num(o.get("risk")) or risk_usdt_for(RANGE_MARGIN_FACTOR)
     return round(total, 4)
 
 
 def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
                        force_market=False, allow_same_dir_residual=False,
-                       trigger_entry=False, reserved_margin=0.0, range_entry=False, risk_factor=None):
+                       trigger_entry=False, reserved_margin=0.0, range_entry=False, risk_factor=None,
+                       rule_market=False):
     """仓位与额度护栏 + 桥接实盘执行。dec 用于判断方向。
     force_market 参数保留（桥接支持市价执行），但周期目前不用——
     用户 2026-11-28 11:46 定回限价单等回踩，Tier 1/2a 一律限价。
@@ -1353,6 +1374,21 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
     平掉对冲腿后，同向残仓小于计划量时允许补一单到计划量，否则平完旧仓新单被
     “不加仓”拦住，方向上只剩残仓。额度检查仍按残仓保证金 + 新单算，不放宽。"""
     inst = sym["inst"]
+    blocked = _entry_block_reason(inst, tier, range_entry=range_entry)
+    if not blocked and range_entry and brooks_rules.range_net_rr_profile_enabled():
+        side = {"做多": "long", "long": "long", "做空": "short", "short": "short"}.get(dec.get("order_direction"))
+        if not dec.get("structure_id") or dec.get("entry_profile") != "range_net_rr":
+            blocked = "区间单缺少已验证的结构计划"
+        else:
+            valid, reason = brooks_rules.range_plan_meets_net_rr(side, dec)
+            if not valid:
+                blocked = reason
+    if blocked:
+        log(f"[{inst}] {tier}：{blocked}，不开新仓。")
+        return
+    if isinstance(_load_range(), _DegradedRangeState):
+        log(f"[{inst}] {tier}：区间订单状态待恢复，无法核实账户总预留，暂停新增风险。")
+        return
     is_long = dec.get("order_direction") in ("做多", "long")
     new_margin = long_margin if is_long else short_margin
     side = "long" if is_long else "short"
@@ -1411,6 +1447,11 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
     is_hedge = any(p["posSide"] != side and p["pos"] > 0 for p in pos)
     if range_entry:
         is_hedge = False
+    if is_hedge and rule_market and dec.get("market_client_id"):
+        log(f"[{inst}] {tier}：已有反向仓，放弃本次普通轮询入场。")
+        return  # this entry intent cannot authorize a separate hedge order
+    if is_hedge and trigger_entry and dec.get("trigger_client_id"):
+        return  # never route a journaled conditional order through an untracked market submission
     if is_hedge and not ALLOW_HEDGE:
         # 2026-11-29 审查：对冲等于更贵、更复杂的平仓（锁住盈亏、付两份手续费、两条腿各有止损，
         # 震荡里可能两边都被打掉），而 PA 每轮都不记得上一轮的仓位，反向信号很常见。
@@ -1473,7 +1514,8 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
         if lost is None:
             log(f"[{inst}] {tier}：查不到今天系统单的盈亏，算不了每天上限，这单不做。")
             return
-        open_r = _open_risk_usdt(all_pos)
+        client_id = dec.get("range_client_id") or dec.get("trigger_client_id") or dec.get("market_client_id")
+        open_r = _open_risk_usdt(all_pos, client_id) if client_id else _open_risk_usdt(all_pos)
         day_room = day_risk_limit() - lost - open_r
         if day_room < min(rm[2], 1.0):
             log(f"[{inst}] {tier}：今天已亏 {lost:.2f} + 在做的单打止损会亏 {open_r:.2f}，已到每天上限 "
@@ -1524,15 +1566,24 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
                 "--min-risk-pct", str(MIN_RISK_PCT)]
     if range_entry:
         cmd.append("--range-entry")           # r3.0：区间单（只做挂单 + 附带止损），不等成交
+        if dec.get("range_client_id"):
+            cmd += ["--range-client-id", dec["range_client_id"], "--range-intent-db", str(_range_intent_db())]
     elif trigger_entry and not is_hedge:
+        if dec.get("trigger_client_id"):
+            cmd += ["--trigger-client-id", dec["trigger_client_id"], "--trigger-intent-db", str(_trigger_intent_db())]
         cmd.append("--trigger-entry")         # r2.9：挂条件触发单，不在这里市价进场
     elif force_market or is_hedge:
         cmd.append("--force-market")
+        if rule_market and not is_hedge:
+            cmd += ["--rule-market-max-chase-r", str(RULES_MAX_CHASE_R)]
     if is_hedge:
         cmd.append("--recompute-protection")
     r = run(cmd, timeout=300)
     log(f"[{inst}] {tier} 桥接执行输出：\n" + r.stdout[-2000:]
         + (("\nSTDERR: " + r.stderr[-1000:]) if r.stderr else ""))
+    if rule_market and not is_hedge and "RULE_MARKET_SUBMITTED=1" not in (r.stdout or "").splitlines():
+        log(f"[{inst}] {tier}：桥接未确认轮询市价主单提交，本次不认领仓位。")
+        return False
     risk_real = None
     if rm:   # r3.7：桥接实际用的保证金、打到止损约亏多少；取不到按上限记（占额度宁多不少）
         mm = re.search(r'"margin_usdt": ([0-9.eE+-]+)', r.stdout or "")
@@ -1660,11 +1711,13 @@ def rotate_crypto(n=None):
 
 
 def _load_pending():
-    try:
-        d = json.loads(RULES_PENDING_FILE.read_text(encoding="utf-8"))
-        return d if isinstance(d, dict) else {}
-    except Exception:
-        return {}
+    import rule_pending_ledger
+    return rule_pending_ledger.read(RULES_PENDING_FILE)
+
+
+def _poll_ready(st):
+    import rule_pending_ledger
+    return rule_pending_ledger.poll_ready(st)
 
 
 def _atomic_write(path, text):
@@ -1676,9 +1729,12 @@ def _atomic_write(path, text):
 
 def _save_pending(pend):
     try:
-        _atomic_write(RULES_PENDING_FILE, json.dumps(pend, ensure_ascii=False, indent=1))
+        from range_order_intent import write_snapshot
+        write_snapshot(RULES_PENDING_FILE, json.dumps(pend, ensure_ascii=False, indent=1))
+        return True
     except Exception as e:
         log(f"[规则] 写待触发形态失败：{e}")
+        return False
 
 
 def _market_of(sym):
@@ -1719,26 +1775,159 @@ def _stock_entries_stopped(system, now_utc=None):
     return stock_entries_closed(now_utc)
 
 
+def _trigger_algo_detail(algo_id=None, *, client_id=None):
+    """只读按 ID 查父单。CLI 1.5.2 的 algo orders --history 只展示 effective，不展示已撤父单。"""
+    import base64
+    import hashlib
+    import hmac
+    import http.client
+    from urllib.parse import urlencode
+
+    # 本项目所有 OKX 命令都显式传 --profile live；同名 profile 仍可配置 demo、区域或代理。
+    # OAuth、代理和自定义主机交由 CLI；此适配器绝不猜账户或把签名发往其他地址。
+    config = Path.home() / ".okx" / "config.toml"
+    profile = {}
+    if config.exists():
+        try:
+            import tomllib
+        except ImportError:
+            import tomli as tomllib
+        with config.open("rb") as handle:
+            profile = tomllib.load(handle).get("profiles", {}).get("live", {})
+    def credential(env, name):
+        return os.environ[env].strip() if env in os.environ else profile.get(name)
+    key = credential("OKX_API_KEY", "api_key")
+    secret = credential("OKX_SECRET_KEY", "secret_key")
+    phrase = credential("OKX_PASSPHRASE", "passphrase")
+    sites = {"global": "www.okx.com", "eea": "eea.okx.com", "us": "us.okx.com", "tr": "tr.okx.com"}
+    site = (os.environ.get("OKX_SITE") or "").strip() or (profile.get("site") or "global").strip()
+    if not (key and secret and phrase and site in sites) or profile.get("proxy_url"):
+        return None
+    base = os.environ.get("OKX_API_BASE_URL", profile.get("base_url", "https://" + sites[site])).strip().rstrip("/")
+    if base not in {"https://" + host for host in sites.values()}:
+        return None
+    query = {"algoClOrdId": str(client_id)} if client_id else {"algoId": str(algo_id)}
+    path = "/api/v5/trade/order-algo?" + urlencode(query)
+    stamp = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    signature = base64.b64encode(hmac.new(secret.encode(), (stamp + "GET" + path).encode(),
+                                          hashlib.sha256).digest()).decode()
+    headers = {"OK-ACCESS-KEY": key, "OK-ACCESS-PASSPHRASE": phrase,
+               "OK-ACCESS-TIMESTAMP": stamp, "OK-ACCESS-SIGN": signature}
+    if os.environ.get("OKX_DEMO") in ("true", "1") or profile.get("demo") is True:
+        headers["x-simulated-trading"] = "1"
+    conn = http.client.HTTPSConnection(base.removeprefix("https://"), timeout=8)
+    try:
+        conn.request("GET", path, headers=headers)
+        response = conn.getresponse()
+        return json.loads(response.read()) if response.status == 200 else None
+    finally:
+        conn.close()
+
+
+def _trigger_algo_row(inst, algo_id):
+    """匹配精确的 algoId / instId。无法直接查看时仍可用既有 CLI 的 effective 历史。"""
+    try:
+        rows = _manual_rows(_trigger_algo_detail(algo_id))
+    except Exception:
+        rows = None  # 凭证、网络、响应的原文不写日志
+    if not rows:
+        try:
+            rows = _manual_rows(okx_json("swap", "algo", "orders", "--instId", inst,
+                                                "--ordType", "trigger", "--history"))
+        except Exception:
+            rows = None
+    return next((r for r in rows or [] if isinstance(r, dict) and str(r.get("algoId")) == str(algo_id)
+                 and r.get("instId") == inst and r.get("ordType") == "trigger"), None)
+
+
+def _trigger_intent_db():
+    return RULES_PENDING_FILE.with_suffix(".trigger-intents.sqlite3")
+
+
+def _has_trigger(st):
+    return bool(st.get("algo_id") or st.get("trigger_client_id"))
+
+
+def _recover_trigger_submission(inst, st):
+    """Resolve a send fence; absence from public/account lists is never proof of rejection."""
+    if st.get("algo_id"):
+        return "accepted"
+    client = st["trigger_client_id"]
+    import range_order_intent as intent
+    try:
+        phase, algo = intent.recover(_trigger_intent_db(), client)
+    except Exception:
+        phase, algo = "unknown", None
+    if phase == "aborted":
+        if st.get("cancel_reason"):
+            return "discarded"  # a withdrawn request must not be revived as a polling entry
+        # Atomic fencing prevents a delayed child from starting after this decision.
+        st.pop("trigger_client_id", None)
+        st.update(mode="poll", margin=0.0, risk=0.0)
+        return "not_sent"
+    if phase == "rejected":
+        return "rejected"
+    if phase != "accepted" or not algo:
+        def exact(rows):
+            for row in rows or ():
+                if (isinstance(row, dict) and row.get("algoClOrdId") == client
+                        and row.get("instId") == inst and row.get("ordType") == "trigger"
+                        and row.get("posSide") == st["side"]):
+                    oid = str(row.get("algoId") or "")
+                    if oid.isascii() and oid.isdecimal() and int(oid) > 0:
+                        return oid
+            return None
+
+        try:
+            algo = exact(_manual_rows(_trigger_algo_detail(client_id=client)))
+        except Exception:
+            algo = None
+        if not algo:
+            for flags in ((), ("--history",)):
+                try:
+                    algo = exact(_manual_rows(okx_json("swap", "algo", "orders", "--instId", inst,
+                                                       "--ordType", "trigger", *flags)))
+                except Exception:
+                    continue
+                if algo:
+                    break
+    if not algo:
+        log(f"[{inst}] [规则] 条件单提交结果未知，按 algoClOrdId={client} 核查；保留预留额度，不重发不转轮询")
+        return "unknown"
+    st.update(algo_id=str(algo), mode="trigger")
+    return "accepted"
+
+
 def _cancel_trigger(inst, st, why):
-    """撤掉待触发单对应的交易所条件触发单；没有触发单返回 True，撤成功返回 True，失败返回 False。"""
+    """撤单的受理回执不代表终态；无论回执如何，按父单、子单和持仓对账后才释放。"""
+    if st and st.get("trigger_client_id") and not st.get("algo_id"):
+        result = _recover_trigger_submission(inst, st)
+        if result == "unknown":
+            return False
     algo = (st or {}).get("algo_id")
     if not algo:
         return True
     try:
-        r = run(["okx", "--profile", "live", "swap", "algo", "cancel", "--instId", inst,
+        r = run(["okx", "--profile", "live", "--json", "swap", "algo", "cancel", "--instId", inst,
                  "--algoId", str(algo)], timeout=60)
-        ok = r.returncode == 0
-    except Exception as e:
-        log(f"[{inst}] [规则] 撤触发单 {algo} 异常：{e}")
-        ok = False
-    log(f"[{inst}] [规则] 撤触发单 {algo}（{why}）" + ("" if ok else "：失败，下一轮再撤"))
-    return ok
+        rows = _manual_rows(json.loads(r.stdout)) if r.returncode == 0 else None
+        ack = any(isinstance(row, dict) and str(row.get("algoId")) == str(algo)
+                  and str(row.get("sCode")) == "0" for row in rows or [])
+    except Exception:
+        ack = False
+    log(f"[{inst}] [规则] 撤触发单 {algo}（{why}）：{'受理' if ack else '回执未确认'}，核对交易所终态")
+    return _reconcile_trigger(inst, st)
 
 
 def _drop_pending(pend, inst, why):
     """移除一个待触发单，有交易所触发单的先撤；撤不掉就留着并记下原因，下一轮再撤（绝不让触发单失管）。"""
     st = pend.get(inst)
     if not st:
+        return True
+    if st.get("market_client_id"):
+        if not _reconcile_rule_market(inst, st):
+            return False
+        pend.pop(inst, None)
         return True
     if not _cancel_trigger(inst, st, why):
         st["cancel_reason"] = why
@@ -1757,7 +1946,7 @@ def _pending_trigger_ids(inst):
         return None
     rows = d if isinstance(d, list) else (d.get("data") or [] if isinstance(d, dict) else [])
     return {str(r.get("algoId")) for r in rows if isinstance(r, dict) and r.get("algoId")
-            and (r.get("state") or "live") in ("live", "effective", "partially_effective")}
+            and r.get("state") == "live"}
 
 
 def flat_stocks_before_close(now_utc=None):
@@ -1797,7 +1986,8 @@ def _manual_rows(d):
         return None
     if isinstance(d, dict) and d.get("code") not in (None, "0"):
         return None
-    return d if isinstance(d, list) else ((d.get("data") or []) if isinstance(d, dict) else [])
+    rows = d.get("data") if isinstance(d, dict) else d
+    return rows if isinstance(rows, list) else None
 
 
 def manual_busy_insts(now=None):
@@ -1895,26 +2085,34 @@ def _mark_mixed(inst, side, c_time):
     """记下这笔仓混了手动单（防护按手动单处理）；失败只记日志。"""
     try:
         trade_guard.mark_mixed(inst, side, c_time)
+        return True
     except Exception as e:
         log(f"[{inst}] 记混合仓失败：{e}")
+        return False
 
 
-def _mark_owned(inst, side, c_time, source, sz=None):
+def _mark_owned(inst, side, c_time, source, sz=None, entry_order_ids=None):
     """记下这笔仓是系统开的（触发单 / 区间单成交时）；失败只记日志，不影响本轮。
     sz（r3.2 审查修正）：顺势单成交时的张数，之后仓位变大就按手动仓处理。"""
     try:
-        if sz:
+        if entry_order_ids:
+            trade_guard.mark_owned(inst, side, c_time, source, sz, sorted(entry_order_ids))
+        elif sz:
             trade_guard.mark_owned(inst, side, c_time, source, sz)
         else:
             trade_guard.mark_owned(inst, side, c_time, source)
+        return True
     except Exception as e:
         log(f"[{inst}] 记系统仓失败：{e}")
+        return False
 
 
 def _rule_order_context(sym, st, order_type):
     """规则单下单前的共同步骤：1H 趋势过滤（同 Tier 1）→ 写桥接认得的决策文件。
     返回 (dec, dec_path, tier_label, factor)；被否决或写文件失败返回 None。"""
     inst = sym["inst"]
+    if brooks_rules.range_net_rr_profile_enabled():
+        return None
     is_long = st["side"] == "long"
     market = st.get("market") or _market_of(sym)
     tier = st.get("tier") or "确认"
@@ -1933,6 +2131,10 @@ def _rule_order_context(sym, st, order_type):
            "runner": st.get("runner"), "runner_atr": st.get("runner_atr"),   # r3.26.1（#4）：强趋势末段留尾仓
            "trade_confidence": st.get("confidence") or 60, "estimated_win_rate": st.get("win"),
            "cost_loss_pct": st.get("cost_loss_pct")}   # r3.7：按风险定仓把亏损侧成本算进去
+    if order_type == "市价单":
+        dec.update(market_client_id=st.get("market_client_id"), market_send_db=st.get("market_send_db"))
+        dec["cost_win_pct"] = st.get("cost_win_pct")
+        dec["pullback"] = bool(st.get("pullback") and st.get("breakout_px") is not None)
     dec_path = BASE / f"headless_out_{sym['symbol'].lower()}_rules" / "decision_summary.json"
     try:
         dec_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1965,17 +2167,129 @@ def _rule_order_context(sym, st, order_type):
     return dec, dec_path, tier_label, factor
 
 
-def _claim_trigger_fill(inst, st, q, sym=None):
-    """触发单成交了：张数对得上计划就记成系统仓；比计划多一手以上（用户同方向的手动仓并进来了）就记成混合仓，
-    防护整笔不碰（r3.2 审查修正）。"""
-    lot = float((sym or POOL_BY_SYMBOL.get(st.get("symbol")) or {}).get("lot_sz") or 0)
-    plan_sz = float(st.get("sz") or 0)
-    if plan_sz and float(q.get("pos") or 0) > plan_sz + lot + 1e-9:
-        log(f"[{inst}] [规则] 触发单成交后 {q['posSide']} 仓 {q['pos']} 张，比计划的 {plan_sz} 张多（并进了别的仓，"
-            "可能是手动单）：按手动仓处理，防护不碰")
-        _mark_mixed(inst, q["posSide"], q.get("cTime"))
-        return
-    _mark_owned(inst, q["posSide"], q.get("cTime"), "trigger", sz=q.get("pos"))
+def _claim_trigger_fill(inst, st, q, fill_sz, opened, last_fill, entry_order_ids=None):
+    """按关联开仓子单的成交张数及交易所时间核对持仓。旧记录无需计划张数。"""
+    ctime = _num(q.get("cTime"))
+    size = _num(q.get("pos"))
+    if not ctime or not size or size <= 0:
+        return False
+    if ctime > last_fill:
+        return False  # 成交后另开的仓，不认领它
+    prior = st.get("trigger_claim") or {}
+    attributable = fill_sz
+    if prior.get("ctime") == ctime:
+        # 上次已减掉的仓位不能再用同一份累计成交量认回来；新增张数须有新增子单成交。
+        attributable = prior["pos"] + max(0.0, fill_sz - prior["acc"])
+    if ctime < opened or size > min(fill_sz, attributable) + 1e-9:
+        log(f"[{inst}] [规则] 现仓早于子单或大于已核实成交量 {fill_sz:g}：按混合仓保护手工部分")
+        return _mark_mixed(inst, st["side"], ctime)
+    if not _mark_owned(inst, st["side"], ctime, "trigger", sz=size, entry_order_ids=entry_order_ids):
+        return False
+    st["trigger_claim"] = {"ctime": ctime, "pos": size, "acc": fill_sz}
+    return True
+
+
+def _trigger_filled_at(inst, side, filled_orders, when):
+    """持仓创建时刻必须对应这张子单的实际成交。多次成交时按 ordId 查成交明细。"""
+    if when in filled_orders.values():
+        return True
+    for oid, latest in filled_orders.items():
+        if when > latest:
+            continue
+        rows = _manual_rows(okx_json("swap", "fills", "--instId", inst, "--ordId", oid))
+        if any(isinstance(f, dict) and str(f.get("ordId")) == oid and f.get("instId") == inst
+               and f.get("posSide") == side and f.get("side") == ("buy" if side == "long" else "sell")
+               and (_num(f.get("fillSz")) or 0) > 0 and (_num(f.get("fillTime")) or _num(f.get("ts"))) == when
+               for f in rows or []):
+            return True
+    return False
+
+
+def _trigger_position_closed(inst, side, opened, last_fill, qty, filled_orders):
+    """子单成交后已经平仓，仅在交易所历史能解释本次开仓和所有成交张数时收尾。"""
+    rows = _manual_rows(okx_json("account", "positions-history", "--instType", "SWAP",
+                                        "--instId", inst, "--limit", "100"))
+    return any(isinstance(q, dict) and q.get("instId") == inst and q.get("posSide") == side
+               and opened <= (_num(q.get("cTime")) or 0) <= last_fill
+               and (_num(q.get("uTime")) or 0) >= last_fill
+               and (_num(q.get("closeTotalPos")) or 0) + 1e-9 >= qty
+               and _trigger_filled_at(inst, side, filled_orders, _num(q.get("cTime"))) for q in rows or [])
+
+
+def _trigger_is_resolved(inst, st):
+    """先按父单挑出子单，再用每张子单的一次快照同时验证状态、方向和累计成交量。"""
+    parent = _trigger_algo_row(inst, st["algo_id"])
+    if not parent or parent.get("posSide") != st.get("side"):
+        return False
+    state = parent.get("state")
+    if state not in ("effective", "partially_effective", "canceled", "order_failed"):
+        return False
+    ids = parent.get("ordIdList") or []
+    if not isinstance(ids, list):
+        return False
+    ids = list(dict.fromkeys(str(oid) for oid in [parent.get("ordId"), *ids] if oid))
+    if not ids:
+        actual = parent.get("actualSz")
+        if (state in ("canceled", "order_failed") and not parent.get("subAlgoIdList")
+                and (actual in (None, "") or _num(actual) == 0)):
+            log(f"[{inst}] [规则] 触发单 {st['algo_id']} 已不在交易所待触发列表，确认 {state} 且无开仓子单")
+            return True
+        return False
+    total, opened, latest = 0.0, float("inf"), 0.0
+    filled_orders = {}
+    completed = state != "partially_effective"
+    for oid in ids:
+        rows = _manual_rows(okx_json("swap", "get", "--instId", inst, "--ordId", oid))
+        order = next((r for r in rows or [] if isinstance(r, dict) and str(r.get("ordId")) == oid
+                      and r.get("instId") == inst and r.get("posSide") == st["side"]
+                      and r.get("side") == ("buy" if st["side"] == "long" else "sell")
+                      and r.get("reduceOnly") not in (True, "true")
+                      and r.get("algoId") in (None, "", str(st["algo_id"]))), None)
+        if not order:
+            return False
+        status, filled = order.get("state"), _num(order.get("accFillSz"))
+        if status not in ("filled", "canceled", "mmp_canceled", "live", "partially_filled") or filled is None or not math.isfinite(filled) or filled < 0:
+            return False
+        completed = completed and status not in ("live", "partially_filled")
+        if not filled:
+            if status in ("filled", "partially_filled"):
+                return False
+            continue
+        start = _num(order.get("cTime"))
+        end = _num(order.get("fillTime"))
+        if not start or not end or end < start:
+            return False
+        opened, latest, total = min(opened, start), max(latest, end), total + filled
+        filled_orders[oid] = (filled, start, end)
+    if total:
+        pos = positions(inst)
+        if pos is None:
+            return False
+        q = next((p for p in pos if p.get("posSide") == st["side"] and p.get("pos", 0) > 0), None)
+        ctime = _num((q or {}).get("cTime"))
+        if q and (ctime or 0) <= latest:
+            owner = _entry_fills_owner(inst, st["side"], filled_orders, q)
+            if owner == "mixed":
+                return _mark_mixed(inst, st["side"], ctime) and completed
+            if owner != "system" or not _claim_trigger_fill(inst, st, q, total, opened, latest, filled_orders):
+                return False
+        elif not completed or not _trigger_position_closed(inst, st["side"], opened, latest, total,
+                                                           {oid: rec[2] for oid, rec in filled_orders.items()}):
+            return False
+    if completed:
+        log(f"[{inst}] [规则] 触发单 {st['algo_id']} 子单对账完成："
+            + (f"已触发成交 {total:g} 张" if total else "关联子单终态零成交"))
+    return completed
+
+
+def _reconcile_trigger(inst, st):
+    try:
+        if _trigger_is_resolved(inst, st):
+            return True
+    except Exception:
+        pass
+    log(f"[{inst}] [规则] 触发单 {st['algo_id']} 终态或仓位归属待核实，保留记录和预留额度，下一轮重查")
+    return False
 
 
 def place_rule_trigger(sym, st, reserved=0.0):
@@ -1985,6 +2299,8 @@ def place_rule_trigger(sym, st, reserved=0.0):
     if ctx is None:
         return None, 0.0
     dec, dec_path, tier_label, factor = ctx
+    if st.get("trigger_client_id"):
+        dec["trigger_client_id"] = st["trigger_client_id"]
     r = guards_and_execute(sym, dec, dec_path, sym["long_margin"] * factor, sym["short_margin"] * factor,
                            tier_label, trigger_entry=True, reserved_margin=reserved, risk_factor=factor)
     if r is None:
@@ -1996,6 +2312,9 @@ def place_rule_trigger(sym, st, reserved=0.0):
     if m and getattr(r, "risk_usdt", None):
         st["risk"] = round(float(r.risk_usdt), 4)   # r3.10：没触发前也算在“在做的单”的风险里
     margin = getattr(r, "new_margin", None) or (sym["long_margin"] if st["side"] == "long" else sym["short_margin"]) * factor
+    if st.get("trigger_client_id"):
+        # The child's durable exchange receipt survives stdout loss or bridge termination.
+        return None, margin if getattr(r, "new_margin", None) else 0.0
     return (m.group(1) if m else None), (margin if m else 0.0)
 
 
@@ -2006,7 +2325,17 @@ def register_rule_setups(results, now=None):
     r2.9 起新登记的直接挂交易所条件触发单，挂不上的退回每轮检查。"""
     now = time.time() if now is None else now
     now_utc = datetime.fromtimestamp(now, timezone.utc)
-    pend = _load_pending()
+    try:
+        if brooks_rules.range_net_rr_profile_enabled():
+            _retire_ineligible_pending()
+            return _load_pending()
+        pend = _load_pending()
+        if any(not _has_trigger(st) and not st.get("market_client_id") and not _poll_ready(st)
+               for st in pend.values()):
+            raise ValueError("旧轮询记录缺少有效的方向、价位或期限")
+    except (OSError, ValueError) as exc:
+        log(f"[规则] 无法读取待触发单存档，本轮不登记新计划：{type(exc).__name__}")
+        return {}
     range_state = _load_range()
     range_busy = {k for k, v in range_state.items() if v.get("orders") or v.get("filled")}   # r3.1
 
@@ -2029,6 +2358,11 @@ def register_rule_setups(results, now=None):
             continue
         old = pend.get(inst) or {}
         old_system = old.get("system") or market
+        if _entry_block_reason(inst, plan.get("tier")):
+            old_block = _entry_block_reason(inst, old.get("tier")) if old else None
+            if old_block:
+                _drop_pending(pend, inst, old_block)
+            continue
         if res.get("outcome") != "trade" or not plan:
             # 只撤同一套系统登记的单：1H 的观望不撤 15m 的单，反过来也一样
             if inst in pend and old_system == system:
@@ -2087,22 +2421,171 @@ def register_rule_setups(results, now=None):
             # （process_rule_triggers 里才有 broke→回踩的两段逻辑）。
             log(f"[{inst}] [规则] 回踩单只走每轮检查（先确认突破 {st.get('breakout_px')}、再等回踩到 {st['entry']}；交易所条件单做不到）")
         elif RULES_USE_TRIGGER_ORDERS:
-            reserved = sum(float(v.get("margin") or 0) for v in pend.values() if v.get("algo_id")) \
-                + _range_reserved_margin()   # r3.0：区间系统还没成交的挂单也占额度
+            import range_order_intent as intent
+            reserved = sum(float(v.get("margin") or 0) for v in pend.values()
+                           if _has_trigger(v) or v.get("market_client_id")) + _range_reserved_margin()
+            # Establish the primary snapshot before the first SQLite journal exists.
+            if not RULES_PENDING_FILE.exists() and not _save_pending(pend):
+                log(f"[{inst}] [规则] 首次建账失败，未启动条件单发送")
+                continue
+            try:
+                client = intent.prepare(_trigger_intent_db(), prefix="tg")
+            except Exception as exc:
+                log(f"[{inst}] [规则] 无法准备发送意图：{type(exc).__name__}，跳过本单")
+                continue
+            st.update(trigger_client_id=client, mode="trigger_submitting",
+                      margin=MAX_TRADE_MARGIN, risk=risk_usdt_for(RISK_REF_FACTOR))
+            pend[inst] = st
+            if not _save_pending(pend):
+                # No child was started. Do not allow a later save to turn this into a polling entry.
+                pend.pop(inst, None)
+                log(f"[{inst}] [规则] 发单前无法保存趋势条件单与预留额度，跳过本单")
+                continue
+            algo, margin = None, 0.0
             try:
                 algo, margin = place_rule_trigger(sym, st, reserved)
-            except Exception as e:
-                log(f"[{inst}] [规则] 挂触发单异常：{e}")
-                algo, margin = None, 0.0
+            except Exception as exc:
+                log(f"[{inst}] [规则] 条件单提交中断：{type(exc).__name__}；核对持久化发送状态")
             if algo:
-                st.update(algo_id=algo, margin=margin, mode="trigger")
-                log(f"[{inst}] [规则] 已挂交易所条件触发单 {algo}（附带止损 {st['stop']}）")
-            else:
-                log(f"[{inst}] [规则] 没挂上触发单，改为每轮检查、触发后市价执行")
+                st.update(algo_id=algo, mode="trigger")
+            outcome = _recover_trigger_submission(inst, st)
+            if outcome == "accepted":
+                if margin:
+                    st["margin"] = margin
+                log(f"[{inst}] [规则] 已核实交易所触发单 {st['algo_id']}（止损 {st['stop']}）")
+            elif outcome == "not_sent":
+                log(f"[{inst}] [规则] 发送前已停止，改为每轮检查")
+            elif outcome == "rejected":
+                log(f"[{inst}] [规则] 交易所明确拒绝该客户端条件单，本次不转市价")
+                pend.pop(inst, None)
+                _save_pending(pend)
+                continue
         pend[inst] = st
         _save_pending(pend)   # r3.10 审查修正：每挂一张就存，同一轮后面的单算“在做的单”的风险时看得见它
     _save_pending(pend)
     return pend
+
+
+def _record_rule_market_fill(inst, st, order, position):
+    from pa_agent_bridge_live_soxl import record_plan
+    record_plan({"instId": inst, "posSide": st["side"], "entry_price": float(order["avgPx"]),
+                 "stop_loss_price": st["stop"], "take_profit_price": st["tp1"],
+                 "take_profit_price_2": st.get("tp2"), "take_profit_price_3": st.get("tp3"),
+                 "stop_stages": st.get("stages"), "runner": st.get("runner"), "runner_atr": st.get("runner_atr"),
+                 "market_order_id": order["ordId"], "ctime": position["cTime"]})
+
+
+def _entry_fills_owner(inst, side, expected, position):
+    """以账户完整成交核实每张开仓单的数量、末次成交时间及本次持仓是否混入其他开仓单。"""
+    rows = _manual_rows(okx_json("swap", "fills", "--instId", inst))
+    ctime, size = _num(position.get("cTime")), _num(position.get("pos"))
+    if rows is None or not ctime or not size or size <= 0:
+        return "unknown"
+    opened = min(order[1] for order in expected.values())
+    acc = math.fsum(order[0] for order in expected.values())
+    mixed = ctime < opened or size > acc + 1e-12
+    open_side = "buy" if side == "long" else "sell"
+    own = {oid: [] for oid in expected}
+    closes, timestamps, seen = [], [], set()
+    for row in rows:
+        if not isinstance(row, dict) or row.get("instId") != inst:
+            return "unknown"
+        when = _num(row.get("fillTime")) or _num(row.get("ts"))
+        if not when:
+            return "unknown"
+        timestamps.append(when)
+        if row.get("posSide") != side or when < min(ctime, opened):
+            continue
+        trade, order = row.get("tradeId"), str(row.get("ordId") or "")
+        qty = _num(row.get("fillSz"))
+        if not trade or not order or not qty or qty <= 0 or trade in seen or row.get("side") not in ("buy", "sell"):
+            return "unknown"
+        seen.add(trade)
+        if row["side"] != open_side:
+            if when >= ctime:
+                closes.append(qty)
+            continue
+        if order in expected:
+            if not expected[order][1] <= when <= expected[order][2]:
+                return "unknown"
+            own[order].append((when, qty))
+        elif when >= ctime:
+            mixed = True
+    if len(rows) >= 100 and min(timestamps) >= ctime:
+        return "unknown"  # the first page could omit a manual fill in the same millisecond
+    for oid, fills in own.items():
+        qty, _, last = expected[oid]
+        if (not fills or max(t for t, _ in fills) != last
+                or not math.isclose(math.fsum(n for _, n in fills), qty, rel_tol=1e-13, abs_tol=1e-12)):
+            return "unknown"
+    if mixed:
+        return "mixed"
+    if (min(t for fills in own.values() for t, _ in fills) != ctime
+            or not math.isclose(acc - math.fsum(closes), size, rel_tol=1e-13, abs_tol=1e-12)):
+        return "unknown"
+    return "system"
+
+
+def _reconcile_rule_market(inst, st):
+    """Release only a fenced non-send, an explicit zero-fill cancel, or an accounted-for terminal fill."""
+    import range_order_intent as intent
+    client = st["market_client_id"]
+    db = RULES_PENDING_FILE.with_suffix(".market-intents.sqlite3")
+    if not db.exists() and st.get("market_send_db"):
+        db = Path(st["market_send_db"])  # older snapshots can point at a separately stored journal
+    try:
+        phase, oid = intent.recover(db, client)
+        if phase in ("aborted", "rejected"):
+            return True
+        if phase not in ("sending", "accepted"):
+            return False
+        key, value = ("--ordId", oid) if oid else ("--clOrdId", client)
+        rows = _manual_rows(okx_json("swap", "get", "--instId", inst, key, value))
+        if not rows or len(rows) != 1 or not isinstance(rows[0], dict):
+            return False
+        order = rows[0]
+        actual_id, side = str(order.get("ordId") or ""), st["side"]
+        if (not actual_id or (oid and actual_id != oid) or order.get("clOrdId") != client
+                or order.get("instId") != inst or order.get("posSide") != side or order.get("ordType") != "market"
+                or order.get("side") != ("buy" if side == "long" else "sell")):
+            return False
+        if not oid:
+            intent.settle(db, client, actual_id)
+        st["market_order_id"] = actual_id
+        status, qty = order.get("state"), _num(order.get("accFillSz"))
+        terminal = status in ("filled", "canceled", "mmp_canceled")
+        if qty == 0 and status in ("canceled", "mmp_canceled"):
+            return True
+        if qty is None or qty <= 0 or (not terminal and status != "partially_filled"):
+            return False
+        opened, last = _num(order.get("cTime")), _num(order.get("fillTime"))
+        if not opened or not last or last < opened:
+            return False
+        current = positions(inst)
+        if current is None:
+            return False
+        same = [q for q in current if q.get("posSide") == side]
+        if len(same) > 1:
+            return False
+        if not same or (_num(same[0].get("cTime")) or 0) > last:
+            return terminal and _trigger_position_closed(inst, side, opened, last, qty, {actual_id: last})
+        q = same[0]
+        owner = _entry_fills_owner(inst, side, {actual_id: (qty, opened, last)}, q)
+        if owner == "mixed":
+            return _mark_mixed(inst, side, q["cTime"]) and terminal
+        if owner != "system" or (_num(order.get("avgPx")) or 0) <= 0:
+            return False
+        claim = {"acc": qty, "pos": q["pos"], "cTime": q["cTime"]}
+        if st.get("market_claim") != claim:
+            _record_rule_market_fill(inst, st, order, q)
+            if not _mark_owned(inst, side, q["cTime"], "market", sz=q["pos"]):
+                return False
+            st["market_claim"] = claim
+            log(f"[{inst}] [规则] 核实轮询订单 {actual_id} 成交 {qty:g} 张，现仓 {q['pos']:g} 张")
+        return terminal
+    except Exception as exc:
+        log(f"[{inst}] [规则] 轮询市价成交归属待核对：{exc}")
+        return False
 
 
 def execute_rule_setup(sym, st):
@@ -2113,21 +2596,17 @@ def execute_rule_setup(sym, st):
     if ctx is None:
         return False
     dec, dec_path, tier_label, factor = ctx
-    t0 = time.time()
     r = guards_and_execute(sym, dec, dec_path, sym["long_margin"] * factor, sym["short_margin"] * factor,
-                           tier_label, force_market=True, risk_factor=factor,
-                           reserved_margin=_range_reserved_margin() + _trigger_reserved_margin())   # r3.1 审查修正
-    if r is not None:   # r3.1 审查修正：市价成交后也记成系统仓（不靠 tag 认）
-        side = "long" if dec.get("order_direction") in ("做多", "long") else "short"
-        for q in positions(sym["inst"]) or []:   # 只认这次调用之后开的仓（桥接可能跳过了没下单）
-            if q["posSide"] == side and q["pos"] > 0 and float(q.get("cTime") or 0) >= t0 * 1000 - 5000:
-                _mark_owned(sym["inst"], side, q.get("cTime"), "market", sz=q.get("pos"))
-    return True
+                           tier_label, force_market=True, risk_factor=factor, rule_market=True,
+                           reserved_margin=_range_reserved_margin() + _trigger_reserved_margin()
+                           - (float(st.get("margin") or 0) if st.get("market_client_id") else 0))
+    return r is not False
 
 
 def _check_trigger_order(inst, st, sym, now, now_utc):
     """挂了交易所触发单的待触发单：返回 \"keep\" / \"drop\"（已处理完）/ \"changed\"（仍保留但状态变了）。"""
     ids = _pending_trigger_ids(inst)
+    prior = st.get("trigger_claim")
     if ids is None:
         # 查询失败：下一轮再看。r3.2 审查修正：但到了该停的时候照样去撤（撤成功说明还没触发；撤不掉留原因下一轮再看）
         if sym and _market_of(sym) == "stocks" and _stock_entries_stopped(st.get("system"), now_utc):
@@ -2136,17 +2615,10 @@ def _check_trigger_order(inst, st, sym, now, now_utc):
                 return "drop"
             st["cancel_reason"] = why
             return "changed"
-        return "keep"
-    if str(st["algo_id"]) not in ids:
-        pos = positions(inst)
-        filled = pos is not None and any(q["posSide"] == st["side"] and q["pos"] > 0 for q in pos)
-        if filled:   # r3.0：记下这是系统的仓（触发后交易所下的单不一定带 tag）
-            q = next(q for q in pos if q["posSide"] == st["side"] and q["pos"] > 0)
-            _claim_trigger_fill(inst, st, q, sym)
-        log(f"[{inst}] [规则] 触发单 {st['algo_id']} " + (
-            "已触发成交（止损已附带，止盈由防护按计划补挂）" if filled
-            else "已不在交易所（已撤、或触发后下单失败）") + "，移除。")
-        return "drop"
+    if ids is None or str(st["algo_id"]) not in ids:
+        if _reconcile_trigger(inst, st):
+            return "drop"
+        return "changed" if st.get("trigger_claim") != prior else "keep"
     why = st.get("cancel_reason")
     if not why and now > (st.get("expires") or 0):
         why = f"{int(round(((st.get('expires') or 0) - (st.get('created') or 0)) / 60))} 分钟内没有触发，作废"
@@ -2166,6 +2638,21 @@ def _check_trigger_order(inst, st, sym, now, now_utc):
     return "changed"
 
 
+def _retire_ineligible_pending():
+    """先撤已失去资格的旧入场计划，即使本轮熔断检查退回也不让旧单继续在场。"""
+    pend = _load_pending()
+    changed = False
+    for inst, st in list(pend.items()):
+        reason = _entry_block_reason(inst, st.get("tier"))
+        if reason:
+            if not _has_trigger(st) and not st.get("market_client_id"):
+                log(f"[{inst}] [规则] 移除本地待触发计划：{reason}")
+            _drop_pending(pend, inst, reason)
+            changed = True
+    if changed:
+        _save_pending(pend)
+
+
 def process_rule_triggers(now=None):
     """每轮检查待触发的突破单。
     挂了交易所触发单的（r2.9）：交易所上没了 → 成交了或被撤，移除；过期 / 股票收盘前 / 触发前先到止损位 → 撤单移除。
@@ -2178,18 +2665,41 @@ def process_rule_triggers(now=None):
         return
     changed = False
     for inst, st in list(pend.items()):
+        if st.get("market_client_id"):
+            if _reconcile_rule_market(inst, st):
+                pend.pop(inst, None)
+            changed = True
+            continue
         sym = POOL_BY_SYMBOL.get(st.get("symbol"))
+        reason = _entry_block_reason(inst, st.get("tier"))
+        if reason:
+            _drop_pending(pend, inst, reason)
+            changed = True
+            continue
         if inst in MANUAL_BUSY:   # r3.1：用户在手动操作这个标的：系统的待触发单撤掉
             log(f"[{inst}] [规则] 用户在手动操作这个标的，撤销系统的待触发突破单")
             changed = True
             if _drop_pending(pend, inst, "用户在手动操作这个标的"):
                 continue
             # 撤不掉（可能已经触发成交）：照常走下面的检查，成交了就移除，不让它一直占着额度
+        if st.get("trigger_client_id") and not st.get("algo_id"):
+            result = _recover_trigger_submission(inst, st)
+            changed = True
+            if result == "unknown":
+                if now > (st.get("expires") or 0):
+                    st["cancel_reason"] = "未核实的触发单已过期"
+                continue
+            if result in ("rejected", "discarded"):
+                pend.pop(inst, None)
+                continue
         if st.get("algo_id"):
             res = _check_trigger_order(inst, st, sym, now, now_utc)
             if res == "drop":
                 pend.pop(inst, None)
             changed = changed or res != "keep"
+            continue
+        if not _poll_ready(st):
+            log(f"[{inst}] [规则] 旧轮询记录缺少有效的方向、价位或期限，保留待核对")
             continue
         drop = None
         if not sym:
@@ -2206,7 +2716,6 @@ def process_rule_triggers(now=None):
                 continue   # 拿不到现价：下一轮再看
             is_long = st["side"] == "long"
             entry, stop = float(st["entry"]), float(st["stop"])
-            risk = abs(entry - stop)
             brk = st.get("breakout_px")
             # r3.26（#3）：回踩单（entry 在突破点内侧）必须先真的突破、再等回踩才入场——原来轮询条件是
             # `live >= entry`，价格上行到回踩价就触发、无需确认突破，与 r3.22"没回踩就不成交、避免追高"的本意相反。
@@ -2221,29 +2730,34 @@ def process_rule_triggers(now=None):
                 # 未突破：继续等（没回踩就不成交），本轮不入场
             elif (live <= entry if is_long else live >= entry) if is_pullback else \
                  (live >= entry if is_long else live <= entry):
-                chase = (live - entry) if is_long else (entry - live)
-                # r2.6.1：按现价重算——追进去之后止盈空间变小、风险变大，盈亏比不足 1 或期望不为正就不做
-                tp1 = float(st["tp1"])
-                risk_now = abs(live - stop)
-                rr_now = abs(tp1 - live) / risk_now if risk_now > 0 else 0.0
-                from brooks_rules import MIN_RR, expectancy_r, win_prob
-                e_now = expectancy_r(win_prob(rr_now), rr_now, risk_now / live,
-                                     float(st.get("cost_win_pct") or 0.0008),
-                                     float(st.get("cost_loss_pct") or 0.0012)) if rr_now > 0 else -1.0
-                if risk > 0 and chase > RULES_MAX_CHASE_R * risk:
-                    drop = f"已触发但现价 {live} 离入场价超过 {RULES_MAX_CHASE_R} 倍风险，不追"
-                elif rr_now < MIN_RR - 1e-9:
-                    drop = f"已触发，但按现价 {live} 重算盈亏比 {rr_now:.2f} 不足 1，不追"
-                elif e_now <= 0:
-                    drop = f"已触发，但按现价 {live} 重算扣成本期望 {e_now:+.3f}R 不为正，不追"
-                else:
+                from brooks_rules import rule_market_quote_rejection
+                drop = rule_market_quote_rejection(is_long, entry, stop, st.get("tp1"), live,
+                                                   RULES_MAX_CHASE_R, cost_win_pct=st.get("cost_win_pct"),
+                                                   cost_loss_pct=st.get("cost_loss_pct"), min_stop_pct=MIN_RISK_PCT)
+                if drop is None:
                     log(f"[{inst}] [规则] 突破单已触发：{st.get('setup')}（{st.get('tier', '确认')}单）"
                         f"入场价 {entry}、现价 {live}，执行。")
                     try:
+                        import range_order_intent as intent
+                        db = RULES_PENDING_FILE.with_suffix(".market-intents.sqlite3")
+                        st.update(market_send_db=str(db), market_client_id=intent.prepare(db, prefix="mk"),
+                                  margin=MAX_TRADE_MARGIN, risk=risk_usdt_for(RISK_REF_FACTOR))
+                        if not _save_pending(pend):
+                            intent.recover(db, st["market_client_id"])
+                            return
                         execute_rule_setup(sym, st)
                     except Exception as e:
                         log(f"[{inst}] [规则] 执行异常：{e}")
-                    drop = "已执行（结果见上）"
+                    changed = True
+                    resolved = st.get("market_client_id") and _reconcile_rule_market(inst, st)
+                    if st.get("market_claim"):
+                        try:
+                            trade_guard._FILLS_CACHE.pop(inst, None)  # our fill is newer than the earlier guard pass
+                            trade_guard.attach_missing_oco(inst, sym["lot_sz"], log, tick_sz=sym["tick_sz"])
+                        except Exception as exc:
+                            log(f"[{inst}] [规则] 已核实市价成交，本轮补保护失败，下轮重试：{exc}")
+                    if resolved:
+                        drop = "轮询订单已有明确结果"
         if drop:
             log(f"[{inst}] [规则] 待触发突破单移除：{drop}")
             pend.pop(inst, None)
@@ -2482,6 +2996,9 @@ def _maybe_release_runner(inst, st, res):
     import brooks_rules as br
     tick = next((float(x["tick_sz"]) for x in POOL if x["inst"] == inst), 0.0)
     for side, f in list((st.get("filled") or {}).items()):
+        origin = f.get("structure_id")
+        if origin != rng.get("structure_id") or origin != ((res or {}).get("range") or {}).get("structure_id"):
+            continue   # 新结构的强推不能改旧仓的止损、止盈（含 fixed 与动态模式切换）
         if f.get("runner") or (side == "long") != (push == "bullish"):
             continue
         long = side == "long"
@@ -2507,13 +3024,21 @@ def _range_label(inst):
     return RANGE_TIER_LABEL if _range_market(inst) == "stocks" else RANGE_CRYPTO_TIER_LABEL
 
 
-def _load_range():
-    try:
-        d = json.loads(RANGE_STATE_FILE.read_text(encoding="utf-8"))
-    except Exception:
-        return {}
-    if not isinstance(d, dict):
-        return {}
+class _DegradedRangeState(dict):
+    """Last known snapshot. Maintain known exposures; never let it authorize a new entry."""
+
+
+def _range_intent_db():
+    return RANGE_STATE_FILE.with_name(RANGE_STATE_FILE.name + ".intents.sqlite3")
+
+
+def _range_backup():
+    return RANGE_STATE_FILE.with_name(RANGE_STATE_FILE.name + ".lastgood")
+
+
+def _read_range_snapshot(path):
+    from range_order_intent import read_snapshot
+    d = read_snapshot(path)
     for st in d.values():   # r3.23：旧状态里 orders[side] 是单 dict，统一成 list（两档）；每档补默认 tier=inner（旧单档）
         if isinstance(st, dict) and isinstance(st.get("orders"), dict):
             fixed = {}
@@ -2528,17 +3053,52 @@ def _load_range():
     return d
 
 
-def _save_range(state):
+def _load_range():
     try:
-        _atomic_write(RANGE_STATE_FILE, json.dumps(state, ensure_ascii=False, indent=1))
+        return _read_range_snapshot(RANGE_STATE_FILE)
+    except FileNotFoundError:
+        if not _range_backup().exists() and not _range_intent_db().exists():
+            return {}
+        log("[区间] 主状态丢失但存在先前的订单资料；仅用备份维护已有风险，恢复主状态前不开新单")
+    except (ValueError, OSError) as e:
+        log(f"[区间] 主状态无法读取：{e}；停止新挂单，保持风险防护，不覆盖原文件")
+    try:
+        return _DegradedRangeState(_read_range_snapshot(_range_backup()))
+    except (ValueError, OSError) as e:
+        log(f"[区间] 备用状态也不可用：{e}；需核对交易所挂单/成交和恢复主状态")
+        return _DegradedRangeState()
+
+
+def _save_range(state):
+    from range_order_intent import write_snapshot
+    try:
+        data = json.dumps(state, ensure_ascii=False, indent=1, allow_nan=False)
+        if isinstance(state, _DegradedRangeState):
+            # The unreadable original is evidence; maintain only the recovered copy.
+            write_snapshot(_range_backup(), data)
+        else:
+            write_snapshot(RANGE_STATE_FILE, data)
+            write_snapshot(_range_backup(), data)
+        return True
     except Exception as e:
         log(f"[区间] 写区间状态失败：{e}")
+        return False
 
 
 def range_order_ids(inst):
     """区间系统在该标的上挂着的单（防护清过期挂单时跳过它们）。"""
-    st = _load_range().get(inst) or {}
-    return {str(o.get("ord_id")) for lst in (st.get("orders") or {}).values() for o in lst if o.get("ord_id")}
+    snapshot = _load_range()
+    st = snapshot.get(inst) or {}
+    keep = set()
+    for lst in (st.get("orders") or {}).values():
+        for order in lst:
+            if order.get("ord_id"):
+                keep.add(str(order["ord_id"]))
+            elif order.get("client_id"):
+                keep.add(f"client:{order['client_id']}")
+    if isinstance(snapshot, _DegradedRangeState):
+        keep.add("__range_snapshot_unavailable__")
+    return keep
 
 
 def _range_reserved_margin(state=None):
@@ -2550,7 +3110,8 @@ def _range_reserved_margin(state=None):
 
 def _trigger_reserved_margin():
     """r2.9 还没触发的条件触发单将来会占用的保证金。"""
-    return sum(float(v.get("margin") or 0) for v in _load_pending().values() if v.get("algo_id"))
+    return sum(float(v.get("margin") or 0) for v in _load_pending().values()
+               if _has_trigger(v) or v.get("market_client_id"))
 
 
 def _range_foreign(inst, st, held, orders):
@@ -2599,25 +3160,37 @@ def _range_foreign(inst, st, held, orders):
     return None, False
 
 
-def run_range_rules(market="stocks", record=True):
+def run_range_rules(market="stocks", record=True, *, observe_only=False):
     """跑区间引擎：股票池（r3.0）或币池（r3.1）全部标的、5m K 线（pa_rules_run.py --range，不调用模型）；
     结论逐个记日志和 rules_shadow.jsonl（system=stocks_range / crypto_range，两头的计划在 plans 里）。"""
     todo = _active(POOL_STOCKS if market == "stocks" else POOL_CRYPTO)   # r3.8：只分析能开新仓的
     system = f"{market}_range"
-    out = BASE / "rules_out" / f"{system}.json"
+    out = BASE / "rules_out" / (f"{system}_observe.json" if observe_only else f"{system}.json")
     cmd = [str(VENV_PY), "pa_rules_run.py", "--range", "--timeframe", RANGE_TIMEFRAME, "--out", str(out)]
+    if observe_only:
+        if not todo:
+            return []
+        cmd += ["--range-mode", "structure", "--range-observe-only"]
+    elif brooks_rules.range_net_rr_profile_enabled():
+        cmd += ["--range-mode", "structure"]
     cmd += [f"{x['symbol']}:{x['tick_sz']}" for x in todo]
-    name = "股票区间系统（正股不交易时段" if market == "stocks" else "币区间系统（24 小时"
-    log(f"[区间] {name}，{RANGE_TIMEFRAME}）本轮分析 {len(todo)} 个标的："
-        f"{[x['symbol'] for x in todo]}（规则引擎，不调用模型）")
+    if observe_only:
+        log(f"[区间观察] 更新 {len(todo)} 个{market}标的的 {RANGE_TIMEFRAME} 结构检查点")
+    else:
+        name = "股票区间系统（正股不交易时段" if market == "stocks" else "币区间系统（24 小时"
+        log(f"[区间] {name}，{RANGE_TIMEFRAME}）本轮分析 {len(todo)} 个标的："
+            f"{[x['symbol'] for x in todo]}（规则引擎，不调用模型）")
     try:
         r = run(cmd, timeout=RULES_TIMEOUT_SEC)
     except Exception as e:
         log(f"[区间] 运行异常：{e}")
         return []
     if r.returncode != 0:
-        log(f"[区间] 运行失败 rc={r.returncode}：{(r.stdout + r.stderr)[-300:]}")
+        details = r.stderr if observe_only else r.stdout + r.stderr
+        log(f"[区间] 运行失败 rc={r.returncode}：{details[-300:]}")
         return []
+    if observe_only:
+        return []   # 观察结果只用于检查点，绝不读成交易计划或写入交易记录
     try:
         results = json.loads(out.read_text(encoding="utf-8"))
     except Exception as e:
@@ -2641,15 +3214,35 @@ def run_range_rules(market="stocks", record=True):
     return results
 
 
+def _structure_range_enabled():
+    from brooks_rules import DEFAULT_RANGE_MODE
+    return brooks_rules.range_net_rr_profile_enabled() or os.environ.get("PA_RANGE_MODE", DEFAULT_RANGE_MODE) == "structure"
+
+
+def _observe_stock_ranges_if_due(started_at):
+    """股票区间不开新仓时，在整点首轮更新结构检查点。"""
+    if (not RANGE_ENABLED or SIGNAL_SOURCE != "rules" or started_at.minute >= 5
+            or not _structure_range_enabled()):
+        return
+    try:
+        run_range_rules("stocks", record=False, observe_only=True)
+    except Exception as e:
+        log(f"[区间观察] 更新股票检查点异常：{e}")
+
+
 def _range_decision_file(sym, plan):
     """写桥接认得的决策文件（同规则单）；失败返回 None。"""
     dec = {"order_type": "区间单", "order_direction": plan["order_direction"],
+           "range_client_id": plan.get("range_client_id"),
            "setup": "区间", "range_tier": plan.get("range_tier"),   # A3 前置 + r3.23 两档：区间 setup + 内 / 边缘档
            "entry_price": plan["entry_price"], "stop_loss_price": plan["stop_loss_price"],
            "take_profit_price": plan["take_profit_price"], "take_profit_price_2": plan.get("take_profit_price_2"),
            "take_profit_price_3": plan.get("take_profit_price_3"), "stop_stages": plan.get("stop_stages") or [],
            "trade_confidence": plan.get("trade_confidence") or 60, "estimated_win_rate": plan.get("estimated_win_rate"),
            "cost_loss_pct": plan.get("cost_loss_pct")}   # r3.7
+    if brooks_rules.range_net_rr_profile_enabled():
+        dec.update(entry_profile=plan.get("entry_profile"), structure_id=plan.get("structure_id"),
+                   cost_win_pct=plan.get("cost_win_pct"))
     dec_path = BASE / f"headless_out_{sym['symbol'].lower()}_range" / "decision_summary.json"
     try:
         dec_path.parent.mkdir(parents=True, exist_ok=True)
@@ -2699,8 +3292,7 @@ def _cancel_range_order(inst, o, why):
     return ok
 
 
-def _order_fill(inst, oid):
-    """一张单最终成交了多少张（okx swap get）；查询失败返回 None。单子不在挂单里时用它分清是成交了还是撤了。"""
+def _order_detail(inst, oid):
     try:
         d = okx_json("swap", "get", "--instId", inst, "--ordId", str(oid))
     except Exception:
@@ -2708,10 +3300,92 @@ def _order_fill(inst, oid):
     rows = d if isinstance(d, list) else ((d.get("data") or []) if isinstance(d, dict) else [])
     if not rows or not isinstance(rows[0], dict) or str(rows[0].get("ordId") or oid) != str(oid):
         return None
-    try:
-        return float(rows[0].get("accFillSz") or rows[0].get("fillSz") or 0)
-    except (TypeError, ValueError):
+    return rows[0]
+
+
+def _order_fill(inst, oid):
+    row = _order_detail(inst, oid)
+    if row is None or not oid or str(row.get("ordId") or "") != str(oid):
         return None
+    return _range_cumulative_fill(row)
+
+
+def _range_cumulative_fill(row):
+    qty = _num(row.get("accFillSz"))
+    return qty if qty is not None and qty >= 0 else None
+
+
+def _terminal_structure_fill(inst, order):
+    """用同一条终态回报同时确认 ordId 和累计成交量，并保存最后成交时间供持仓延迟对账。"""
+    oid = order.get("ord_id")
+    row = _order_detail(inst, oid)
+    if not row or str(row.get("ordId")) != str(oid) or row.get("state") not in ("canceled", "filled", "mmp_canceled"):
+        return None
+    try:
+        fill = float(row["accFillSz"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not math.isfinite(fill) or fill < 0 or (row["state"] == "filled" and not fill):
+        return None
+    if fill and row.get("fillTime"):
+        order["last_fill_ms"] = row["fillTime"]
+    return fill
+
+
+def _resolve_range_intent(inst, order, live=()):
+    """Return known / absent / unknown for the durable per-order send fence."""
+    import range_order_intent as intent
+    client = order["client_id"]
+    phase, oid = "unknown", None
+    try:
+        phase, oid = intent.recover(_range_intent_db(), client)
+    except Exception as e:
+        # A matching venue order is still authoritative if the local send fence was damaged.
+        log(f"[{inst}] [区间] 发送账本无法读取 {client}：{e}；按交易所客户端订单号核查")
+    try:
+        if phase in ("aborted", "rejected"):
+            return "absent"
+        if not oid:
+            match = next((row for row in live if row.get("instId") == inst
+                          and row.get("clOrdId") == client and row.get("ordId")), None)
+            if match is None:
+                response = okx_json("swap", "get", "--instId", inst, "--clOrdId", client)
+                rows = response if isinstance(response, list) else (
+                    response.get("data") or [] if isinstance(response, dict) and response.get("code", "0") == "0" else [])
+                match = next((row for row in rows if isinstance(row, dict) and row.get("instId") == inst
+                              and row.get("clOrdId") == client and row.get("ordId")), None)
+            if match:
+                oid = str(match["ordId"])
+                try:
+                    intent.settle(_range_intent_db(), client, oid)
+                except Exception as e:
+                    log(f"[{inst}] [区间] 已确认交易所订单 {oid}，发送账本回填失败：{e}；保留对应订单号")
+        if oid:
+            order["ord_id"] = str(oid)
+            return "known"
+    except Exception as e:
+        log(f"[{inst}] [区间] 查询发送意图 {client} 失败：{e}")
+    log(f"[{inst}] [区间] 订单 {client} 回报待核；保留预留并停止本标的新挂单，按 clOrdId 核查交易所订单/成交")
+    return "unknown"
+
+
+def _needs_structure_reconciliation(order):
+    # 每轮防护先于本轮结构识别运行。首次启用时，旧版挂单尚无 ID，也必须等交易所终态。
+    return bool(order.get("client_id") or order.get("structure_id") or order.get("retiring_structure")
+                or order.get("retiring_entry") or _structure_range_enabled())
+
+
+def _structure_fill_closed(inst, side, order):
+    """持仓快照没看到成交时，只有交易所全平记录跨过该笔成交时间才确认已平。"""
+    try:
+        filled_at = int(order.get("last_fill_ms") or 0)
+        return bool(filled_at) and any(
+            row.get("instId") == inst and row.get("posSide") == side and row.get("mgnMode") == "isolated"
+            and str(row.get("type")) in ("2", "3", "6")
+            and int(row.get("cTime") or 0) > 0 and int(row["cTime"]) <= filled_at <= int(row.get("uTime") or 0)
+            for row in trade_guard._recent_history_rows() or [])
+    except (TypeError, ValueError):
+        return False
 
 
 _ORDER_LIVE_STATES = {"live", "partially_filled"}   # r3.26（#2）：OKX 订单"还没终态"的状态
@@ -2719,14 +3393,7 @@ _ORDER_LIVE_STATES = {"live", "partially_filled"}   # r3.26（#2）：OKX 订单
 def _order_state(inst, oid):
     """一张单当前的 OKX 状态（okx swap get 的 state）；查询失败 / 查不到返回 None。
     r3.26（#2）：撤单"受理成功"不等于终态，释放预留前用它确认订单不是还 live/部分成交。"""
-    try:
-        d = okx_json("swap", "get", "--instId", inst, "--ordId", str(oid))
-    except Exception:
-        return None
-    rows = d if isinstance(d, list) else ((d.get("data") or []) if isinstance(d, dict) else [])
-    if not rows or not isinstance(rows[0], dict) or str(rows[0].get("ordId") or oid) != str(oid):
-        return None
-    return rows[0].get("state") or None
+    return (_order_detail(inst, oid) or {}).get("state") or None
 
 
 def _opened_after(q, rec):
@@ -2759,7 +3426,8 @@ def _orders_fill(inst, orders):
 
 def _remove_order(st, side, o):
     """把某一档从该边的 orders list 里拿掉（按 ord_id）；该边空了就删键。"""
-    lst = [x for x in (st.get("orders") or {}).get(side, []) if x.get("ord_id") != o.get("ord_id")]
+    key = "ord_id" if o.get("ord_id") else "client_id"
+    lst = [x for x in (st.get("orders") or {}).get(side, []) if x.get(key) != o.get(key)]
     if lst:
         st["orders"][side] = lst
     else:
@@ -2770,13 +3438,18 @@ def _claim(inst, st, side, side_fill, ref, q, now):
     """认领一笔区间仓成交（r3.23 按该边各档成交量之和认）：side_fill = 该边已知成交量之和（None = 含查不清的档、
     跳过混仓校验）；ref = 代表这笔仓的那档单（记它的入场价 / 止损）。仓位比各档成交之和多一手以上 = 混了别的仓
     （比如手动单），不认领，返回 'mixed'；查不清返回 'defer'；认下返回 'ok'。filled 每边仍是单条（仓位级）。"""
+    strict = _needs_structure_reconciliation(ref)
+    if strict and (side_fill is None or side_fill <= 0):
+        log(f"[{inst}] [区间] 同侧各档累计成交量尚未核实，保留记录并等待对账")
+        return "defer"
     lot = next((float(x.get("lot_sz") or 0) for x in POOL if x["inst"] == inst), 0.0)
-    if q and side_fill and float(q.get("pos") or 0) > float(side_fill) + lot + 1e-9:
+    tolerance = (0 if strict else lot) + 1e-9
+    if q and side_fill and float(q.get("pos") or 0) > float(side_fill) + tolerance:
         fresh, unknown = _orders_fill(inst, st["orders"].get(side) or [])   # 用最新各档成交之和复查
         if unknown:   # 有档查不清：不下结论，下一轮再认（r3.1 复审修正：自己的仓不能永远没人管）
             log(f"[{inst}] [区间] {_SIDE_CN[side]}仓比各档成交之和大、有档查不清，下一轮再认")
             return "defer"
-        if float(q.get("pos") or 0) > fresh + lot + 1e-9:
+        if float(q.get("pos") or 0) > fresh + tolerance:
             log(f"[{inst}] [区间] {_SIDE_CN[side]}仓 {q['pos']} 张比区间单各档成交的 {fresh} 张多"
                 "（混了别的仓，可能是手动单）：不认领，按手动单处理不碰；区间系统撤出这个标的")
             _mark_mixed(inst, side, q.get("cTime"))
@@ -2785,6 +3458,8 @@ def _claim(inst, st, side, side_fill, ref, q, now):
     c_time = (q or {}).get("cTime")
     st["filled"][side] = {"at": round(now, 1), "entry": ref.get("px"), "sl": ref.get("sl"),
                           "ord_id": ref.get("ord_id"), "placed": ref.get("placed"), "cTime": c_time}
+    if ref.get("structure_id"):
+        st["filled"][side]["structure_id"] = ref["structure_id"]
     if c_time:
         _mark_owned(inst, side, c_time, "range")
     log(f"[{inst}] [区间] {_SIDE_CN[side]}单成交 @ {ref.get('px')}（{_tier_cn(ref)}，止损 {ref.get('sl')} 已附带，止盈由防护按计划挂）")
@@ -2810,16 +3485,33 @@ def _sync_range(inst, st, now):
         earliest = min(lst, key=lambda o: float(o.get("placed") or 0)) if lst else None
         q = held.get(side) if _opened_after(held.get(side), earliest) else None
         side_fill, guessed, resting, ref = 0.0, False, [], None
+        incomplete = False
         for o in lst:
+            if o.get("client_id") and not o.get("ord_id"):
+                outcome = _resolve_range_intent(inst, o, orders)
+                if outcome != "known":
+                    if outcome == "unknown":
+                        incomplete = True
+                        resting.append(o)
+                    continue
             row = live.get(str(o.get("ord_id")))
             if row is not None:
-                part = float(row.get("accFillSz") or 0)
-                if part > 0:
+                part = _range_cumulative_fill(row)
+                if part is None:
+                    incomplete = incomplete or _needs_structure_reconciliation(o)
+                elif part > 0:
                     side_fill += part
                     ref = ref or o
                 resting.append(o)   # 还挂着（可能部分成交），剩下的继续挂
                 continue
-            fill = _order_fill(inst, o.get("ord_id"))
+            if _needs_structure_reconciliation(o):
+                fill = _terminal_structure_fill(inst, o)
+                if fill is None or (fill > 0 and not q and not _structure_fill_closed(inst, side, o)):
+                    incomplete = True
+                    resting.append(o)   # 即使订单列表暂缺，也不能靠重试次数释放结构挂单的预留
+                    continue
+            else:
+                fill = _order_fill(inst, o.get("ord_id"))
             if fill is None:
                 o["gone_checks"] = int(o.get("gone_checks") or 0) + 1
                 if o["gone_checks"] < 3:
@@ -2835,7 +3527,7 @@ def _sync_range(inst, st, now):
                 log(f"[{inst}] [区间] {_SIDE_CN[side]}{_tier_cn(o)} {o.get('ord_id')} 没成交就不在了（只做挂单被拒或已撤），下一轮重挂")
             # 这一档已不在挂单里、且成交量已定：不再留在 resting（从该边 list 拿掉）
         if side_fill > 0 and side not in st["filled"] and ref is not None and q:
-            if _claim(inst, st, side, None if guessed else side_fill, ref, q, now) == "defer":
+            if incomplete or _claim(inst, st, side, None if guessed else side_fill, ref, q, now) == "defer":
                 continue   # 下一轮再认：各档记录原样留着（不动 st["orders"][side]）
         if resting:
             st["orders"][side] = resting
@@ -2869,24 +3561,43 @@ def _withdraw_if_flagged(inst, st, now):
 def _drop_range_order(inst, st, side, o, why, now):
     """撤该边某一档区间单并结清：撤成功后查成交——这一档成交过就按「该边各档成交之和」认领（剩下的已撤），
     查不到就先留着下一轮对账再认。返回这一档是否已从记录里拿掉。"""
+    if o.get("client_id") and not o.get("ord_id"):
+        outcome = _resolve_range_intent(inst, o)
+        if outcome == "absent":
+            _remove_order(st, side, o)
+            return True
+        if outcome == "unknown":
+            return False
     if not _cancel_range_order(inst, o, why):
         return False   # 没撤成（可能刚好成交了）：留着，下一轮对账认领
     oid = o.get("ord_id")
-    state = _order_state(inst, oid)
-    if state is None or state in _ORDER_LIVE_STATES:
-        # r3.26.1（GPT 复核 #2）：撤单"受理成功"≠终态。先查状态再结账——状态未知（查询失败）或仍 live / 部分成交，
-        # 都不删记录、不释放这张的预留（仍留在 st["orders"]、_range_reserved_margin 照算），下一轮再确认。
-        # 原 r3.26 先读成交量(0)、再查状态：第二次状态查询失败时会误当"没成交、已撤"释放全部预留（GPT 复现）。
-        o["canceling"] = round(now, 1)
-        return False
-    fill = _order_fill(inst, oid)   # 确认终态后才读成交量，只结清已成交部分
+    structural = _needs_structure_reconciliation(o)
+    if structural:
+        fill = _terminal_structure_fill(inst, o)
+        if fill is None:
+            o["canceling"] = round(now, 1)
+            return False
+    else:
+        state = _order_state(inst, oid)
+        if state is None or state in _ORDER_LIVE_STATES:
+            o["canceling"] = round(now, 1)
+            return False
+        fill = _order_fill(inst, oid)
     if fill is None:
         o["gone_checks"] = int(o.get("gone_checks") or 0)
         return False   # 终态但查不到成交量：留着，下一轮对账
     if fill > 0 and side not in st["filled"]:
         q = next((x for x in (positions(inst) or []) if x["posSide"] == side and x["pos"] > 0), None)
+        if structural and (not q or not _opened_after(q, o)):
+            if not _structure_fill_closed(inst, side, o):
+                return False   # 成交量已到、仓位还没到：旧结构记录留给下一轮，防止重开
+            _remove_order(st, side, o)
+            return True
         side_fill, unknown = _orders_fill(inst, st["orders"].get(side) or [])   # 含这一档（已撤仍查得到成交）
-        if _claim(inst, st, side, None if unknown else side_fill, o,
+        if unknown or side_fill <= 0:
+            log(f"[{inst}] [区间] 撤单时同侧各档累计成交量尚未核实，保留记录并等待对账")
+            return False
+        if _claim(inst, st, side, side_fill, o,
                   q if _opened_after(q, o) else None, now) == "defer":
             return False   # 下一轮对账再认：这一档记录留着（它已不在挂单里）
     _remove_order(st, side, o)
@@ -2953,6 +3664,12 @@ def _place_range_sides(sym, st, plans, rng, state, now):
     高度的 RANGE_REPRICE_FRAC 撤了重挂；本轮该边 / 该档没有计划就撤掉。每挂一张就存一次状态。"""
     inst = sym["inst"]
     height = float((rng or {}).get("height") or 0)
+    if isinstance(state, _DegradedRangeState) or any(
+            o.get("client_id") and not o.get("ord_id") for lst in st["orders"].values() for o in lst):
+        return
+    structure_id = (rng or {}).get("structure_id")
+    range_only = brooks_rules.range_net_rr_profile_enabled()
+    pending_replacement = False
     plans = plans or {}
     want = {s: {p["range_tier"] for p in (plans.get(s) or [])} for s in ("long", "short")}
     # r3.14（用户 2026-11-30“两边同时挂单”）：先撤后挂——只撤本轮这一边 / 这一档没有计划的挂单（朝某一边的强推 /
@@ -2960,11 +3677,21 @@ def _place_range_sides(sym, st, plans, rng, state, now):
     for side in ("long", "short"):
         if st.get("withdraw"):
             break
-        if side in st["filled"]:
-            continue
         for o in list(st["orders"].get(side) or []):
-            if o.get("tier") not in want.get(side, set()):
+            excluded = range_only and o.get("tier") not in want[side]
+            if excluded or o.get("structure_id") != structure_id or o.get("retiring_structure"):
+                if not o.get("retiring_structure"):
+                    o["retiring_structure"] = True
+                    if not _save_range(state):   # 先落盘，进程若在撤单回报前重启，旧版无 ID 订单仍会严格对账
+                        o.pop("retiring_structure")
+                        return
+                reason = "这一档本轮不符合区间入场条件" if excluded else "区间结构已更换"
+                if not _drop_range_order(inst, st, side, o, reason, now):
+                    pending_replacement = True
+            elif side not in st["filled"] and o.get("tier") not in want[side]:
                 _drop_range_order(inst, st, side, o, "这一档本轮不挂（强推 / 放量冲边或扣成本期望不为正）", now)
+    if pending_replacement:
+        return   # 任一旧结构入场单还可能成交，所有新结构档位等对账后再挂
     for side in ("long", "short"):
         if st.get("withdraw"):
             break   # 发现混了手动单：这个标的不再挂新单
@@ -2988,21 +3715,66 @@ def _place_range_sides(sym, st, plans, rng, state, now):
                     break   # 撤之前已部分成交并认领：这个方向不再挂
             reserved = _range_reserved_margin(state) + _trigger_reserved_margin()
             weight = 1.0 if tier == "inner" else RANGE_EDGE_TIER_WEIGHT
+            import range_order_intent as intent
+            if not RANGE_STATE_FILE.exists() and not _save_range(state):
+                return
+            client = intent.prepare(_range_intent_db())
+            record = {"client_id": client, "tier": tier, "px": plan["entry_price"],
+                      "sl": plan["stop_loss_price"], "tp1": plan["take_profit_price"],
+                      "tp2": plan.get("take_profit_price_2"), "margin": MAX_TRADE_MARGIN,
+                      "risk": risk_usdt_for(RANGE_MARGIN_FACTOR * weight), "exp": plan.get("expectancy_r"),
+                      "placed": round(now, 1)}
+            if structure_id:
+                record["structure_id"] = structure_id
+            if range_only:
+                record["entry_profile"] = plan["entry_profile"]
+            st["orders"].setdefault(side, []).append(record)
+            if not _save_range(state):
+                # The bridge has never been called. No exchange action to retry.
+                intent.recover(_range_intent_db(), client)
+                st["orders"][side].remove(record)
+                if not st["orders"][side]:
+                    st["orders"].pop(side)
+                return
+            plan = dict(plan, range_client_id=client)
+            if range_only:
+                plan["structure_id"] = structure_id
             try:
                 oid, margin = place_range_order(sym, plan, reserved, weight)
             except Exception as e:
                 log(f"[{inst}] [区间] 挂单异常：{e}")
                 oid, margin = None, 0.0
             if oid:
-                st["orders"].setdefault(side, []).append(
-                    {"ord_id": oid, "tier": tier, "px": plan["entry_price"], "sl": plan["stop_loss_price"],
-                     "tp1": plan["take_profit_price"], "tp2": plan.get("take_profit_price_2"),
-                     "margin": margin, "risk": plan.get("risk_usdt"),
-                     "exp": plan.get("expectancy_r"),   # r3.25：记下期望，供额度抢占跨标的比较（撤旧换新）
-                     "placed": round(now, 1)})
-                _save_range(state)
+                record.update({"ord_id": str(oid), "margin": margin, "risk": plan.get("risk_usdt") or record["risk"]})
+                if not _save_range(state):
+                    return   # the durable client ID still recovers the accepted order
                 log(f"[{inst}] [区间] 已挂{_SIDE_CN[side]}{_TIER_CN[tier]} {oid} @ {plan['entry_price']}（只做挂单，"
                     f"附带止损 {plan['stop_loss_price']}；TP1 {plan['take_profit_price']}，TP2 {plan.get('take_profit_price_2')}）")
+            else:
+                outcome = _resolve_range_intent(inst, record)
+                if outcome == "absent":
+                    st["orders"][side].remove(record)
+                    if not st["orders"][side]:
+                        st["orders"].pop(side)
+                if not _save_range(state) or outcome == "unknown":
+                    return
+
+
+def _retire_old_profile_orders(inst, st, state, now):
+    """Retire unverified resting entries while keeping fills and unresolved reservations."""
+    complete = True
+    for side, orders in list(st["orders"].items()):
+        for order in list(orders):
+            if order.get("entry_profile") == "range_net_rr" and order.get("structure_id"):
+                continue
+            if not order.get("retiring_structure"):
+                order["retiring_structure"] = True
+                if not _save_range(state):
+                    order.pop("retiring_structure")
+                    return False
+            if not _drop_range_order(inst, st, side, order, "切换净赔率区间模式，撤回旧入场单", now):
+                complete = False
+    return complete
 
 
 def register_range_setups(results, now=None):
@@ -3012,7 +3784,10 @@ def register_range_setups(results, now=None):
     每个标的单独兜底、处理完就存状态：一个标的出错不影响别的，也不丢已挂的单。"""
     now = time.time() if now is None else now
     state = _load_range()
-    rows = [r for r in (results or []) if POOL_BY_SYMBOL.get(r.get("symbol"))]
+    eligible = {s["symbol"] for s in _active(POOL)}
+    if isinstance(state, _DegradedRangeState):
+        return state  # manage_range_orders still reconciles known orders, cancels and flattens on schedule
+    rows = [r for r in (results or []) if r.get("symbol") in eligible]
 
     def best_e(r):
         return max((float((q or {}).get("expectancy_r") or -9)
@@ -3027,6 +3802,17 @@ def register_range_setups(results, now=None):
         st.setdefault("filled", {})
         plans = res.get("plans") or {}   # r3.14：两头都在 plans 里（强推 / 放量冲边过滤掉的那一边除外）
         try:
+            if brooks_rules.range_net_rr_profile_enabled():
+                if not _retire_old_profile_orders(inst, st, state, now):
+                    _save_range(state)
+                    continue
+                rng = res.get("range") or {}
+                if rng.get("mode") != "structure" or rng.get("status") != "confirmed" or not rng.get("structure_id"):
+                    plans = {}
+                else:
+                    plans = {side: [p for p in levels if p.get("entry_profile") == "range_net_rr"
+                                    and brooks_rules.range_plan_meets_net_rr(side, p)[0]] for side, levels in plans.items()}
+                    plans = {side: levels for side, levels in plans.items() if levels}
             if st["filled"]:
                 _maybe_release_runner(inst, st, res)   # r3.6：区间转趋势
             if inst in MANUAL_BUSY:   # r3.1：用户在手动操作这个标的，系统不做（挂着的区间单撤掉，已成交的照常管）
@@ -3117,7 +3903,15 @@ def manage_range_orders(now=None):
             why_stop = "币区间系统已关闭"
         if SIGNAL_SOURCE != "rules":   # 信号来源关掉（紧急停）：区间系统也不挂新单、撤掉没成交的（r3.1 审查修正）
             stop_new, why_stop = True, "信号来源已关闭，不再挂区间单"
+        entry_block = _entry_block_reason(inst, range_entry=True)
+        if entry_block:
+            stop_new, why_stop = True, entry_block
+            for side_orders in st.get("orders", {}).values():
+                for order in side_orders:
+                    order["retiring_entry"] = True   # 对账只接受这张入场单的终态回执
         try:
+            if brooks_rules.range_net_rr_profile_enabled():
+                _retire_old_profile_orders(inst, st, state, now)
             synced = _sync_range(inst, st, now)
             if synced is not None:
                 held, _ = synced
@@ -3156,6 +3950,8 @@ def manage_range_orders(now=None):
                                 continue
                         st["filled"].pop(side, None)
                 _withdraw_if_flagged(inst, st, now)
+            elif entry_block and st.get("orders"):
+                _drop_side_orders(inst, st, why_stop, now)
         except Exception as e:
             log(f"[{inst}] [区间] 管理异常：{e}")
         if not st.get("orders") and not st.get("filled"):
@@ -3179,26 +3975,38 @@ def cancel_resting_entries(why):
             state.pop(inst, None)
         _save_range(state)
     pend = _load_pending()
-    if any(v.get("algo_id") for v in pend.values()):
-        for inst in [k for k, v in pend.items() if v.get("algo_id")]:
+    if any(_has_trigger(v) for v in pend.values()):
+        for inst in [k for k, v in pend.items() if _has_trigger(v)]:
             _drop_pending(pend, inst, why)
         _save_pending(pend)
 
 
 def mark_trigger_fills():
-    """防护之前先认领 r2.9 触发单的成交（熔断了也做）：交易所上触发单没了、同方向有触发单挂出之后开的仓 →
-    记成系统仓。触发后交易所下的那张单不一定带 tag=CLI，不先记下来，防护会把系统的仓当成手动仓不管。
-    只做记录，不改待触发单（后面的 process_rule_triggers 照常处理）。"""
-    for inst, st in _load_pending().items():
+    """防护之前核对真实子单成交（熔断了也做）；本阶段不删除待触发记录。"""
+    pending = _load_pending()
+    changed = False
+    for inst, st in list(pending.items()):
+        if st.get("market_client_id"):
+            if _reconcile_rule_market(inst, st):
+                pending.pop(inst, None)
+            changed = True
+            continue
+        if st.get("trigger_client_id") and not st.get("algo_id"):
+            result = _recover_trigger_submission(inst, st)
+            if result in ("rejected", "discarded"):
+                pending.pop(inst)
+            changed = changed or result != "unknown"
+            if result != "accepted":
+                continue
         if not st.get("algo_id"):
             continue
         ids = _pending_trigger_ids(inst)
-        if ids is None or str(st["algo_id"]) in ids:
-            continue
-        for q in positions(inst) or []:
-            if q["posSide"] == st.get("side") and q["pos"] > 0 and \
-                    float(q.get("cTime") or 0) >= float(st.get("created") or 0) * 1000 - 60000:
-                _claim_trigger_fill(inst, st, q)
+        if ids is None or str(st["algo_id"]) not in ids:
+            prior = st.get("trigger_claim")
+            _reconcile_trigger(inst, st)
+            changed = changed or prior != st.get("trigger_claim")
+    if changed:
+        _save_pending(pending)
 
 
 def run_pa_parallel(syms, max_parallel=None, timeout=None):
@@ -3236,6 +4044,8 @@ def trade_one(sym, timeframe, pa=None) -> None:
     timeframe 由调用方传（2026-11-29 r2.2 起股票和币都是 15m）。
     pa：并行跑好的 PA 结果（run_pa_parallel 的返回值之一）；为 None 时在这里单独跑 PA。"""
     inst = sym["inst"]
+    if brooks_rules.range_net_rr_profile_enabled():
+        return
     out_dir = f"headless_out_{sym['symbol'].lower()}_live"
     dec_path = BASE / out_dir / "decision_summary.json"
     r = pa if pa is not None else run(pa_command(sym, timeframe))
@@ -3383,6 +4193,7 @@ def is_weekend_beijing():
 
 
 def main():
+    cycle_started_at = datetime.now(timezone.utc)
     log(f"=== 周期开始 === 配置版本 {CONFIG_VERSION}")
     # 2026-11-28 复查 M2：周期互斥锁。单轮耗时超过 15 分钟时（PA 超时 300 秒 × 2、
     # CLI 重装 180 秒），下一轮会重叠启动，并发下单、互相覆盖 state。
@@ -3435,6 +4246,10 @@ def main():
             log(f"[{s['inst']}] 今日未入选但有持仓/挂单，防护照常管。")
     # r3.1 审查修正：防护之前先把 r2.9 触发单的成交记成系统仓（触发后的单不一定带 tag，防护按归属决定管不管）
     try:
+        _retire_ineligible_pending()
+    except Exception as e:
+        log(f"[规则] 撤退役入场计划异常：{e}")
+    try:
         mark_trigger_fills()
     except Exception as e:
         log(f"[规则] 认领触发单成交异常：{e}")
@@ -3483,6 +4298,7 @@ def main():
     except Exception as e:
         log(f"休市时段股票顺势仓收尾异常：{e}")
     # 0b. 每日熔断：触发后今天不再开新仓
+    status = None
     try:
         status = trade_guard.breaker_status(inst_ids, log)
         if status == "tripped":   # r3.1 审查修正：真的亏到熔断线才撤挂着的入场单
@@ -3499,6 +4315,9 @@ def main():
         log(f"熔断检查异常：{e}（保守处理：本轮不开新仓）")
         log("=== 周期结束（熔断检查失败，跳过开仓）===")
         return 0
+    finally:
+        if status != "ok":
+            _observe_stock_ranges_if_due(cycle_started_at)
     # 0b''. 规则策略（r2.6）：每轮先检查待触发的突破单；PA 轮次跑规则引擎、登记新形态，再检查一次。
     # r3.1：用户在手动操作的标的（两套系统都跳过、撤掉系统挂着的入场单）
     global MANUAL_BUSY
@@ -3507,18 +4326,19 @@ def main():
         MANUAL_BUSY = manual_busy_insts()
     except Exception as e:
         log(f"[手动] 判断用户手动操作异常：{e}")
+    range_only = brooks_rules.range_net_rr_profile_enabled()
     if SIGNAL_SOURCE == "rules":
         try:
             process_rule_triggers()
         except Exception as e:   # r3.2 审查修正：一个出错不让整轮的规则 / 区间都停
             log(f"[规则] 检查待触发单异常：{e}")
         pa_round = datetime.now(timezone.utc).minute % 15 < 5
-        if modes and pa_round:
+        if not range_only and modes and pa_round:
             register_rule_setups(run_rules_shadow(selected, modes))
             process_rule_triggers()
         # r3.2：正股休市时段，股票合约照币的做法跑 1H / 15m 顺势（交易时段的股票系统这时不跑；离正股开始交易 1 小时起
         # 不开新仓、15 分钟前平掉）。同一标的和区间系统互斥，先占住的那套做
-        if STOCK_CLOSED_TREND_ENABLED and pa_round and range_entries_allowed():
+        if not range_only and STOCK_CLOSED_TREND_ENABLED and pa_round and range_entries_allowed():
             try:
                 register_rule_setups(run_closed_stock_trend())
                 process_rule_triggers()
@@ -3531,22 +4351,30 @@ def main():
                 register_range_setups(run_range_rules("stocks", record=pa_round))
             except Exception as e:
                 log(f"[区间] 登记异常：{e}")
+        else:
+            _observe_stock_ranges_if_due(cycle_started_at)
         # r3.1：币区间系统，24 小时每轮都跑
         if RANGE_CRYPTO_ENABLED:
             try:
                 register_range_setups(run_range_rules("crypto", record=pa_round))
             except Exception as e:
                 log(f"[区间] 币区间登记异常：{e}")
-        log("=== 周期结束（规则策略：本轮已检查待触发突破单）===")
+        if range_only:
+            log("=== 周期结束（净赔率区间：已核对遗留入场，仅登记区间计划）===")
+        else:
+            log("=== 周期结束（规则策略：本轮已检查待触发突破单）===")
         return 0
     # 0b'. 信号来源关闭（r2.5）：不调用 LLM、不开新仓。上面的防护和熔断检查已经照常跑完。
     if SIGNAL_SOURCE == "off":
         # r2.6：防护做完后，PA 轮次（每个 15 分钟块的前 5 分钟）跑规则引擎影子分析，只记录不下单
-        if RULES_SHADOW and modes and datetime.now(timezone.utc).minute % 15 < 5:
+        if not range_only and RULES_SHADOW and modes and datetime.now(timezone.utc).minute % 15 < 5:
             run_rules_shadow(selected, modes)
         log("=== 周期结束（信号来源已关闭：LLM 停用、规则策略开发中，本轮只做防护，不开新仓）===")
         return 0
     # 0c. 不在任何交易模式里（只有 CRYPTO_ALL_DAY=False 且美股休市时才会出现）：只防护，不花 token。
+    if range_only:
+        log("=== 周期结束（净赔率区间模式已停用旧信号源入场）===")
+        return 0
     if not modes:
         log("=== 周期结束（不在交易时段，本轮只做防护，不开新仓）===")
         return 0

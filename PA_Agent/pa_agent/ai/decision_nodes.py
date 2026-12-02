@@ -56,6 +56,7 @@ DIRECTION_STRONG_SHORT_SCORE: int = 4   # |score|≥此值时忽略中窗口冲�
 
 ALWAYS_IN_NEAR_WINDOW: int = 8          # §2.4 近端主判（Brooks：惯性=刚刚在做的事）
 ALWAYS_IN_WINDOW: int = 20             # §2.4 背景参考窗口（不否决近端结论）
+ALWAYS_IN_STRUCTURE_WINDOW: int = 20   # structural 模式：确认 HH+HL / LL+LH 的已收盘结构窗口
 ALWAYS_IN_NEAR_SAME_SIDE_RATIO: float = 0.65  # 近端加权同侧占比（8根窗口略低于20根阈值）
 
 ALWAYS_IN_SAME_SIDE_RATIO: float = 0.7  # §2.4 same-side ratio threshold
@@ -1078,6 +1079,7 @@ def _eval_always_in_gates(
     *,
     slope_lookback: int,
     same_side_ratio: float,
+    structural_strength: bool = False,
 ) -> dict[str, Any]:
     """Evaluate AIL/AIS gate bundle for a window of N bars (index 0 = newest)."""
     w_above, w_below = _weighted_ema_side_weights(bars, N, ema20)
@@ -1113,7 +1115,8 @@ def _eval_always_in_gates(
     swing_confirms_bear = False
     swing_desc = "波段结构:未验证"
     try:
-        swing_highs, swing_lows = _find_swings(bars, N)
+        swing_window = ALWAYS_IN_STRUCTURE_WINDOW if structural_strength else N
+        swing_highs, swing_lows = _find_swings(bars, swing_window)
         if len(swing_highs) >= 2 and len(swing_lows) >= 2:
             hh = swing_highs[0] > swing_highs[1]
             hl = swing_lows[0] > swing_lows[1]
@@ -1134,21 +1137,28 @@ def _eval_always_in_gates(
     except (TypeError, ValueError, IndexError):
         pass
 
-    pullback_atr = _max_pullback_atr(bars, N, ema20, atr14)
+    if structural_strength:
+        swing_desc = f"结构K{min(len(bars), ALWAYS_IN_STRUCTURE_WINDOW)}-K1：{swing_desc}"
+        pullback_atr = _ordered_pullback_atr(bars, N, atr14, long=slope_sign > 0)
+        measure = f"近{N}根最大逆向收盘回撤"
+    else:
+        pullback_atr = _max_pullback_atr(bars, N, ema20, atr14)
+        measure = "最大价格区间"
     shallow = None
     pullback_desc = "回撤:未知(ATR缺失)"
     if pullback_atr is not None:
         shallow = pullback_atr <= ALWAYS_IN_PULLBACK_ATR_RATIO
         pullback_desc = (
-            f"最大价格区间{pullback_atr:.2f}×ATR"
+            f"{measure}{pullback_atr:.2f}×ATR"
             f"({'≤' if shallow else '>'}{ALWAYS_IN_PULLBACK_ATR_RATIO}×阈值,"
             f"{'浅回撤✓' if shallow else '回撤较深✗'})"
         )
 
     bull_core = above_ratio >= same_side_ratio and slope_sign > 0
     bear_core = below_ratio >= same_side_ratio and slope_sign < 0
-    gate3_bull = swing_confirms_bull and (shallow is None or shallow)
-    gate3_bear = swing_confirms_bear and (shallow is None or shallow)
+    depth_ok = shallow if shallow is not None else not structural_strength
+    gate3_bull = swing_confirms_bull and depth_ok
+    gate3_bear = swing_confirms_bear and depth_ok
 
     return {
         "N": N,
@@ -1192,7 +1202,33 @@ def _max_pullback_atr(bars: Any, N: int, ema20: tuple, atr14: tuple) -> float | 
         return None
 
 
-def judge_always_in(frame: Any) -> NodeFill:
+def _ordered_pullback_atr(bars: Any, window: int, atr14: tuple, *, long: bool) -> float | None:
+    """Largest adverse move between successive-in-time closes, in current ATR units.
+
+    For longs measure the deepest fall from any earlier peak. For shorts mirror
+    prices and measure the largest rebound from an earlier trough. K1 is newest.
+    """
+    if len(bars) < window or window < 2 or not atr14:
+        return None
+    try:
+        atr = float(atr14[0])
+        if not math.isfinite(atr) or atr <= 0:
+            return None
+        peak = -math.inf
+        adverse = 0.0
+        for bar in reversed(bars[:window]):
+            price = float(bar.close)
+            if not math.isfinite(price):
+                return None
+            value = price if long else -price
+            peak = max(peak, value)
+            adverse = max(adverse, peak - value)
+        return adverse / atr
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
+def judge_always_in(frame: Any, *, strength_mode: str = "legacy") -> NodeFill:
     """Judge Always In state (§2.4) with dual-window Brooks alignment.
 
     Near window (K8-K1) is authoritative — captures current inertia / spike.
@@ -1200,8 +1236,14 @@ def judge_always_in(frame: Any) -> NodeFill:
 
     Gate 1: weighted same-side ratio vs EMA.
     Gate 2: EMA slope confirms direction.
-    Gate 3: swing structure + shallow pullback (strength label only).
+    Gate 3 sets only the near strength label. Legacy preserves the r4.0
+    eight-bar swing and full-close-range calculation for existing callers.
+    Structural uses up to 20 closed bars for confirmed pivots and the most
+    recent eight closes for ordered adverse excursion. Both use the same
+    eight-bar near direction and the same 20-bar background direction.
     """
+    if strength_mode not in ("legacy", "structural"):
+        raise ValueError(f"Unknown Always In strength mode: {strength_mode!r}")
     bars = getattr(frame, "bars", ()) or ()
     indicators = getattr(frame, "indicators", None)
     ema20 = tuple(getattr(indicators, "ema20", ()) or ())
@@ -1220,6 +1262,7 @@ def judge_always_in(frame: Any) -> NodeFill:
         bars, N_near, ema20, atr14, n,
         slope_lookback=min(5, n - 1),
         same_side_ratio=ALWAYS_IN_NEAR_SAME_SIDE_RATIO,
+        structural_strength=strength_mode == "structural",
     )
     bg = _eval_always_in_gates(
         bars, N_bg, ema20, atr14, n,

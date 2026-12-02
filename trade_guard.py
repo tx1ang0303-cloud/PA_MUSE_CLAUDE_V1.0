@@ -176,7 +176,8 @@ def cancel_stale_orders(inst_id: str, log, keep_ids=None) -> list[str]:
         ord_id = o.get("ordId") or o.get("ord_id")
         if not ord_id:
             continue
-        if str(ord_id) in keep:
+        if (str(ord_id) in keep or f"client:{o.get('clOrdId')}" in keep
+                or "__range_snapshot_unavailable__" in keep):
             continue  # r3.0：区间系统的挂单由它自己管
         if not is_system_order(o):
             continue  # r3.0：用户手动挂的单不撤（用户定“防护只管系统单”）
@@ -297,6 +298,7 @@ def attach_missing_oco(inst_id: str, lot_sz: float, log,
         if avg:
             _matches = [pv for pv in plan_list
                         if pv.get("posSide") == side
+                        and (not pv.get("market_order_id") or _f(pv.get("cTime")) == _f(p.get("cTime")))
                         and abs(_f(pv.get("entry")) - avg) / avg <= 0.005]
             if _matches:
                 # 同一标的+方向可能有多条计划（先后下单），取最近一条
@@ -304,11 +306,14 @@ def attach_missing_oco(inst_id: str, lot_sz: float, log,
                 plan_cand = {"sl": _f(_pv.get("sl")), "tp1": _f(_pv.get("tp1")),
                              "tp2": _f(_pv.get("tp2")), "entry": _f(_pv.get("entry")),
                              "tp3": _f(_pv.get("tp3")), "stages": list(_pv.get("stages") or [])}   # r3.2
+                if _pv.get("market_order_id") and _pv.get("runner") and _pv.get("runner_atr"):
+                    plan_cand.update(runner=True, runner_atr=_pv["runner_atr"])
         # r3.2 审查修正：系统仓的止损止盈都在、却没有这笔仓的记录（桥接复查查询失败时不写），按下单计划补上记录，
         # 否则永远不保本、TP1 之后还会被时间止损平掉
         if has_sl and has_tp and not rec0:
             if plan_cand and _cand_ok(plan_cand, avg):
-                saved[key] = _new_rec(inst_id, side, p, plan_cand, stages_placed=True)
+                saved[key] = _new_rec(inst_id, side, p, plan_cand, stages_placed=True,
+                                      **{k: plan_cand[k] for k in ("runner", "runner_atr") if k in plan_cand})
                 recorded.append(side)
                 log(f"[{inst_id}] {side} 仓保护单都在、没有记录：按下单计划补上记录。")
             continue
@@ -394,6 +399,9 @@ def attach_missing_oco(inst_id: str, lot_sz: float, log,
             if need_stages:
                 stages_ok = _add_sl_stages(inst_id, side, p, stages, lot_sz, log, live)
         ok_tp_place, tp_how = (True, "")
+        # A proven poll fill has a recorded order plan before its first protection record.
+        if plan_cand and plan_cand.get("runner") and not rec0.get("runner"):
+            rec0 = dict(rec0, runner=True, runner_atr=plan_cand["runner_atr"])
         if not has_tp and tps_left:
             # r3.26.1（#4）：runner 单只把「持仓 − 固定尾仓」分给止盈，尾仓留给 protect_profits 的 ATR 跟踪；
             # 尾仓按原始开仓张数固定（非 runner tail=0、与原来一样）。止损（上面）仍覆盖全仓，尾仓不裸奔。
@@ -535,15 +543,23 @@ def _recent_fills(inst_id: str):
     return _FILLS_CACHE[inst_id]
 
 
-def mark_owned(inst_id: str, side: str, c_time, source: str, sz=None):
+def mark_owned(inst_id: str, side: str, c_time, source: str, sz=None, entry_order_ids=None):
     """记下“这笔仓是系统开的”（周期确认自己的触发单 / 区间单成交时调用），按开仓时间认仓位。
     r3.2 审查修正：sz（顺势单成交时的张数）给了就记下，之后仓位比它大（用户往系统仓里加了仓）按手动仓处理。"""
     state = load_state()
     owned = state.get("owned") or {}
     owned[f"{inst_id}|{side}"] = {"cTime": _f(c_time), "source": source,
                                   "at": time.strftime("%Y-%m-%d %H:%M:%S")}
+    if source == "market":
+        for plan in (state.get("plans") or {}).values():
+            if (isinstance(plan, dict) and plan.get("instId") == inst_id and plan.get("posSide") == side
+                    and _f(plan.get("cTime")) == _f(c_time) and plan.get("market_order_id")):
+                owned[f"{inst_id}|{side}"]["market_order_id"] = str(plan["market_order_id"])
+                break
     if _f(sz):
         owned[f"{inst_id}|{side}"]["sz"] = _f(sz)
+    if entry_order_ids:
+        owned[f"{inst_id}|{side}"]["entry_order_ids"] = list(entry_order_ids)
     state["owned"] = owned
     # r3.2.2（用户 2026-11-30“熔断只算系统的”）：另记一份不覆盖的系统仓日志（owned 每个方向只留最新一笔），留 7 天
     olog = [x for x in (state.get("owned_log") or []) if isinstance(x, dict)]
@@ -563,18 +579,45 @@ def mark_mixed(inst_id: str, side: str, c_time):
     save_state(state)
 
 
-def _range_unresolved(inst_id: str, side) -> bool:
-    """区间系统在这个方向还挂着单、却没有认领成交（r3.1 最后确认修正）：这时这个方向的仓是谁的还没判断完
-    （区间单刚成交、查不到最新成交量要等下一轮，或者是用户的手动单），防护这一轮不碰。读不到区间状态时按否。"""
+def _range_unresolved(inst_id: str, side):
+    """True = known unresolved side, None = snapshot unavailable, False = no pending ownership."""
+    from range_order_intent import read_snapshot
+    main = BASE / "range_state.json"
+    backup = BASE / "range_state.json.lastgood"
     try:
-        rs = json.loads((BASE / "range_state.json").read_text(encoding="utf-8"))
-    except Exception:
+        rs = read_snapshot(main)
+        degraded = False
+    except (ValueError, OSError) as e:
+        if isinstance(e, FileNotFoundError) and not backup.exists() and not (BASE / "range_state.json.intents.sqlite3").exists():
+            return False
+        degraded = True
+        try:
+            rs = read_snapshot(backup)
+        except (ValueError, OSError):
+            return None
+    st = rs.get(inst_id) or {}
+    if (st.get("orders") or {}).get(side) and side not in (st.get("filled") or {}):
+        return True
+    return None if degraded else False
+
+
+def _trigger_pending(inst_id: str, side) -> bool:
+    """An unknown entry snapshot cannot establish a position's system ownership."""
+    import rule_pending_ledger
+    try:
+        book = rule_pending_ledger.read(BASE / "rules_pending.json")
+    except (OSError, ValueError, AttributeError, TypeError):
+        return True
+    if inst_id not in book:
         return False
-    st = rs.get(inst_id) if isinstance(rs, dict) else None
-    if not isinstance(st, dict):
+    st = book[inst_id]
+    recorded_side = st.get("side")
+    if recorded_side not in ("long", "short"):
+        return True
+    if recorded_side != side:
         return False
-    orders = (st.get("orders") or {}).get(side)   # r3.23：非空 list（新两档）或单 dict（旧）都算有挂着的档
-    return bool(orders) and side not in (st.get("filled") or {})
+    return bool(st.get("algo_id") or st.get("trigger_client_id") or st.get("market_client_id")
+                or not rule_pending_ledger.poll_ready(st))
 
 
 def _plan_matches(inst_id: str, side: str, avg_px) -> bool:
@@ -582,7 +625,7 @@ def _plan_matches(inst_id: str, side: str, avg_px) -> bool:
     if not avg_px:
         return False
     for pv in (load_state().get("plans") or {}).values():
-        if isinstance(pv, dict) and pv.get("instId") == inst_id and pv.get("posSide") == side:
+        if isinstance(pv, dict) and not pv.get("market_order_id") and pv.get("instId") == inst_id and pv.get("posSide") == side:
             e = _f(pv.get("entry"))
             if e and abs(e - avg_px) / avg_px <= 0.005:
                 return True
@@ -597,6 +640,33 @@ def _ours_algo(a: dict, inst_id: str, side) -> bool:
     return bool(_f(a.get("slTriggerPx"))) and _matches_recorded_sl(inst_id, side, a.get("slTriggerPx"))
 
 
+def _order_owner_after_claim(inst, side, ctime, order_ids):
+    # An equal size can contain a later manual add after a partial close. Require
+    # the opening execution and account-wide fills in the same position lifetime.
+    fills = _recent_fills(inst)
+    if not fills:
+        return "unknown"
+    open_side = "buy" if side == "long" else "sell"
+    starts_here, oldest = False, None
+    for f in fills:
+        if not isinstance(f, dict) or f.get("instId") != inst:
+            return "unknown"
+        when = _f(f.get("fillTime")) or _f(f.get("ts"))
+        if not when:
+            return "unknown"
+        oldest = min(oldest, when) if oldest is not None else when
+        if when < ctime or f.get("posSide") != side or f.get("side") != open_side:
+            continue
+        if not f.get("ordId"):
+            return "unknown"
+        if str(f["ordId"]) not in order_ids:
+            return "manual"
+        starts_here |= when == ctime
+    if len(fills) >= 100 and oldest >= ctime:
+        return "unknown"
+    return "system" if starts_here else "unknown"
+
+
 def position_owner(inst_id: str, p: dict) -> str:
     """这笔仓是谁开的：\"system\" / \"manual\" / \"unknown\"。顺序：周期记的 owned（开仓时间对得上）→ 开仓成交的
     tag（有 CLI 就是系统；全是别的 tag 就是手动）→ 成交记录里看不到这笔仓（太久远）时按下单计划。
@@ -608,14 +678,23 @@ def position_owner(inst_id: str, p: dict) -> str:
     mix = (state.get("mixed") or {}).get(f"{inst_id}|{side}") or {}
     if c_time and _f(mix.get("cTime")) and abs(_f(mix.get("cTime")) - c_time) <= 5000:
         return "manual"   # 混了手动单的仓：按手动单处理，不碰（r3.1 复审修正）
-    if _range_unresolved(inst_id, side):
+    range_pending = _range_unresolved(inst_id, side)
+    if range_pending is True:
         return "unknown"   # 区间系统在这个方向有单、还没认领成交：这一轮不碰（可能混了手动单，等区间系统先判断）
     rec = (state.get("owned") or {}).get(f"{inst_id}|{side}") or {}
-    if c_time and _f(rec.get("cTime")) and abs(_f(rec.get("cTime")) - c_time) <= 5000:
+    pending = _trigger_pending(inst_id, side)
+    entry_ids = rec.get("entry_order_ids") or ([str(rec["market_order_id"])] if rec.get("market_order_id") else [])
+    exact = pending or range_pending is None or rec.get("source") == "market" or bool(entry_ids)
+    if c_time and _f(rec.get("cTime")) and abs(_f(rec.get("cTime")) - c_time) <= (0 if exact else 5000):
         # r3.2 审查修正：顺势单成交后仓位只会变小（止盈 / 止损段）；变大说明用户往里加了仓，按手动仓处理，整笔不碰
-        if _f(rec.get("sz")) and (_f(p.get("pos")) or 0) > _f(rec.get("sz")) * 1.001 + 1e-9:
+        size_limit = (_f(rec.get("sz")) or 0) * (1 if rec.get("source") == "market" or entry_ids else 1.001)
+        if size_limit and (_f(p.get("pos")) or 0) > size_limit + 1e-12:
             return "manual"
+        if entry_ids:
+            return _order_owner_after_claim(inst_id, side, c_time, entry_ids)
         return "system"
+    if pending or range_pending is None:
+        return "unknown"   # 查询未决：同价计划或其他 tag=CLI 的开仓不能代替关联子单的成交记录
     fills = _recent_fills(inst_id)
     if fills is None:
         return "unknown"
@@ -624,11 +703,14 @@ def position_owner(inst_id: str, p: dict) -> str:
         opening = [f for f in fills if isinstance(f, dict) and f.get("posSide") == side
                    and f.get("instId", inst_id) == inst_id
                    and f.get("side") == open_side
-                   and (not c_time or (_f(f.get("ts")) or 0) >= c_time - 2000)]
+                   and (not c_time or (_f(f.get("fillTime")) or _f(f.get("ts")) or 0)
+                       >= c_time - (0 if rec.get("source") == "market" or entry_ids else 2000))]
         if any(f.get("tag") == SYSTEM_TAG for f in opening):
             return "system"
         if any(isinstance(f.get("tag"), str) for f in opening):
             return "manual"
+    if entry_ids:
+        return "unknown"  # a closed position's entry IDs and price plan cannot identify a later opening
     return "system" if _plan_matches(inst_id, side, _f(p.get("avgPx"))) else "manual"
 
 
@@ -802,6 +884,7 @@ def reconcile_algos(inst_id: str, log, lot_sz: float | None = None):
     # r3.0：用户手动开的仓整个方向都不管——止盈止损不撤、不改张数（哪怕是以前系统补挂的）
     owners = {s: position_owner(inst_id, p) for s, p in positions.items()}
     manual_sides = {s for s, o in owners.items() if o != "system"}   # 含认不出的
+    pending_empty = {s for s in ("long", "short") if s not in positions and _trigger_pending(inst_id, s)}
     algos = active_algos(inst_id)
     if algos is None:
         log(f"[{inst_id}] 查算法单失败，跳过本轮保护单对账。")
@@ -814,6 +897,8 @@ def reconcile_algos(inst_id: str, log, lot_sz: float | None = None):
     cancelled_ids = set()
     if orders_all is not None:
         for side_any in ("long", "short"):
+            if side_any in pending_empty:
+                continue   # 子单可能已成交但持仓尚不可见，其止盈单仍要保留
             for o in tp_limit_orders(orders_all, side_any):
                 if not is_system_order(o) or (side_any in manual_sides and owners.get(side_any) != "manual"):
                     continue   # r3.0：用户自己挂的单不碰；认不出的方向这一轮不动
@@ -835,6 +920,8 @@ def reconcile_algos(inst_id: str, log, lot_sz: float | None = None):
     mg_ids = {str((v or {}).get("algoId")) for v in (load_state().get("manual_guard") or {}).values()}
     for a in algos:
         side = a.get("posSide")
+        if side in pending_empty:
+            continue   # 入场与持仓两个查询异步，暂不把附带止损当作孤儿
         if side in manual_sides:
             # r3.6 审查修正：用户新开的手动仓上，系统上一笔仓留下的保护单（系统下的、早于这笔仓开仓、又不是记录在案的止损、
             # 也不是手动仓那张系统止损）撤掉；用户自己的、手动仓那张、混合仓里区间单附带的止损都不碰

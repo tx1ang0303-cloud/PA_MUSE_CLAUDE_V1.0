@@ -150,7 +150,8 @@ def test_cap_and_correlation_hold_within_one_round(monkeypatch, rsb):  # noqa: F
     assert "同一相关组的 SOXL 已经在做" in log and "合计上限" in log
 
 
-def test_closed_triggers_are_cancelled_before_the_breaker(monkeypatch, rsb):  # noqa: F811
+def test_closed_triggers_are_cancelled_before_the_breaker(monkeypatch, rsb, verified_trigger):  # noqa: F811
+    verified_trigger("SOXL-USDT-SWAP", "A1", "long", 0, 1060000)
     cycle._save_pending({"SOXL-USDT-SWAP": {"symbol": "SOXL", "system": "stocks1h", "side": "long", "algo_id": "A1"},
                          "BTC-USDT-SWAP": {"symbol": "BTC", "system": "crypto", "side": "long", "algo_id": "A2"}})
     ran = []
@@ -196,9 +197,9 @@ def test_trigger_fill_bigger_than_planned_is_mixed(monkeypatch, rsb):  # noqa: F
     monkeypatch.setattr(cycle.trade_guard, "mark_mixed", lambda *a: mixed.append(a))
     monkeypatch.setattr(cycle.trade_guard, "mark_owned", lambda *a: owned.append(a))
     st = {"symbol": "SOL", "side": "long", "sz": 2.0}
-    cycle._claim_trigger_fill("SOL-USDT-SWAP", st, {"posSide": "long", "pos": 5.0, "cTime": 1000.0})
+    cycle._claim_trigger_fill("SOL-USDT-SWAP", st, {"posSide": "long", "pos": 5.0, "cTime": 1000.0}, 2, 990, 1000)
     assert mixed and not owned                                                        # 并进了用户的手动仓
-    cycle._claim_trigger_fill("SOL-USDT-SWAP", st, {"posSide": "long", "pos": 2.0, "cTime": 2000.0})
+    cycle._claim_trigger_fill("SOL-USDT-SWAP", st, {"posSide": "long", "pos": 2.0, "cTime": 2000.0}, 2, 1990, 2000)
     assert owned == [("SOL-USDT-SWAP", "long", 2000.0, "trigger", 2.0)]
 
 

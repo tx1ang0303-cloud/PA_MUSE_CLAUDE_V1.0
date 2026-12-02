@@ -60,4 +60,10 @@ PA_Agent/config/tv_symbol_aliases.json
 /auto_deploy.log
 # ── 2026-11-29 r2.6：规则引擎的运行文件 ──
 /rules_pending.json
+/rules_pending.trigger-intents.sqlite3*
+/rules_pending.market-intents.sqlite3*
 /rules_out/
+/range_state.json
+/range_state.json.lastgood
+/range_state.json.intents.sqlite3
+/range_state.json.intents.sqlite3-*

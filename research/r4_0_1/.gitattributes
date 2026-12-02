@@ -1,0 +1,5 @@
+*.py text eol=lf
+*.md text eol=lf
+*.gz -text -diff
+profit_review/instrument_ticks.json -text -diff
+profit_review/profile_portfolio/instrument_contracts.json text eol=lf

@@ -14,6 +14,7 @@ import pa_agent_bridge_live_soxl as bridge
 
 @pytest.fixture
 def rsb(monkeypatch, tmp_path):
+    monkeypatch.setenv("PA_RANGE_MODE", "fixed60")   # 本组回归验证既有固定窗口订单与对账路径
     for name, val in (("BASE", tmp_path), ("LOG", tmp_path / "auto_trade.log"),
                       ("TRADE_JOURNAL", tmp_path / "trade_journal.jsonl"),
                       ("RULES_PENDING_FILE", tmp_path / "rules_pending.json"),

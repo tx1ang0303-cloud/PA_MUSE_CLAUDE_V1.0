@@ -151,11 +151,13 @@ def test_cancel_failure_keeps_pending_for_retry(monkeypatch, sandbox):
     ({"A1"}, None, 70.3, 60, True, False, None),                         # 还在等触发
     ({"A1"}, None, 70.3, 121 * 60, False, True, "没有触发，作废"),          # 过期（币确认单 120 分钟）：撤
     ({"A1"}, None, 70.05, 60, False, True, "形态失效"),                    # 触发前先到止损位：撤
-    (set(), [{"posSide": "long", "pos": 1.0, "margin": 50}], 70.6, 60, False, False, "已触发成交"),
+    (set(), [{"posSide": "long", "pos": 1.0, "margin": 50, "cTime": 1030000}], 70.6, 60, False, False, "已触发成交"),
     (set(), [], 70.6, 60, False, False, "已不在交易所"),
     (None, None, 70.3, 121 * 60, True, False, None),                     # 查询失败：下一轮再看
 ])
-def test_process_trigger_mode(monkeypatch, sandbox, ids, pos, live, now_off, kept, cancel, text):
+def test_process_trigger_mode(monkeypatch, sandbox, verified_trigger, ids, pos, live, now_off, kept, cancel, text):
+    if ids == set():
+        verified_trigger("SOL-USDT-SWAP", "A1", "long", 1 if pos else 0, 1030000)
     monkeypatch.setattr(cycle, "place_rule_trigger", lambda sym, st, reserved=0.0: ("A1", 50.0))
     cycle.register_rule_setups([TRADE], now=1000.0)
     monkeypatch.setattr(cycle, "_pending_trigger_ids", lambda inst: ids)

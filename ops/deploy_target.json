@@ -1,1 +1,8 @@
-{"approved_by":"user","approved_message":"在3.28基础上去掉试仓，改为核心池，直接变为4.0，然后上传github","reason":"r4.0 基于 r3.28（用户 2026-12-02「在3.28基础上去掉试仓，改为核心池，直接变为4.0」）：① 试仓档关闭（brooks_rules.py TRIAL_ENABLED=True→False）——不够强的 H1/H2 不再小仓试，改为观望等确认；依据：回测试仓期望 -0.28R/信号（90d 15m），10d -0.67R；2026-12-02 早上 ZEC/NEAR 两单试仓 1 小时内双双止损 -9.17。已开的试仓单（ARB/ENA）不受影响，继续按原有止损/止盈/防护管理到平仓。② 动态筛选关闭、固定 8+8 核心池（股票 SOXL/TQQQ/NVDA/TSLA/PLTR/MSTR/COIN/QQQ；币 ETH/LINK/BTC/SOL/XRP/AVAX/DOGE/BNB）：refresh_universe 不再拉取，_apply_universe 只取核心 16 个为 active，之前筛进来的标的（缓存里有合约信息、可能还有仓）仍留在池子里 active=False，只防护、不开新仓；POOL_MAX_PER_MARKET 24→8。其余继承 r3.28（MAX_TRIGGERS=5、RANGE_LOOKBACK=60、r3.26/26.1 修复）。注意：r4.0 不是从 live 的 r3.25 回滚线接的，部署后 r3.26–r3.28 的改动会一起回来。回滚=回 r3.25（当前 live）或回 r3.28。CONFIG_VERSION→2026-12-02-r4.0。","set_at":"2026-12-02","set_by":"muse","tag":"v2026.12.02-r4.0"}
+{
+ "tag": "v2026.12.02-r4.0.1",
+ "set_at": "2026-12-02",
+ "set_by": "claude",
+ "approved_by": "user",
+ "approved_message": "上线4.0.1（默认组合）",
+ "reason": "r4.0.1 默认组合（用户「上线4.0.1」选默认组合、非 range_net_rr）：GPT 独立交付候选（分支 gpt/r4.0.1-candidate，基线 r4.0 42dd330，逐级 git 树 e99309c/6432c4c/5e3d657 与 GPT 双重重建、顶层 652-passed 候选树字节一致）。①结构箱体识别 PA_RANGE_MODE=structure（默认）：无限K结构箱替代 fixed60，区间识别回测 −4.31R→+0.39R（等权）。②订单恢复：持久化 client-order-id + 3 个 SQLite 意图台账（range_state.json.intents / rules_pending.trigger-intents / market-intents）+ 重启对账 + 撤单待终态确认再释放预留。③均衡档首次回撤入场 H1/L1 强弱改判（PA_FIRST_ENTRY_STRENGTH_MODE=legacy 回 r4.0）。④range_net_rr（只做区间、净赔率≥1）=opt-in env，默认关；研究在 research/r4_0_1/。CONFIG_VERSION 已 2026-12-02-r4.0.1。注意：GPT 账户级回放显示完整组合整体仍亏（−15.5%/9天）、仅 range-only(+3.5%)正但脆——本次默认组合是工程改进（更好区间识别+订单恢复）、策略不变，range-only 待前向数据再定。本机无 Python=未跑 CPython pytest/账户回放，按补丁 SHA256+逐级树哈希核验；main 重跑 Pyodide 测门（manifest 已加 sqlite3）不过即回滚。回滚=deploy_target 回 v2026.12.02-r4.0。"
+}

@@ -18,6 +18,7 @@ SOXL = "SOXL-USDT-SWAP"
 
 @pytest.fixture
 def rsb(monkeypatch, tmp_path):
+    monkeypatch.setenv("PA_RANGE_MODE", "fixed60")   # 本组回归验证既有固定窗口订单与对账路径
     for name, val in (("BASE", tmp_path), ("LOG", tmp_path / "auto_trade.log"),
                       ("TRADE_JOURNAL", tmp_path / "trade_journal.jsonl"),
                       ("RULES_PENDING_FILE", tmp_path / "rules_pending.json"),
@@ -68,7 +69,8 @@ def test_run_range_rules_for_crypto(monkeypatch, rsb):
     res = cycle.run_range_rules("crypto")
     assert res[0]["system"] == "crypto_range" and res[0]["market"] == "crypto"
     assert seen[0][seen[0].index("--out") + 1].endswith("crypto_range.json")
-    assert len([a for a in seen[0] if ":" in a]) == len(cycle.POOL_CRYPTO)
+    specs = seen[0][seen[0].index("--out") + 2:]
+    assert specs == [f"{item['symbol']}:{item['tick_sz']}" for item in cycle.POOL_CRYPTO]
     row = json.loads((rsb / "rules_shadow.jsonl").read_text(encoding="utf-8").splitlines()[0])
     assert row["system"] == "crypto_range" and row["market"] == "crypto" and "币区间系统" in _log(rsb)
 
@@ -241,7 +243,8 @@ def test_untagged_stop_on_a_system_position_is_not_manual(monkeypatch, rsb):
     assert cycle.manual_busy_insts(now=1000.0) == set()
 
 
-def test_busy_trigger_that_cannot_be_cancelled_is_still_resolved(monkeypatch, rsb):
+def test_busy_trigger_that_cannot_be_cancelled_is_still_resolved(monkeypatch, rsb, verified_trigger):
+    verified_trigger(ETH, "A1", "long", 1, 2000)
     monkeypatch.setattr(cycle, "MANUAL_BUSY", {ETH})
     cycle._save_pending({ETH: {"symbol": "ETH", "algo_id": "A1", "side": "long", "expires": 9e9, "created": 1.0}})
     monkeypatch.setattr(cycle, "_cancel_trigger", lambda inst, st, why: False)   # 撤不掉：已经触发成交了
