@@ -20,7 +20,7 @@ from pa_agent.util import trade_metrics as tm
 def test_r60_default_profile_is_macro_trend_3r_when_env_unset(monkeypatch):
     monkeypatch.delenv("PA_ENTRY_PROFILE", raising=False)
     assert brooks_rules.macro_trend_3r_profile_enabled()
-    assert cycle.CONFIG_VERSION == "2026-12-06-r6.0"
+    assert cycle.CONFIG_VERSION == "2026-12-06-r6.1"
 
 
 def test_macro_trend_3r_decide_emits_3r_trade_end_to_end(monkeypatch):

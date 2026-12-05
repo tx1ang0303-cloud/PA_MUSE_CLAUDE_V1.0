@@ -44,7 +44,7 @@ TIER2B_MAX_DIST = 0.005
 TIER2B_MODE = "shadow"
 ALLOW_HEDGE = False
 
-CONFIG_VERSION = "2026-12-06-r6.0"
+CONFIG_VERSION = "2026-12-06-r6.1"
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 
 # 兼容旧周期参数。规则实际使用的周期由 MARKET_RULES 决定。
@@ -3783,5 +3783,18 @@ def main():
     return 0
 
 
+def scheduled_main():
+    """五分钟任务入口。在交易锁外启动独立公共行情观察，交易周期不等结果。"""
+    try:
+        from ops.range_mtf_schedule import launch
+        launch()
+    except Exception as exc:
+        try:
+            print(f"区间行情观察启动失败（{type(exc).__name__}）", file=sys.stderr)
+        except Exception:
+            pass
+    return main()
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(scheduled_main())

@@ -67,3 +67,4 @@ PA_Agent/config/tv_symbol_aliases.json
 /range_state.json.lastgood
 /range_state.json.intents.sqlite3
 /range_state.json.intents.sqlite3-*
+/range_mtf_research/

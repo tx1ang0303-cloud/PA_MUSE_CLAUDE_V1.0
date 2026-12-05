@@ -67,7 +67,7 @@ def main(argv=None) -> int:
     import auto_trade_cycle as cycle
     if args.dry_shadow:
         return _preview(cycle)
-    return cycle.main()
+    return cycle.scheduled_main()
 
 
 if __name__ == "__main__":

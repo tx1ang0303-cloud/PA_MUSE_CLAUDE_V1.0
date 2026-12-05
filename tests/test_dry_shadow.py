@@ -68,8 +68,8 @@ class TestPreview(TestCase):
         self.assertEqual(result["error_count"], 1)
         self.assertEqual(result["markets"]["stocks"][0]["reason"], "no data")
 
-    def test_normal_cycle_unchanged(self):
-        self.cycle.main = Mock(return_value=3)
+    def test_normal_launcher_uses_scheduled_entrypoint(self):
+        self.cycle.scheduled_main = Mock(return_value=3)
         self.assertEqual(launcher.main([]), 3)
-        self.cycle.main.assert_called_once_with()
+        self.cycle.scheduled_main.assert_called_once_with()
         self.analyze.assert_not_called()
