@@ -1,46 +1,9 @@
 #!/usr/bin/env python3
-"""多标的自动交易单周期：防护检查 -> 熔断 -> 每标的 PA 分析 -> Tier 分流 -> 桥接执行。
+"""多标的自动交易调度。
 
-由调度每 5 分钟跑一次（VM 上没有 crontab）。下面是当前配置（改动历史看 git log）。版本号见 CONFIG_VERSION。
-  信号来源（SIGNAL_SOURCE，2026-11-29 r2.5 用户定“直接去掉 LLM”）：
-    "off"：不调用 LLM、不开新仓，只做防护（持仓的止盈止损、保本、时间止损、熔断照常）；
-    "llm"：原来的 PA + LLM 两阶段分析（下面 Tier 分流的说明都是这个模式的）；
-    "rules"（r2.6 起，用户定“不做影子模式，直接上线”）：Brooks 规则引擎（brooks_rules.py）给突破单形态，
-    周期每 5 分钟检查是否触发，触发后经同一套护栏市价执行，半仓起步（RULES_MARGIN_FACTOR）。
-    r2.7 起币和股票分开两套规则（MARKET_RULES）：币 1H 结构 + 15m 提前单；股票日线 520 定方向、
-    15m 入场、收盘前平仓不过夜。两套都按“均衡”档，总额度 300 共用。
-    r3.0 起股票另有区间系统（RANGE_*）：正股不交易的时段，在走出来的区间两头挂只做挂单的限价单，往复做；
-    r3.1 起币也跑区间系统（24 小时），和币的顺势系统按标的互斥（同一个币同一时间只走一套）。
-  规则引擎影子模式（RULES_SHADOW，2026-11-29 r2.6）：信号关闭时，PA 轮次照常选标、预筛，改跑
-    brooks_rules（按《交易二元决策树》串起现有程序的判断，不调用模型），本来会下的单记进
-    rules_shadow.jsonl，不下单。
-  交易模式（active_modes，2026-11-29 r2.2 用户选方案 A）：
-    stocks：美股常规时段（美东 09:30–16:00；休市日不做、提前收盘日到 13:00，见 US_MARKET_HOLIDAYS），股票/ETF 永续
-    crypto：全天 24 小时（CRYPTO_ALL_DAY=True）；r2.4 起每个 PA 轮次从币池按 15m 波动取前 3 个分析
-            （CRYPTO_ROTATE），防护的基础集合仍是 BTC/ETH/SOL
-    美股时段两个模式同时生效（r3.8 起最多 5 股票 + 5 币）；PA 周期统一 15m，只在每个 15 分钟块的前 5 分钟跑一次，
-    其余轮次只做防护
-    跑 PA 前预筛：连续亏损暂停的、15m ATR 低于 PA_SKIP_ATR_PCT 的跳过（省 token）；
-    PA 并行跑，每批最多 MAX_PARALLEL_PA 个，避免长时间占锁耽误防护
-  选标：股票池 SOXL/TQQQ/NVDA/TSLA/PLTR/MSTR/COIN/QQQ（r3.8 起加上按交易所成交额挑的候选，见 universe.py），
-    按 24h 振幅取前 MAX_SLOTS 个，同一相关组（CORRELATION_GROUPS）先只取 1 个、不够再补；每个美股交易日开盘后首轮重排，整个时段内不换
-    （r2.3 起按美东日期缓存；原来按北京日期，北京 0 点正好在美股盘中，会盘中换票），selection.json 缓存。
-    落选但有持仓/挂单/算法单的池内标的，防护照常管。
-  Tier 分流（信心为 PA 统一标尺，最高 80，强信号 60–80）：
-    Tier 1：outcome=trade 且信心 >= MIN_CONFIDENCE，全仓限价；逆 1H 趋势否决；反向持仓先市价平掉再开
-    Tier 2a：TIER2_MIN_CONFIDENCE <= 信心 < MIN_CONFIDENCE，下一周期预期与主方向不反向 + 趋势过滤，半仓
-    Tier 2b：仅当模型 outcome=wait 时，按下一周期预期 + 支撑阻力合成限价单，半仓；
-             TIER2B_MODE="shadow" 时只记录（tier2b_shadow.jsonl），不下单
-  对冲：ALLOW_HEDGE=False 时，已有反向仓位的 Tier 2a/2b 信号直接跳过，不开对冲仓
-  执行：限价单等回踩（市价单曾因成交价偏离计划价毁掉盈亏比而撤回）；
-    桥接下单前核对实时价偏离 <= 2%，主单未成交不挂 OCO；杠杆由桥接 dynamic_leverage 按止损距离、
-    信心与本脚本的趋势×波动倍数决定
-  风控：r3.7 起规则单 / 区间单按风险定仓（RISK_PER_TRADE_PCT，单笔 MAX_TRADE_MARGIN），总额度 MAX_TOTAL_MARGIN；
-    入场到止损 < MIN_RISK_PCT 不做；2 小时内 2 次亏损平仓暂停该标的；每日熔断阈值见 trade_guard
-  防护（每轮先跑，见 trade_guard）：撤过期/偏离挂单、保护单对账、保本、时间止损、裸仓补保护单
-  记录：每次调用桥接下单写 trade_journal.jsonl（带 CONFIG_VERSION 与 Tier；r2.3 起带 epoch，
-    便于和 OKX 平仓记录按时间对上），供按版本、按 Tier 统计盈亏；进入 PA 的标的在日志里记 15m 波动
-本脚本不打印、不保存任何 API Key / Secret / Passphrase。
+每轮先处理存量订单和仓位防护，再检查熔断。新单来源只支持 rules 和 off。
+rules 使用规则引擎，off 只保留防护与按配置进行的影子分析。
+未识别的来源在防护结束后停止。原模型调度可在历史版本中查看。
 """
 import json
 import math
@@ -51,96 +14,50 @@ import subprocess
 import sys
 import time
 from datetime import datetime, time as dtime, timedelta, timezone
-from types import SimpleNamespace
 from pathlib import Path
 import brooks_rules
 
 BASE = Path(os.environ.get("PA_BASE_DIR") or "/home/hatch/workspace/okx-demo-setup")
 VENV_PY = Path(sys.executable) if os.environ.get("PA_BASE_DIR") else (BASE / ".venv-pa" / "bin" / "python")
 LOG = BASE / "auto_trade.log"
-RISK_PER_TRADE_PCT = 0.04   # r3.10 A 档（用户 2026-11-30“靠到我的量级大概要怎么调整，收益快，风险可控”“那就按A来先，师傅可以稍微再放大一些？4%？”）：1% → 4%
-#   （r3.7 用户“总仓位不变的情况下，你可以动态调整每个标的的购买量，不再限制”，选 1%；r3.9“适当放大”1.5% 没单独上线）
-#   确认单每单打到结构止损（含成本）最多亏总额度的 4%（20 USDT）；提前 / 15m / 区间 / 休市股票按档位系数折半（10），
-#   试仓四分之一（5），周线参考再减
-MAX_DAY_RISK_USDT = 90.0    # r3.10：当天已亏的 + 所有在做的单打到止损会亏的，合计不超过它（= 每日熔断线
-                            #   trade_guard.DAILY_LOSS_LIMIT）；超了新单缩小，剩得太少就不做
-MAX_TRADE_MARGIN = 200.0    # r3.7：单笔保证金上限（防极窄止损算出过大的仓位）；每标的 150、每单固定 100/50 不再限制
-RISK_REF_FACTOR = 0.5       # r3.7：档位系数 0.5（确认单）对应 RISK_PER_TRADE_PCT，其他档位按系数比例折算（审查修正：不跟着
-                            #   RULES_MARGIN_FACTOR 变）
-RISK_MIN_MARGIN = 5.0       # r3.7：额度只剩一点时，剩余可用的保证金低于它（也低于这单本来要的）就不做
-MAX_TOTAL_MARGIN = 500.0  # r3.3（用户 2026-11-30“我总共给你500的额度”，选“交易总额度 500 USDT”，单笔大小不变）：300→500；用户的手动仓不占这个额度（原 2026-11-29 定 200→300）
-# r3.13（用户 2026-11-30“如果有盈利，是否盈利部分可以加到总额度里”，选“盈加亏减、封顶 1000”）：动态总额度 =
-# clamp(基础 MAX_TOTAL_MARGIN + 累计已实现系统单净盈亏, QUOTA_FLOOR, QUOTA_CAP)——赚了往上、亏了往下（回撤自动降风险）。
-# 每单 4% 和每日上限都按动态额度比例走（每日上限比例 = MAX_DAY_RISK_USDT / MAX_TOTAL_MARGIN = 0.18）。封顶 1000，
-# 再大要用户往账户转钱（沿用 B 档约定）。实际额度 / 每日上限走访问器 total_margin() / day_risk_limit()（下面 refresh_quota
-# 每轮更新 _DYN_*）；基础常量 MAX_TOTAL_MARGIN / MAX_DAY_RISK_USDT 保持锁定值不变。只算已平仓系统单、不含手动仓 / 浮盈。
-QUOTA_FLOOR = 250.0   # 动态额度地板：回撤后最低做到这个额度
-QUOTA_CAP = 1000.0    # 动态额度封顶
-QUOTA_EXCESS_RISK_RATIO = 0.10  # r3.16（用户 2026-12-01“标准收紧”）：额度超过基础 500 的部分，每日风险上限只按 0.10 增长（不再按 0.18 等比），封顶 1000 处日上限 ≈140（14%）而非 180（18%）；回撤（额度<500）仍按 0.18 等比降
+# 历史档位使用这些风险参数。宏观策略的 1% / 3% 由 risk_usdt_for 和 day_risk_limit 决定。
+RISK_PER_TRADE_PCT = 0.04
+MAX_DAY_RISK_USDT = 90.0
+MAX_TRADE_MARGIN = 200.0
+RISK_REF_FACTOR = 0.5
+RISK_MIN_MARGIN = 5.0
+# 基础额度叠加系统累计已实现盈亏，按上下限截断。手动单不计入。
+MAX_TOTAL_MARGIN = 500.0
+QUOTA_FLOOR = 250.0
+QUOTA_CAP = 1000.0
+QUOTA_EXCESS_RISK_RATIO = 0.10
 _DYN_TOTAL_MARGIN = MAX_TOTAL_MARGIN   # refresh_quota 每轮更新；没刷新过就是基础额度
 _DYN_DAY_RISK = MAX_DAY_RISK_USDT
-# 2026-11-29 审查：PA 信心改为统一标尺（最高 80，四项核心条件全满足的强信号 60–80）。
-# 旧标尺被提示词锚在 25–59，所以 11-28 10:11 从 60 降到 50；新标尺下 50–59 是「合格但有瑕疵」，
-# 全仓只给 >=60 的强信号。这不是回退到 11-28 之前的设置，而是标尺变了。
+# 桥接仍按档位核对信心和止损距离。
 MIN_CONFIDENCE = 60
-# Tier 2 预期单（用户 2026-11-28 10:33 批准 Tier 2a + 2b，半仓）：
-# 概率永远到不了 100%（下一周期最高形态概率从没超过 40%），所以不等确定，
-# 按期望值 + 仓位做：Tier 2 一律半仓，单笔风险不变，熔断兜底。
-TIER2_MIN_CONFIDENCE = 50  # 2026-11-29 审查：Tier 2a 为 50–59 分的计划（原 40；新标尺下 40–49 是弱信号，不做）
-TIER2_MARGIN_FACTOR = 0.5   # Tier 2 一律半仓
-TIER2B_SYNTH_CONFIDENCE = 50  # Tier 2b 合成计划的标注信心；须 >= TIER2_MIN_CONFIDENCE，否则会被桥接的最低信心校验拦掉（原 45）
-# Tier 2b 位置带分标的（用户 2026-11-28 11:34 定）：现价离支撑/阻力不能超过该值，中间位置不追。
-# 甜品档位来自 300 根 15m 的 60 分钟成交概率：币 0.3%（~50%）、股票/ETF 0.75%（~60%）。
-TIER2B_MAX_DIST = 0.005  # 用户 2026-11-28 11:49 全放宽：放回统一 0.5%
-# （11:34 曾分标的币 0.3% / 股票 0.75%，11:49 用户定全放宽回 0.5%）
-# 最小风险下限：入场到止损的距离低于该比例的计划不做。适用于 Tier 1/2a（PA 计划）和 Tier 2b（构造计划）。
-# 2026-11-28 13:40 定为 0.15%（实测 XRP Tier 2b 风险 0.03%、LINK 0.17% 的单，打到 TP1 也是亏的）。
-# 2026-11-29 审查提到 0.3%：往返成本约 0.07–0.1%，止损 0.15% 时成本占 R 的 47–67%，
-# TP1=2R 时扣费后要 49–56% 胜率才保本；0.3% 时成本约占 0.23–0.33R。
-# 提示词（decision_stance / prompt_assembler）写的「≥ 入场价的 0.3%」须与这里一致（tests/ 有测试检查）。
+TIER2_MIN_CONFIDENCE = 50
 MIN_RISK_PCT = 0.003
+# 保留历史脚本与参数锁定检查依赖的名称。调度器不再合成 Tier 2b 或开对冲仓。
+TIER2_MARGIN_FACTOR = 0.5
+TIER2B_SYNTH_CONFIDENCE = 50
+TIER2B_MAX_DIST = 0.005
+TIER2B_MODE = "shadow"
+ALLOW_HEDGE = False
 
-# 2026-11-29 审查新增的开关与记录：
-ALLOW_HEDGE = False  # False：已有反向仓位时 Tier 2a/2b 不开对冲仓，直接跳过（Tier 1 仍是先平反向仓再开）
-TIER2B_MODE = "shadow"  # "shadow" 只记录本来会下的单、不下单；回放验证期望为正后再改 "live"
-# r5.0.3：修复 brooks_rules.decide 在 macro_trend_3r 下被 trade_metrics 2R 上限拦截（0 信号 bug），并保留美股时段 stocks 独立运行。
-CONFIG_VERSION = "2026-12-05-r5.0.3"  # 每次改参数或逻辑都更新（r4.0：试仓档关闭（TRIAL_ENABLED=False）+ 动态筛选关闭、固定 8+8 核心池（用户 2026-12-02“在 3.28 基础上去掉试仓，改为核心池，直接变为 4.0”）；其余继承 r3.28（MAX_TRIGGERS=5、RANGE_LOOKBACK=60、r3.26/26.1 修复）。r3.28：趋势 MAX_TRIGGERS 3→5(用户「做好3.28」)——回撤里已触发几次判"趋势可能转弱"停手的上限 3→5。趋势闸回测 审查/trend_gate_sweep.py：币-顺势 总R +2.65→+46.7、胜率 36%→44%、信号更多(强趋势磨升时第4/5次回撤触发反而更好、SOXL 类错过的就是这段)；留 5 不设不限、保趋势衰竭/瀑布安全阀；仅改此一条，闸4 量比小正(币0.7)、闸6 RR 不清晰、闸1/2/3(不在回撤/K1定义/已触发)代码级待后续。r3.27：区间 RANGE_LOOKBACK 100→60(用户「改成 60 先」)——回测 审查/range_lookback_sweep.py 显示 60 与 100 合格区间数≈持平(748 vs 769)、期望在噪声内(48 反更差=非单调)，降更短(48/36)合格数反降+更多被最小止损门砍；碰沿次数 RANGE_MIN_TOUCHES=2 与前后三分之一结构闸不动；同步解锁 test_safety_bounds 的 LOCKED_R30_ENGINE。r3.26.1：GPT 复核 r3.26 发现 3 条修不彻底(只改单元/本地路径、漏并行生产路径)，本版全补完——#2 撤单先查状态、状态未知/仍live 都不释放预留(原先读成交量后再查状态、第二次查询失败会误释放)；#3 回踩单只走每轮检查、不挂交易所条件单(交易所条件单在回踩价就触发、绕过突破确认)；#4 runner 端到端穿进 detail/state(原 detail 无 runner→尾仓是空操作)+attach_missing_oco/reconcile 按「持仓−固定尾仓」定量(原对账把尾仓当差额重分成满仓、r3.18 从没真生效)，尾仓按原始开仓张数固定。r3.26：GPT 执行层审查修复 5 项——①杠杆命令硬失败也停不下主单、②撤单补"待终态确认"再释放预留、③回踩单先确认突破再等回踩入场、④runner 单给末段留尾仓(r3.18 才真生效)、⑤r3.25 抢占门槛改"挂得久为主+期望护栏+埋点"(原 0.30R 数学不可达=死功能)；r3.25：额度抢占/撤旧换新——更优的新区间信号被"额度不够"挡住时，撤掉别的标的上期望更低、挂够久、记录了期望的旧区间单腾额度，三重保守闸，只动区间挂单；r3.24.2：只读工具改动、交易逻辑不变——export_history 加 --insts CLI，可拉动态筛进来的山寨 ZEC/ENA/UNI 等历史供"高波动→只做区间"选标调整回测验证；r3.24.1：P0-1 回测收敛去质量闸留量闸 + export_data 上传带 sha 修 422；r3.24：对抗式深度审计修复 9 项）
+CONFIG_VERSION = "2026-12-06-r6.0"
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
-TIER2B_SHADOW_LOG = BASE / "tier2b_shadow.jsonl"  # Tier 2b 影子单记录
 
-TIMEFRAME_STOCKS = "15m"  # 股票/ETF PA 周期
-# 2026-11-29 r2.2（用户选方案 A）：币也改为 15m。r2 上线后被否的单，5m 结构止损只有入场价的
-# 0.05%–0.16%，往返成本是风险的 0.6–2.2 倍；15m 结构更宽，更容易满足 0.3% 最小止损，调用次数也降到 1/3。
+# 兼容旧周期参数。规则实际使用的周期由 MARKET_RULES 决定。
+TIMEFRAME_STOCKS = "15m"
 TIMEFRAME_CRYPTO = "15m"
-# 2026-11-29 r2.2：币全天 24 小时运行（股票仍只在美股时段）。改回 False 即恢复“周末晚间才做币”。
 CRYPTO_ALL_DAY = True
-# 省 token 的预筛：15m ATR 占价格低于该比例时跳过这一轮 PA（不调用模型）。
-# 结构止损通常是 1–2 个 ATR，ATR 低于 0.15% 时几乎不可能满足 0.3% 的最小止损，调用了也是被否。
 PA_SKIP_ATR_PCT = 0.0015
-# 并行跑 PA：美股时段股票和币同时分析最多 6 个标的，顺序跑要 6 分钟以上，期间周期一直占着锁，
-# 后面每 5 分钟的防护（给刚成交的仓位补保护单、移保本）会被跳过。每批最多 3 个子进程。
-MAX_PARALLEL_PA = 3
-PA_TIMEOUT_SEC = 300
-# 2026-11-29 r2.4（用户批准「1和2都修改」）：币按 15m 波动轮换。每个 PA 轮次从币池 POOL_CRYPTO 里
-# 按 15m 波动从大到小，依次过预筛（连亏暂停、波动低于 PA_SKIP_ATR_PCT 的不要），取前 CRYPTO_SLOTS 个分析。
-# 原来固定 BTC/ETH/SOL，其中一个波动太小就白占名额（周末 BTC 15m 波动 0.14% 每轮被跳过）。
-# 每轮最多 3 个币，token 上限不变（原来被跳过的名额现在会被顶上，平均会略多）。
-# 防护的基础集合仍是 BTC/ETH/SOL；轮换到的其他币有挂单/持仓时，防护照常管（live_pool_insts）。
-CRYPTO_ROTATE = True
-CRYPTO_SLOTS = 5   # r3.8（用户 2026-11-30“现在不再消耗token的情况下，币和票都可以放到5个吧，加大资金利用率”“标的的候选池也应该大一些”“你自行审查优化，按最优版本调整”“调整完之后直接上线”）
-# 信号来源（2026-11-29 r2.5，用户定“直接去掉 LLM，你来优化 PA 的策略”）：
-# 回放显示 LLM 的方向判断 ≈ EMA20 趋势、信心分与结果无关、胜率高估约 6 个百分点，
-# 每天却要几千万 token。"off" = 不调用 LLM、不开新仓，只做防护；规则策略回测通过、
-# 影子验证一致后再加 "rules"。改回 "llm" 即恢复原来的 LLM 下单（需用户批准，测试里锁着）。
-SIGNAL_SOURCE = "rules"  # 2026-11-29 r2.6 用户定“不做影子模式，直接上线”
-# 规则引擎影子模式（2026-11-29 r2.6，用户定“直接根据现有系统写策略”）：信号关闭时每个 PA 轮次
-# 跑 brooks_rules（不调用模型、不花 token），把本来会下的单记进 rules_shadow.jsonl，不下单。
-RULES_SHADOW = True     # "off" 时只记录；"rules" 时同样把每轮结论记进 rules_shadow.jsonl（供分析）
+CRYPTO_ROTATE = True   # 仅旧规则档按波动轮换，宏观档使用固定池。
+CRYPTO_SLOTS = 5
+SIGNAL_SOURCE = "rules"  # 只有 rules 能登记入场。其他值仅管理存量。
+RULES_SHADOW = True       # off 时按配置只记录信号。
 RULES_SHADOW_LOG = BASE / "rules_shadow.jsonl"
 RULES_TIMEOUT_SEC = 240
-# 规则单上线（r2.6）：突破单 = 价格突破 K1 高点 + 1 跳（做空：跌破 K1 低点 − 1 跳）才进场。
-# 交易所的条件触发单还没接入，由周期每 5 分钟检查：已触发、且离入场价不超过 RULES_MAX_CHASE_R 倍风险，
-# 就按市价进场（桥接 --force-market，止损/止盈按规则价位挂）；超过有效期没触发、或先打到止损位 → 作废。
 RULES_MARGIN_FACTOR = 0.5     # 确认单（r3.7 起按风险定仓：系数 RISK_REF_FACTOR 对应 RISK_PER_TRADE_PCT，其他档按系数比例）
 RULES_EARLY_MARGIN_FACTOR = 0.25   # 提前单（r2.7）：确认单的一半
 RULES_FAST_MARGIN_FACTOR = 0.25    # 币 15m 独立单（r2.8）：止损窄、手续费占比高，仓位同提前单
@@ -148,7 +65,6 @@ RULES_TRIAL_MARGIN_FACTOR = 0.125  # r3.5 试仓（用户 2026-11-30“有允许
 RULES_TRIGGER_MINUTES = 30    # 15m 信号棒（币的提前单、股票的确认单）的有效期：两根 15m K 线
 RULES_MAX_CHASE_R = 0.3       # 触发后价格已超出入场价 0.3 倍风险就不追
 RULES_PENDING_FILE = BASE / "rules_pending.json"
-RULE_TIER = "规则"
 # r2.9（用户 2026-11-30 测试确认 CLI 支持）：规则突破单直接挂交易所条件触发单——价格到入场价才按市价成交，
 # 同时附带止损（成交那一刻止损就在），止盈在成交后由防护按计划挂限价单。挂不上（护栏没过或下单失败）
 # 时退回原来的“每轮检查、触发后市价执行”。改回 False 即全部走每轮检查。
@@ -244,14 +160,7 @@ STOCK_OPEN_BUFFER_MIN = 15             # r3.4（用户 2026-11-30“还要考虑
 STOCK_FLAT_BEFORE_CLOSE_MIN = 15       # 收盘前 15 分钟起平掉当天开的股票仓
 STOCK_FLAT_RETRY_AFTER_CLOSE_MIN = 30  # 收盘后 30 分钟内继续重试（平仓失败时）
 
-# 动态选标的（用户 2026-11-28 11:12 批准现在做；15:54 用户定只做股票/ETF 合约，不再考虑币，
-# 选标只取股票组振幅前 2，共 2 个标的；为把 token 从约 ¥31/天降到约 ¥5/天）：
-# 池子分股票组 / 币组，固定，每周复核一次。每天按 24h 振幅在股票组内排，取前 2。
-# 币组只留防护/熔断口径：已有币持仓/挂单继续防护到平仓，不再入选开新仓。
-# 每个名额额度 75，总额 200，每单多 40 / 空 20（对冲 60 ≤ 75 还能开）。
-# r3.7 起：每标的上限取消，规则单 / 区间单按风险定仓位（RISK_PER_TRADE_PCT、MAX_TRADE_MARGIN），总额度 MAX_TOTAL_MARGIN 不变；
-# 下面的 long_margin / short_margin 只给旧的模型信号路径（SIGNAL_SOURCE = "llm"，现已不用）和兜底用。
-# 选上才开新仓；落选但有持仓/挂单的标的，防护（撤过期单、保护单对账、裸仓补保护）照常管。
+# 固定核心池。落选标的若有仓位或挂单，仍纳入防护。
 POOL_STOCKS = [
     {"symbol": "SOXL", "inst": "SOXL-USDT-SWAP",
      "long_margin": 100.0, "short_margin": 50.0,
@@ -359,8 +268,17 @@ def _active(pool):
     return [s for s in pool if s.get("active", True)]
 
 
+def crypto_entries_enabled():
+    """币种入场默认暂停。只有明确开启才登记新单，持仓保护独立运行。"""
+    return os.environ.get("PA_CRYPTO_ENABLED", "").strip().lower() in ("true", "1", "yes", "on")
+
+
 def _entry_block_reason(inst, tier=None, *, range_entry=False):
     """当前配置是否仍允许这张入场单。旧计划和新的规则判定共用此检查。"""
+    if SIGNAL_SOURCE != "rules":
+        return "规则入场已暂停"
+    if not crypto_entries_enabled() and _range_market(inst) == "crypto":
+        return "PA_CRYPTO_ENABLED 已暂停币种入场"
     if not range_entry and brooks_rules.range_net_rr_profile_enabled():
         return "净赔率区间模式仅允许区间入场"
     if range_entry and brooks_rules.macro_trend_3r_profile_enabled():
@@ -417,7 +335,7 @@ def log(msg):
 
 
 def _append_jsonl(path, row):
-    """追加一行 JSON 记录（执行意图 / Tier 2b 影子单）。写失败只记日志，不影响交易流程。"""
+    """追加一行 JSON 记录（执行意图或规则判定）。写失败只记日志，不影响交易流程。"""
     try:
         with open(path, "a", encoding="utf-8") as f:
             f.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
@@ -618,12 +536,12 @@ def in_weekend_evening(now_utc=None):
 def active_modes(now_utc=None):
     """本轮要跑的交易模式（2026-11-29 r2.2，用户选方案 A）：
     'stocks'：美股常规时段（股票/ETF 永续，盘后流动性薄、开盘跳空，不全天做）；
-    'crypto'：CRYPTO_ALL_DAY=True 时全天 24 小时，否则沿用周末晚间时段。
+    'crypto'：仅币入场开启时生效，CRYPTO_ALL_DAY=True 时全天，否则沿用周末晚间时段。
     两个模式可以同时生效（美股时段里股票和币一起跑）；空列表表示只做防护。"""
     modes = []
     if in_us_session(now_utc):
         modes.append("stocks")
-    if CRYPTO_ALL_DAY or in_weekend_evening(now_utc):
+    if crypto_entries_enabled() and (CRYPTO_ALL_DAY or in_weekend_evening(now_utc)):
         modes.append("crypto")
     return modes
 
@@ -689,51 +607,9 @@ def pick_uncorrelated(ranked, n):
 
 
 def refresh_universe(now=None):
-    """r3.8：每 UNIVERSE_REFRESH_HOURS 小时从交易所拉一次合约列表和 24 小时行情（两次查询，公开数据），重挑候选池
-    （universe.build），存 INSTRUMENTS_FILE 并用到标的池。拉不到或数据不对就沿用上次的（UNIVERSE_RETRY_MIN 分钟后再试）。
-    返回这次有没有刷新。
-    r4.0（用户 2026-12-02“改为核心池”）：动态筛选已关闭，本函数不再拉取、不再重挑，直接返回 False。"""
+    """保持当前核心池，供原调用方检查是否刷新。"""
     log("[候选池] r4.0：动态筛选已关闭，固定 8+8 核心池，不刷新")
     return False
-    import universe
-    now = time.time() if now is None else now
-    old = universe.load(INSTRUMENTS_FILE)
-    if old.get("ts_ms") and now * 1000 - float(old["ts_ms"]) < UNIVERSE_REFRESH_HOURS * 3600_000:
-        return False
-    if old.get("try_ms") and now * 1000 - float(old["try_ms"]) < UNIVERSE_RETRY_MIN * 60_000:
-        return False
-
-    def _rows(d):
-        return d if isinstance(d, list) else ((d.get("data") or []) if isinstance(d, dict) else [])
-
-    rows = _rows(okx_json("market", "instruments", "--instType", "SWAP"))
-    ticks = _rows(okx_json("market", "tickers", "SWAP"))
-    core = {"stocks": [s["symbol"] for s in _CORE_STOCKS], "crypto": [s["symbol"] for s in _CORE_CRYPTO]}
-    new, why = universe.build(rows, ticks, core, {"stocks": EXTRA_STOCKS, "crypto": EXTRA_CRYPTO},
-                              UNIVERSE_PARAMS, now * 1000, old)
-    if new is None:
-        log(f"[候选池] {why}")
-        try:
-            universe.save(INSTRUMENTS_FILE, dict(old, try_ms=now * 1000))
-        except Exception as e:
-            log(f"[候选池] 写缓存失败：{e}")
-        return False
-    for s in _CORE_STOCKS + _CORE_CRYPTO:   # 核心池写死的合约信息和交易所的不一样：以交易所为准，记一笔
-        m = new["meta"].get(s["inst"]) or {}
-        diff = [f"{k} {s[k]} → {m[k]}" for k in ("ct_val", "lot_sz", "tick_sz")
-                if m.get(k) and abs(float(m[k]) - float(s[k])) > 1e-12]
-        if diff:
-            log(f"[候选池] {s['symbol']} 交易所的合约信息和写死的不一样（以交易所为准）：{'，'.join(diff)}")
-    universe.save(INSTRUMENTS_FILE, new)
-    _apply_universe(new)
-    for market, name in (("stocks", "股票"), ("crypto", "币")):
-        act = new["active"][market]
-        added = [x for x in act if x not in core[market]]
-        log(f"[候选池] {name}能开新仓 {len(act)} 个；核心池之外按成交额加了：{added or '无'}")
-    skipped = [f"{k}（{v}）" for k, v in new["why"].items()]
-    if skipped:
-        log("[候选池] 没挑上：" + "；".join(skipped[:40]))
-    return True
 
 
 def get_selection(mode="stocks"):
@@ -879,78 +755,6 @@ def usdt_avail():
     return 0.0
 
 
-def bridge_check(dec_path, inst, sym, min_conf, long_margin, short_margin,
-                 force_market=False):
-    """桥接 dry-run 校验（outcome/信心/价格缺失都在这里拦），只校验不下单。
-    force_market 时 dry-run 也走市价路径（打印市价单命令），与实盘一致。"""
-    cmd = [sys.executable, "pa_agent_bridge_live_soxl.py", "--decision", str(dec_path),
-           "--inst-id", inst, "--symbol", sym["symbol"],
-           "--ct-val", str(sym["ct_val"]), "--lot-sz", str(sym["lot_sz"]),
-           "--tick-sz", str(sym["tick_sz"]),
-           "--min-confidence", str(min_conf),
-           "--long-margin", str(long_margin),
-           "--short-margin", str(short_margin)]
-    if force_market:
-        cmd.append("--force-market")
-    r = run(cmd)
-    return "校验通过" in r.stdout
-
-
-def plan_risk_ok(dec, inst):
-    """最小风险下限：PA 计划入场到止损低于 MIN_RISK_PCT 不做（2026-11-29 起为 0.3%），
-    止盈连手续费都盖不住。缺失价格由桥接校验拦，这里不抢。"""
-    try:
-        entry = float(dec.get("entry_price"))
-        sl = float(dec.get("stop_loss_price"))
-    except (TypeError, ValueError):
-        return True
-    if not entry:
-        return True
-    if abs(entry - sl) / entry < MIN_RISK_PCT:
-        log(f"[{inst}] 计划风险 {abs(entry - sl) / entry:.2%} 低于下限 "
-            f"{MIN_RISK_PCT:.2%}，止盈连手续费都盖不住，不做。")
-        return False
-    return True
-
-
-def load_latest_record(sym):
-    """读本标的最新一轮 PA record（阶段一诊断 + 下一周期预期）。
-    找不到或超过 10 分钟就返回 None（不用过期数据做预期单）。"""
-    rec_dir = BASE / f"headless_out_{sym['symbol'].lower()}_live" / "records" / "pending"
-    try:
-        files = [p for p in rec_dir.glob("*.json") if p.is_file()]
-        if not files:
-            return None
-        latest = max(files, key=lambda p: p.stat().st_mtime)
-        if time.time() - latest.stat().st_mtime > 600:
-            return None
-        d = json.loads(latest.read_text(encoding="utf-8"))
-        return d.get("stage1_diagnosis") or {}, d.get("stage2_decision") or {}
-    except Exception:
-        return None
-
-
-def _primary_direction(stage1):
-    tc = (stage1 or {}).get("trend_context") or {}
-    return str(tc.get("primary_direction") or (stage1 or {}).get("direction") or "").lower()
-
-
-def expectation_agrees(stage1, s2dec, is_long):
-    """Tier 2 的“不反着开”检查：下一周期方向与主方向都不反对计划。
-    （2026-11-28 16:52 用户定：中性放行，只拦反向——中性不是反对，原来的
-    “必须同向”比“别反着开”收得太紧，16:39 的 MSTR 做空就被中性预期拦住了。）"""
-    ncp = (s2dec or {}).get("next_cycle_prediction") or {}
-    ncp_dir = str(ncp.get("direction") or "").lower()
-    want = "bullish" if is_long else "bearish"
-    opp = "bearish" if is_long else "bullish"
-    if ncp_dir == opp:
-        return False, f"下一周期预期方向 {ncp_dir} 与计划方向反向"
-    primary = _primary_direction(stage1)
-    if primary not in (want, "neutral", ""):
-        return False, f"主方向 {primary} 与计划方向反向"
-    return True, f"预期不反对（下一周期 {ncp_dir or '未知'}，主方向 {primary or '未知'}）"
-
-
 _TREND_CACHE = {}  # inst -> (time.time(), ('up'/'down'/None, 偏离比例|None))，15 分钟内复用
 
 TREND_VETO_DIST = 0.005  # 趋势过滤只拦强逆势：逆势且现价离 1H 均线 >0.5% 才否决
@@ -1058,39 +862,6 @@ def lev_multiplier(is_long, trend_dist, atr_pct_v, stop_dist):
     return tf * vf
 
 
-def next_bar_agrees(nbp, is_long):
-    """Tier 2 的下根 K 线确认（用户 2026-11-28 20:27 定“用上”）：
-    下根 K 线方向与计划反向才拦，中性/不可预测/取不到都放行——
-    只拦反向，不抬门槛（同 16:52 预期检查的逻辑）。
-    只用于 Tier 2a/2b（信心较低的预期单）；Tier 1 信心已够高，不再加这一道。"""
-    if not isinstance(nbp, dict):
-        return True, "无下根 K 线预期，放行"
-    if nbp.get("unpredictable"):
-        return True, "下根 K 线不可预测，放行"
-    d = str(nbp.get("direction") or "").lower()
-    if d in ("", "neutral"):
-        return True, f"下根 K 线 {d or '未知'}，不反对"
-    want = "bullish" if is_long else "bearish"
-    opp = "bearish" if is_long else "bullish"
-    if d == opp:
-        probs = nbp.get("probabilities") or {}
-        return False, f"下根 K 线预期 {d}（概率 {probs.get(opp, '?')}%）与计划方向反向"
-    return True, f"下根 K 线 {d}，与方向一致"
-
-
-def _is_hedge_order(inst, is_long):
-    """判断这单是否会是市价对冲单（已有反向仓位）。
-    用户 2026-11-28 21:08 定：限价单豁免下根 K 线否决，只拦市价单——
-    限价单等的就是回踩，下一根逆着走正是成交机制；市价单立刻进场，逆势才是坏信号。
-    查不到仓位时返回 True（保守：按市价算，下根 K 线否决照常拦；反正
-    guards_and_execute 查不到仓位也会跳过本轮，不影响）。"""
-    opp = "short" if is_long else "long"
-    pos = positions(inst)
-    if pos is None:
-        return True
-    return any(p["posSide"] == opp and p["pos"] > 0 for p in pos)
-
-
 def round_tick(px, tick, up):
     """按 tick 取整（浮点误差用 1e-9 兜住），再按 tick 的小数位修掉二进制噪声，
     否则 0.1 tick 会算出 59689.200000000004 这种 OKX 不认的价格。"""
@@ -1103,98 +874,6 @@ def round_tick(px, tick, up):
     return round(v, decimals)
 
 
-def _parse_level(x):
-    """支撑/阻力位解析：PA 有时会给区间串如 '59689.2-59545.8'，取近端（第一个数）；
-    实在解析不了的跳过该档。"""
-    try:
-        return float(x)
-    except (TypeError, ValueError):
-        try:
-            return float(str(x).split("-")[0])
-        except (TypeError, ValueError, IndexError):
-            return None
-
-
-def build_tier2b_plan(sym, stage1, s2dec, live_px):
-    """无计划时按预期 + 阶段一支撑阻力构造限价单。
-    返回 (decision_dict, ok_reason) 或 (None, skip_reason)。"""
-    ncp = (s2dec or {}).get("next_cycle_prediction") or {}
-    ncp_dir = str(ncp.get("direction") or "").lower()
-    if ncp_dir not in ("bullish", "bearish"):
-        return None, f"下一周期预期方向 {ncp_dir or '缺失'} 为中性，不做预期单"
-    is_long = ncp_dir == "bullish"
-    primary = _primary_direction(stage1)
-    if primary not in (ncp_dir, "neutral", ""):
-        return None, f"主方向 {primary} 与预期 {ncp_dir} 反向，不做"
-    if not live_px:
-        return None, "拿不到实时价"
-    # 位置带统一 0.5%（用户 2026-11-28 11:49 全放宽，从分标的放回 0.5%）
-    max_dist = TIER2B_MAX_DIST
-    tick = sym["tick_sz"]
-    try:
-        raw = stage1.get("support_levels") if is_long else stage1.get("resistance_levels")
-        levels = sorted({v for v in (_parse_level(x) for x in (raw or [])) if v is not None},
-                        reverse=is_long)
-    except (TypeError, ValueError):
-        return None, "支撑/阻力位解析失败"
-    if not levels:
-        return None, "无支撑/阻力位"
-    if is_long:
-        below = [x for x in levels if x <= live_px]
-        if not below:
-            return None, "现价已跌破全部支撑位"
-        entry = below[0]
-        if (live_px - entry) / live_px > max_dist:
-            return None, f"现价 {live_px} 离最近支撑 {entry} 超过 {max_dist:.2%}，中间位置不追"
-        nxt = [x for x in levels if x < entry]
-        sl = (nxt[0] if nxt else entry * 0.99)
-        sl = max(sl, entry * 0.98)  # 风险不超入场价 2%
-        entry_r = round_tick(entry, tick, up=False)
-        sl_r = round_tick(sl, tick, up=False)
-        risk = entry_r - sl_r
-        if risk <= 0:
-            return None, "取整后止损与入场重合"
-        tp1 = round_tick(entry_r + 2 * risk, tick, up=False)
-        tp2 = round_tick(entry_r + 3 * risk, tick, up=False)
-    else:
-        above = [x for x in levels if x >= live_px]
-        if not above:
-            return None, "现价已突破全部阻力位"
-        entry = above[0]
-        if (entry - live_px) / live_px > max_dist:
-            return None, f"现价 {live_px} 离最近阻力 {entry} 超过 {max_dist:.2%}，中间位置不追"
-        nxt = [x for x in levels if x > entry]
-        sl = (nxt[0] if nxt else entry * 1.01)
-        sl = min(sl, entry * 1.02)  # 风险不超入场价 2%
-        entry_r = round_tick(entry, tick, up=True)
-        sl_r = round_tick(sl, tick, up=True)
-        risk = sl_r - entry_r
-        if risk <= 0:
-            return None, "取整后止损与入场重合"
-        tp1 = round_tick(entry_r - 2 * risk, tick, up=True)
-        tp2 = round_tick(entry_r - 3 * risk, tick, up=True)
-    # 最小风险下限（2026-11-28 13:40 优化）：风险太小连手续费都盖不住，不构造。
-    if risk / entry_r < MIN_RISK_PCT:
-        return None, (f"风险 {risk / entry_r:.2%} 低于下限 {MIN_RISK_PCT:.2%}，"
-                      f"止盈连手续费都盖不住，不做")
-    dec = {
-        "symbol": sym["symbol"],
-        "stage2_terminal": {"outcome": "trade", "node_id": "tier2b",
-                            "label": "预期单（下一周期方向+支撑阻力）"},
-        "stage2_decision": {
-            "order_direction": "做多" if is_long else "做空",
-            "order_type": "限价单",
-            "entry_price": entry_r,
-            "stop_loss_price": sl_r,
-            "take_profit_price": tp1,
-            "take_profit_price_2": tp2,
-            "trade_confidence": TIER2B_SYNTH_CONFIDENCE,
-        },
-    }
-    return dec, (f"预期单：{'做多' if is_long else '做空'} 限价 {entry_r} "
-                 f"止损 {sl_r} TP1 {tp1} TP2 {tp2}（风险 {round(risk, 4)}）")
-
-
 def total_margin():
     """r3.13 当前动态总额度（USDT）。refresh_quota 每轮按「基础 MAX_TOTAL_MARGIN + 累计已实现系统单净盈亏」更新
     _DYN_TOTAL_MARGIN；没刷新过就是基础额度。手动仓不占这个额度。"""
@@ -1202,9 +881,9 @@ def total_margin():
 
 
 def day_risk_limit():
-    """r3.13 当前每日风险上限（USDT）= 动态总额度 × 基础比例（MAX_DAY_RISK_USDT / MAX_TOTAL_MARGIN = 90/500 = 0.18）。"""
+    """日内新单风险预算（USDT）。宏观策略按动态总额度的 3% 计算，其他策略沿用动态限额。"""
     if brooks_rules.macro_trend_3r_profile_enabled():
-        return round(total_margin() * 0.03, 4)   # macro_trend_3r：每日最大风险收敛至总额度 3%（3R 熔断）
+        return round(total_margin() * 0.03, 4)
     return _DYN_DAY_RISK
 
 
@@ -1233,8 +912,8 @@ def _system_pnl_today(inst_ids, now=None):
 def refresh_quota(inst_ids, now=None):
     """r3.13（用户“如果有盈利，是否盈利部分可以加到总额度里”，选“盈加亏减、封顶 1000”）：动态总额度 =
     clamp(基础 MAX_TOTAL_MARGIN + 累计已实现系统单净盈亏, QUOTA_FLOOR, QUOTA_CAP)。累计 = 账本里过去各天之和
-    （跨北京日时把上一天最后看到的今日数归集一次） + 今天的实时数；查不到今天的数就沿用账本里的，不乱动。每日风险上限
-    按同比例跟着走，并同步到 trade_guard.DAILY_LOSS_LIMIT（熔断线）。只改 _DYN_* 和账本文件，不碰锁定的基础常量。"""
+    （跨北京日时把上一天最后看到的今日数归集一次） + 今天的实时数。查不到今天的数就沿用账本里的。
+    系统已实现亏损熔断线随总额度调整，写入 trade_guard.DAILY_LOSS_LIMIT。新单预算见 day_risk_limit()。"""
     global _DYN_TOTAL_MARGIN, _DYN_DAY_RISK
     today = _bj_date_str(now)
     try:
@@ -1270,7 +949,8 @@ def refresh_quota(inst_ids, now=None):
     log(f"[额度] 总额度 {_DYN_TOTAL_MARGIN:g}（基础 {MAX_TOTAL_MARGIN:g} + 累计系统净盈亏 {cumulative:+.2f}："
         f"往日 {banked:+.2f} + 今日 {today_pnl:+.2f}；地板 {QUOTA_FLOOR:g} 顶 {QUOTA_CAP:g}"
         + ("" if tp is not None else "；今天查不到盈亏，沿用账本")
-        + f"）；每单最多亏 {_DYN_TOTAL_MARGIN * RISK_PER_TRADE_PCT:.1f}、每日上限 {_DYN_DAY_RISK:g}")
+        + f"），标准单笔风险预算 {risk_usdt_for(RISK_REF_FACTOR):.2f} USDT，"
+        f"日内新单风险预算 {day_risk_limit():.2f} USDT，系统已实现盈亏熔断线 -{trade_guard.DAILY_LOSS_LIMIT:.2f} USDT")
     return _DYN_TOTAL_MARGIN
 
 
@@ -1375,18 +1055,10 @@ def _open_risk_usdt(all_pos, exclude_range_client=None):
 
 
 def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
-                       force_market=False, allow_same_dir_residual=False,
+                       *, force_market=False,
                        trigger_entry=False, reserved_margin=0.0, range_entry=False, risk_factor=None,
                        rule_market=False):
-    """仓位与额度护栏 + 桥接实盘执行。dec 用于判断方向。
-    force_market 参数保留（桥接支持市价执行），但周期目前不用——
-    用户 2026-11-28 11:46 定回限价单等回踩，Tier 1/2a 一律限价。
-    例外（2026-11-28 13:40 优化）：对冲单改市价执行——反向仓位存在时，
-    本单是给已有仓位买保险，等回踩的限价对冲在趋势里永远成交不了；
-    市价对冲的保护单按成交价重算（--recompute-protection），不沿用计划价位。
-    allow_same_dir_residual（2026-11-28 复查 L1）：只由 Tier 1 反向平仓后传 True——
-    平掉对冲腿后，同向残仓小于计划量时允许补一单到计划量，否则平完旧仓新单被
-    “不加仓”拦住，方向上只剩残仓。额度检查仍按残仓保证金 + 新单算，不放宽。"""
+    """校验入场资格、现有仓位和风险预算，通过后交给桥接执行。"""
     inst = sym["inst"]
     blocked = _entry_block_reason(inst, tier, range_entry=range_entry)
     if not blocked and range_entry and brooks_rules.range_net_rr_profile_enabled():
@@ -1406,9 +1078,6 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
     is_long = dec.get("order_direction") in ("做多", "long")
     new_margin = long_margin if is_long else short_margin
     side = "long" if is_long else "short"
-    # 杠杆倍数（用户 2026-11-28 20:45：按趋势强弱和波动率调杠杆，上限 50x）：
-    # 趋势因子 × 波动因子。trend_state/atr_pct 周期内有缓存，不重复拉数据。
-    # 算不出时倍数为 1.0（不调），不拦单。桥接实盘与对冲名义封顶都用同一倍数。
     lev_mult = 1.0
     try:
         _entry = float(dec.get("entry_price")); _sl = float(dec.get("stop_loss_price"))
@@ -1432,21 +1101,15 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
     if pos is None:
         log(f"[{inst}] {tier}：查仓位失败（OKX 查询异常），为防重复加仓，本轮跳过。")
         return
-    if any(p["posSide"] == side and p["pos"] > 0 for p in pos) and not allow_same_dir_residual and not range_entry:
+    if any(p["posSide"] == side and p["pos"] > 0 for p in pos) and not range_entry:
         # r3.23：区间单豁免——内档成交后边缘档(另一档)是计划中的 scale-in，不算“加仓”；档位去重由 _place_range_sides 按 tier 管
         log(f"[{inst}] {tier}：已有 {side} 仓位，不加仓，跳过。")
         return
-    # 同向已有挂单时不重复下单（2026-11-28 11:59 发现：SOXL Tier 2b 和 Tier 2a 各下一张
-    # 相同的 4.13 @ 36.25 限价单，成交会翻倍；护栏只查了持仓，没查挂单）。
-    # 2026-11-28 12:02 轮：同一检查在 Tier 2a 拦住、Tier 2b 却放行——open_orders 偶发
-    # 查询失败时静默返回空列表，护栏被绕过。查挂单失败时宁可跳过本轮，也不下单。
     orders = trade_guard.open_orders(inst)
     if orders is None:
         log(f"[{inst}] {tier}：查挂单失败（OKX 查询异常），为防重复下单，本轮跳过。")
         return
-    # r3.23：区间单（range_entry）豁免同向挂单去重——每边本就要挂内档 + 边缘档两张同向限价单（同一轮先后挂，
-    # 挂内档后交易所已有它、挂边缘档时这里会误拦，两档退化成单档）。区间单的档位去重由 _place_range_sides 按 tier 管
-    # （同一档不重挂、区间移动才撤了重挂）；非区间单仍按原逻辑防 Tier 2a/2b 重复下同一张。
+    # 区间单另按档位去重，允许同向分档。
     from pa_agent_bridge_live_soxl import is_close_order
     for o in orders:
         if is_close_order(o):
@@ -1454,66 +1117,9 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
         if (o.get("posSide") or "") == side and (o.get("ordType") or "") in ("limit", "post_only") and not range_entry:
             log(f"[{inst}] {tier}：已有同向挂单 {o.get('ordId')} @ {o.get('px')}，不重复下单，跳过。")
             return
-    # r3.0：区间单在拿着反向仓时挂是计划中的反手（到边缘时旧仓止盈、新仓开出），不按对冲处理
-    # r3.2 审查修正：区间单也按对冲拦（每个标的同一时间只做一个方向；r3.0 的“反手”豁免取消）
-    # r3.14（用户 2026-11-30“两边同时挂单”）：恢复 r3.0 反手豁免——区间单（range_entry）照常挂限价单，不按对冲处理
-    # （不改市价、不按对面仓位封顶、不 recompute）。否则持着一边的区间仓时，反手那一边会被 ALLOW_HEDGE=False 拦掉。
-    is_hedge = any(p["posSide"] != side and p["pos"] > 0 for p in pos)
-    if range_entry:
-        is_hedge = False
-    if is_hedge and rule_market and dec.get("market_client_id"):
-        log(f"[{inst}] {tier}：已有反向仓，放弃本次普通轮询入场。")
-        return  # this entry intent cannot authorize a separate hedge order
-    if is_hedge and trigger_entry and dec.get("trigger_client_id"):
-        return  # never route a journaled conditional order through an untracked market submission
-    if is_hedge and not ALLOW_HEDGE:
-        # 2026-11-29 审查：对冲等于更贵、更复杂的平仓（锁住盈亏、付两份手续费、两条腿各有止损，
-        # 震荡里可能两边都被打掉），而 PA 每轮都不记得上一轮的仓位，反向信号很常见。
-        log(f"[{inst}] {tier}：已有反向仓位，对冲已关闭（ALLOW_HEDGE=False），不开对冲仓，跳过。")
+    if not range_entry and any(p["posSide"] != side and p["pos"] > 0 for p in pos):
+        log(f"[{inst}] {tier}：已有反向仓位，对冲已关闭，跳过。")
         return
-    if is_hedge:
-        log(f"[{inst}] {tier}：已有反向仓位，本次 {side} 单为对冲仓，市价执行。")
-        # 对冲用足额保证金（2026-11-28 14:20 优化）：半仓对冲只盖住对面仓位名义的
-        # 四分之一，止不住血（XRP 多 1.57 张只对了 0.39 张空）；对冲按足额
-        # （多 40 / 空 20）下，额度检查按足额算。
-        # 但对冲不超对面仓位（2026-11-28 复查）：足额对冲曾 8 倍于被对冲仓
-        # （XRP 空 0.39 张保证金 7.38，对冲多下了 40 保证金 3.16 张，
-        # 6 分钟止损 -1.25）。对冲是中和已有风险，不是新开一笔更大的反向仓。
-        opp_margin = sum((p.get("margin") or 0) for p in pos if p["posSide"] != side)
-        new_margin = new_margin * 2
-        if is_long:
-            long_margin = long_margin * 2
-        else:
-            short_margin = short_margin * 2
-        if opp_margin > 0:
-            new_margin = min(new_margin, opp_margin)
-            if is_long:
-                long_margin = min(long_margin, opp_margin)
-            else:
-                short_margin = min(short_margin, opp_margin)
-            log(f"[{inst}] {tier}：对冲保证金封顶在对面仓位保证金 {opp_margin}。")
-        # 再按名义封顶（2026-11-28 复查 M6）：保证金封顶后，对冲名义仍可达对面约 2 倍
-        # （对冲杠杆高于被对冲方向时，如多 10x 对空 5x）。对冲名义 ≤ 对面名义；
-        # 杠杆按计划价估算（市价对冲实际按成交价重算，略有出入），算不出时只用保证金封顶。
-        try:
-            from pa_agent_bridge_live_soxl import dynamic_leverage as _dyn_lev
-            opp_contracts = sum((p.get("pos") or 0) for p in pos if p["posSide"] != side)
-            px = trade_guard.live_price(inst)
-            _sl = dec.get("stop_loss_price")
-            if opp_contracts > 0 and px and _sl:
-                opp_notional = opp_contracts * px * sym["ct_val"]
-                _lev = _dyn_lev(is_long, px, float(_sl), dec.get("trade_confidence"),
-                                mult=lev_mult, max_lever=sym.get("max_lever"))
-                if _lev and float(_lev) > 0:
-                    cap_n = opp_notional / float(_lev)
-                    new_margin = min(new_margin, cap_n)
-                    if is_long:
-                        long_margin = min(long_margin, cap_n)
-                    else:
-                        short_margin = min(short_margin, cap_n)
-                    log(f"[{inst}] {tier}：对冲保证金按名义再封顶到 {cap_n:.2f}。")
-        except Exception as e:
-            log(f"[{inst}] {tier}：名义封顶计算失败 {e}，只用保证金封顶。")
     used_sym = sum(p["margin"] for p in pos)   # r3.7：每标的上限不再限制（只看总额度、单笔上限）
     all_pos = all_positions()
     if all_pos is None:
@@ -1585,20 +1191,18 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
         cmd.append("--range-entry")           # r3.0：区间单（只做挂单 + 附带止损），不等成交
         if dec.get("range_client_id"):
             cmd += ["--range-client-id", dec["range_client_id"], "--range-intent-db", str(_range_intent_db())]
-    elif trigger_entry and not is_hedge:
+    elif trigger_entry:
         if dec.get("trigger_client_id"):
             cmd += ["--trigger-client-id", dec["trigger_client_id"], "--trigger-intent-db", str(_trigger_intent_db())]
         cmd.append("--trigger-entry")         # r2.9：挂条件触发单，不在这里市价进场
-    elif force_market or is_hedge:
+    elif force_market:
         cmd.append("--force-market")
-        if rule_market and not is_hedge:
+        if rule_market:
             cmd += ["--rule-market-max-chase-r", str(RULES_MAX_CHASE_R)]
-    if is_hedge:
-        cmd.append("--recompute-protection")
     r = run(cmd, timeout=300)
     log(f"[{inst}] {tier} 桥接执行输出：\n" + r.stdout[-2000:]
         + (("\nSTDERR: " + r.stderr[-1000:]) if r.stderr else ""))
-    if rule_market and not is_hedge and "RULE_MARKET_SUBMITTED=1" not in (r.stdout or "").splitlines():
+    if rule_market and "RULE_MARKET_SUBMITTED=1" not in (r.stdout or "").splitlines():
         log(f"[{inst}] {tier}：桥接未确认轮询市价主单提交，本次不认领仓位。")
         return False
     risk_real = None
@@ -1633,8 +1237,8 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
         "lev_mult": round(lev_mult, 3),
         "bridge_rc": r.returncode,
         "bridge_tail": (r.stdout or "")[-300:],
-        "entry_mode": "range" if range_entry else "trigger" if (trigger_entry and not is_hedge) else (
-            "market" if (force_market or is_hedge) else "limit"),
+        "entry_mode": "range" if range_entry else "trigger" if trigger_entry else (
+            "market" if force_market else "limit"),
     })
     try:
         r.new_margin = new_margin   # r3.7：这一单实际用的保证金（未触发的触发单 / 区间挂单占额度要用）
@@ -1644,42 +1248,8 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
     return r
 
 
-def _record_tier2b_shadow(sym, plan, why, live_px):
-    """Tier 2b 影子模式（2026-11-29 审查）：只记录本来会下的单，不写计划文件、不调桥接、不下单。
-    事后用 K 线回放这些记录（是否触及入场、之后先到 TP1 还是先到止损），
-    统计出期望为正再把 TIER2B_MODE 改成 "live"。"""
-    dec = plan["stage2_decision"]
-    is_long = dec.get("order_direction") in ("做多", "long")
-    trend, dist = trend_state(sym["inst"])
-    ok_t, why_t = trend_allows(trend, dist, is_long)
-    log(f"[{sym['inst']}] Tier 2b 影子模式（只记录不下单）：{why}；"
-        f"趋势过滤{'通过' if ok_t else '否决'}（{why_t}）。")
-    _append_jsonl(TIER2B_SHADOW_LOG, {
-        "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
-        "epoch": round(time.time(), 1),
-        "config_version": CONFIG_VERSION,
-        "inst": sym["inst"],
-        "live_px": live_px,
-        "trend_ok": ok_t,
-        "trend_reason": why_t,
-        "plan": dec,
-    })
-
-
-def timeframe_for(sym):
-    """标的的 PA 周期：股票组用 TIMEFRAME_STOCKS，其余（币）用 TIMEFRAME_CRYPTO。"""
-    stock_names = {s["symbol"] for s in POOL_STOCKS}
-    return TIMEFRAME_STOCKS if sym["symbol"] in stock_names else TIMEFRAME_CRYPTO
-
-
-def pa_command(sym, timeframe):
-    out_dir = f"headless_out_{sym['symbol'].lower()}_live"
-    return [str(VENV_PY), "run_pa_with_vault.py", sym["symbol"], out_dir,
-            "okx", "extreme_aggressive", timeframe]
-
-
 def symbols_for_pa(selected, limit=None):
-    """本轮要跑 PA 的标的：去掉连续亏损暂停的、15m 波动太小的（2026-11-29 r2.2 省 token 预筛）。
+    """本轮要跑 PA 的标的：去掉连续亏损暂停的、15m 波动太小的（2026-11-29 r2.2 波动预筛）。
     limit（r2.4 币轮换用）：按顺序收够 limit 个就停，后面的不再查、不记日志。"""
     todo = []
     for s in selected:
@@ -1698,7 +1268,7 @@ def symbols_for_pa(selected, limit=None):
             a = atr_pct(s["inst"])
             if a is not None and a < PA_SKIP_ATR_PCT:
                 log(f"[{s['inst']}] 15m 波动 {a:.3%} 低于 {PA_SKIP_ATR_PCT:.2%}，结构止损难以达到最小止损距离，"
-                    "跳过本轮 PA（不调用模型，省 token）。")
+                    "跳过本轮 PA。")
                 continue
             # 2026-11-29 r2.3：记下进入 PA 的标的的波动，自动审查据此调 PA_SKIP_ATR_PCT
             log(f"[{s['inst']}] 15m 波动 {a:.3%}，进入本轮 PA。" if a is not None
@@ -1735,13 +1305,6 @@ def _load_pending():
 def _poll_ready(st):
     import rule_pending_ledger
     return rule_pending_ledger.poll_ready(st)
-
-
-def _atomic_write(path, text):
-    """先写临时文件再改名（r3.2 审查修正：进程在写的时候被杀，下一轮读到半个文件会当成空，交易所上的单就失管了）。"""
-    tmp = path.with_name(path.name + f".tmp{os.getpid()}")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
 
 
 def _save_pending(pend):
@@ -2148,6 +1711,8 @@ def _rule_order_context(sym, st, order_type):
            "runner": st.get("runner"), "runner_atr": st.get("runner_atr"),   # r3.26.1（#4）：强趋势末段留尾仓
            "trade_confidence": st.get("confidence") or 60, "estimated_win_rate": st.get("win"),
            "cost_loss_pct": st.get("cost_loss_pct")}   # r3.7：按风险定仓把亏损侧成本算进去
+    if st.get("entry_profile"):
+        dec["entry_profile"] = st["entry_profile"]
     if order_type == "市价单":
         dec.update(market_client_id=st.get("market_client_id"), market_send_db=st.get("market_send_db"))
         dec["cost_win_pct"] = st.get("cost_win_pct")
@@ -2430,6 +1995,8 @@ def register_rule_setups(results, now=None):
             "cost_loss_pct": plan.get("cost_loss_pct") or 0.0012,
             "created": round(now, 1), "expires": round(now + minutes * 60, 1), "mode": "poll",
         }
+        if plan.get("entry_profile"):
+            st["entry_profile"] = plan["entry_profile"]
         log(f"[{inst}] [规则] 登记待触发突破单：{prof['label']}-{tier} {res.get('setup')} "
             f"{plan.get('order_direction')} {plan.get('entry_price')}（{minutes} 分钟内有效）")
         if st.get("pullback"):
@@ -2750,7 +2317,8 @@ def process_rule_triggers(now=None):
                 from brooks_rules import rule_market_quote_rejection
                 drop = rule_market_quote_rejection(is_long, entry, stop, st.get("tp1"), live,
                                                    RULES_MAX_CHASE_R, cost_win_pct=st.get("cost_win_pct"),
-                                                   cost_loss_pct=st.get("cost_loss_pct"), min_stop_pct=MIN_RISK_PCT)
+                                                   cost_loss_pct=st.get("cost_loss_pct"), min_stop_pct=MIN_RISK_PCT,
+                                                   entry_profile=st.get("entry_profile"))
                 if drop is None:
                     log(f"[{inst}] [规则] 突破单已触发：{st.get('setup')}（{st.get('tier', '确认')}单）"
                         f"入场价 {entry}、现价 {live}，执行。")
@@ -2858,17 +2426,15 @@ def run_rules_shadow(selected, modes):
     每个市场用自己的参数运行 pa_rules_run.py（不调用模型），结论记 rules_shadow.jsonl。
     只负责“出结论 + 记录”："off" 时到此为止；"rules" 时由调用方把 trade 结论登记为待触发突破单。"""
     results = []
-    if brooks_rules.macro_trend_3r_profile_enabled():
-        if "stocks" in modes:
-            results += _run_rules_market("stocks", symbols_for_pa([x for x in selected if x in POOL_STOCKS]))
-        if "crypto" in modes:
-            todo = symbols_for_pa(list(POOL_CRYPTO), limit=len(POOL_CRYPTO))
-            results += _run_rules_market("crypto4h", todo)
-            results += _run_rules_market("crypto", todo)
-        return results
     if "stocks" in modes:
         results += _run_rules_market("stocks", symbols_for_pa([x for x in selected if x in POOL_STOCKS]))
-    if "crypto" in modes:
+    if "crypto" not in modes or not crypto_entries_enabled():
+        return results
+    if brooks_rules.macro_trend_3r_profile_enabled():
+        todo = symbols_for_pa(list(POOL_CRYPTO), limit=len(POOL_CRYPTO))
+        results += _run_rules_market("crypto4h", todo)
+        results += _run_rules_market("crypto", todo)
+    else:
         todo = rotate_crypto() if CRYPTO_ROTATE else symbols_for_pa([x for x in selected if x not in POOL_STOCKS])
         results += _run_rules_market("crypto", todo)
         results += _run_rules_market("crypto15", todo)   # r2.8：15m 独立规则（1H 有单时登记阶段优先 1H）
@@ -3188,6 +2754,8 @@ def _range_foreign(inst, st, held, orders):
 def run_range_rules(market="stocks", record=True, *, observe_only=False):
     """跑区间引擎：股票池（r3.0）或币池（r3.1）全部标的、5m K 线（pa_rules_run.py --range，不调用模型）；
     结论逐个记日志和 rules_shadow.jsonl（system=stocks_range / crypto_range，两头的计划在 plans 里）。"""
+    if market == "crypto" and not crypto_entries_enabled():
+        return []
     todo = _active(POOL_STOCKS if market == "stocks" else POOL_CRYPTO)   # r3.8：只分析能开新仓的
     system = f"{market}_range"
     out = BASE / "rules_out" / (f"{system}_observe.json" if observe_only else f"{system}.json")
@@ -3809,7 +3377,7 @@ def register_range_setups(results, now=None):
     每个标的单独兜底、处理完就存状态：一个标的出错不影响别的，也不丢已挂的单。"""
     now = time.time() if now is None else now
     state = _load_range()
-    eligible = {s["symbol"] for s in _active(POOL)}
+    eligible = {s["symbol"] for s in _active(POOL if crypto_entries_enabled() else POOL_STOCKS)}
     if isinstance(state, _DegradedRangeState):
         return state  # manage_range_orders still reconciles known orders, cancels and flattens on schedule
     rows = [r for r in (results or []) if r.get("symbol") in eligible]
@@ -3926,8 +3494,6 @@ def manage_range_orders(now=None):
         else:   # r3.1：币 24 小时都做，不收尾；关掉币区间系统时才撤单平仓
             flatten = stop_new = not RANGE_CRYPTO_ENABLED
             why_stop = "币区间系统已关闭"
-        if SIGNAL_SOURCE != "rules":   # 信号来源关掉（紧急停）：区间系统也不挂新单、撤掉没成交的（r3.1 审查修正）
-            stop_new, why_stop = True, "信号来源已关闭，不再挂区间单"
         entry_block = _entry_block_reason(inst, range_entry=True)
         if entry_block:
             stop_new, why_stop = True, entry_block
@@ -4034,195 +3600,10 @@ def mark_trigger_fills():
         _save_pending(pending)
 
 
-def run_pa_parallel(syms, max_parallel=None, timeout=None):
-    """并行跑 PA（2026-11-29 r2.2）：每批最多 max_parallel 个子进程，单批超时 timeout 秒。
-    返回 {symbol: 带 returncode/stdout/stderr 的结果}，与 run() 的返回值用法相同。"""
-    max_parallel = max_parallel or MAX_PARALLEL_PA
-    timeout = timeout or PA_TIMEOUT_SEC
-    results = {}
-    for i in range(0, len(syms), max_parallel):
-        procs = []
-        for s in syms[i:i + max_parallel]:
-            try:
-                p = subprocess.Popen(pa_command(s, timeframe_for(s)), stdout=subprocess.PIPE,
-                                     stderr=subprocess.PIPE, text=True, cwd=str(BASE))
-            except Exception as e:
-                results[s["symbol"]] = SimpleNamespace(returncode=-1, stdout="", stderr=f"启动 PA 失败：{e}")
-                continue
-            procs.append((s, p))
-        deadline = time.time() + timeout
-        for s, p in procs:
-            try:
-                out, err = p.communicate(timeout=max(1.0, deadline - time.time()))
-                rc = p.returncode
-            except subprocess.TimeoutExpired:
-                p.kill()
-                out, err = p.communicate()
-                rc = -9
-                err = (err or "") + f"\nPA 超时（>{timeout} 秒），已终止"
-            results[s["symbol"]] = SimpleNamespace(returncode=rc, stdout=out or "", stderr=err or "")
-    return results
-
-
-def trade_one(sym, timeframe, pa=None) -> None:
-    """单个标的的一轮：PA 分析 -> Tier 1 / Tier 2a / Tier 2b -> 护栏 -> 执行。
-    timeframe 由调用方传（2026-11-29 r2.2 起股票和币都是 15m）。
-    pa：并行跑好的 PA 结果（run_pa_parallel 的返回值之一）；为 None 时在这里单独跑 PA。"""
-    inst = sym["inst"]
-    if brooks_rules.range_net_rr_profile_enabled():
-        return
-    out_dir = f"headless_out_{sym['symbol'].lower()}_live"
-    dec_path = BASE / out_dir / "decision_summary.json"
-    r = pa if pa is not None else run(pa_command(sym, timeframe))
-    if r.returncode != 0:
-        log(f"[{inst}] PA 分析失败 rc={r.returncode}，跳过。尾部：{(r.stdout + r.stderr)[-300:]}")
-        return
-    try:
-        d = json.loads(dec_path.read_text(encoding="utf-8"))
-    except Exception as e:
-        log(f"[{inst}] 读决策文件失败 {e}，跳过。")
-        return
-    dec = d.get("stage2_decision") or {}
-    term = (d.get("stage2_terminal") or {}).get("outcome")
-    conf = dec.get("trade_confidence") or 0
-    log(f"[{inst}] PA 决策：outcome={term} 方向={dec.get('order_direction')} "
-        f"类型={dec.get('order_type')} 信心={conf} 入场={dec.get('entry_price')}")
-    half_long = sym["long_margin"] * TIER2_MARGIN_FACTOR
-    half_short = sym["short_margin"] * TIER2_MARGIN_FACTOR
-    # Tier 1：完整计划 + 信心 >= MIN_CONFIDENCE，全仓，限价单等回踩
-    if term == "trade" and plan_risk_ok(dec, inst) and bridge_check(
-            dec_path, inst, sym, MIN_CONFIDENCE,
-            sym["long_margin"], sym["short_margin"]):
-        # 平仓设计 2（用户 2026-11-28 11:23 三项全做）：反向 Tier 1 信号先平旧仓再开新仓，
-        # 不再两边同时拿对冲仓。只 Tier 1 触发（Tier 2a/2b 信心不足，不动旧仓）。
-        is_long = dec.get("order_direction") in ("做多", "long")
-        opp = "short" if is_long else "long"
-        side = "long" if is_long else "short"
-        # 趋势确认过滤（用户 2026-11-28 20:10 批准）：逆势不做。否决在反向平仓之前——
-        # 被否掉的信号不值得平掉一个顺趋势的旧仓。
-        trend, dist = trend_state(inst)
-        ok_t, why_t = trend_allows(trend, dist, is_long)
-        if not ok_t:
-            log(f"[{inst}] Tier 1 趋势确认否决：{why_t}，不开新仓（也不平反向旧仓）。")
-            return
-        cur = positions(inst)
-        if cur is None:
-            log(f"[{inst}] Tier 1：查仓位失败，反向平仓前无法确认旧仓，本轮跳过。")
-            return
-        has_opp = any(p["posSide"] == opp and p["pos"] > 0 for p in cur)
-        has_same = any(p["posSide"] == side and p["pos"] > 0 for p in cur)
-        # 2026-11-28 16:10 的“同向已有仓不平对冲腿”已撤回：独立复查指出，平掉对冲腿
-        # 才是 11:23 批准的设计（强反向信号终结双边持仓）；真正的问题是平完后新单被
-        # “不加仓”拦住、方向上只剩残仓。改为：照常平掉对冲腿，并允许新单补仓
-        # （allow_same_dir_residual，额度检查仍按残仓保证金 + 新单算）。
-        closed_opp = False
-        if has_opp:
-            log(f"[{inst}] 反向信号平仓：现有 {opp} 仓，先市价平掉再开 {dec.get('order_direction')}。")
-            if not trade_guard.close_position_market(inst, opp, log):
-                log(f"[{inst}] 旧仓平不掉，本轮不开新仓。")
-                return
-            closed_opp = True
-        guards_and_execute(sym, dec, dec_path, sym["long_margin"], sym["short_margin"], "Tier 1",
-                           allow_same_dir_residual=closed_opp)
-        return
-    # 读最新 record：预期方向 + 主方向 + 支撑阻力（Tier 2 用）
-    rec = load_latest_record(sym)
-    stage1, s2dec = rec if rec else ({}, {})
-    ncp = (s2dec or {}).get("next_cycle_prediction") or {}
-    log(f"[{inst}] 预期：下一周期 {ncp.get('direction') or '未知'} / {ncp.get('cycle') or '未知'}，"
-        f"主方向 {_primary_direction(stage1) or '未知'}。")
-    if term == "trade":
-        # Tier 2a：有完整计划且 TIER2_MIN_CONFIDENCE <= 信心 < MIN_CONFIDENCE，预期不反向 -> 半仓
-        if TIER2_MIN_CONFIDENCE <= conf < MIN_CONFIDENCE:
-            is_long_plan = dec.get("order_direction") in ("做多", "long")
-            ok, why = expectation_agrees(stage1, s2dec, is_long_plan)
-            if ok:
-                # 下根 K 线否决只拦市价对冲单（用户 2026-11-28 21:08）：
-                # 限价单豁免——等的就是回踩，下一根逆着走正是成交机制。
-                ok_b, why_b = (True, "限价单豁免")
-                if _is_hedge_order(inst, is_long_plan):
-                    ok_b, why_b = next_bar_agrees(dec.get("next_bar_prediction"), is_long_plan)
-                if not ok_b:
-                    log(f"[{inst}] Tier 2a 下根 K 线否决（市价对冲单）：{why_b}，不下单。")
-                else:
-                    trend, dist = trend_state(inst)
-                    ok_t, why_t = trend_allows(trend, dist, is_long_plan)
-                    if not ok_t:
-                        log(f"[{inst}] Tier 2a 趋势确认否决：{why_t}，不下单。")
-                    elif plan_risk_ok(dec, inst) and bridge_check(
-                            dec_path, inst, sym, TIER2_MIN_CONFIDENCE, half_long, half_short):
-                        guards_and_execute(sym, dec, dec_path, half_long, half_short, "Tier 2a")
-                    else:
-                        log(f"[{inst}] Tier 2a 桥接校验未通过，不下单。")
-            else:
-                log(f"[{inst}] Tier 2a 不满足：{why}。")
-        else:
-            log(f"[{inst}] 计划信心 {conf} 不在 Tier 2a 区间 "
-                f"[{TIER2_MIN_CONFIDENCE}, {MIN_CONFIDENCE})，不下单。")
-        return
-    # Tier 2b：无计划，按预期 + 支撑阻力构造限价单，半仓
-    # 2026-11-29 审查：只在模型本轮没找到方案（outcome=wait）时合成。outcome=reject 表示
-    # 模型有方案但被 10.3 交易者方程、§14 硬性禁止或程序校验否掉了，程序不能在同一轮
-    # 另造一单绕过这些否决（原逻辑对 reject 也会走 Tier 2b）。
-    if term != "wait":
-        log(f"[{inst}] Tier 2b 跳过：本轮 outcome={term}（方案已被方程/§14/校验否决），不合成预期单。")
-        return
-    live_px = trade_guard.live_price(inst)
-    plan, why = build_tier2b_plan(sym, stage1, s2dec, live_px)
-    if plan is None:
-        log(f"[{inst}] Tier 2b 不满足：{why}。")
-        return
-    if TIER2B_MODE != "live":
-        _record_tier2b_shadow(sym, plan, why, live_px)
-        return
-    synth_path = BASE / out_dir / "decision_tier2b.json"
-    synth_path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
-    log(f"[{inst}] Tier 2b 构造：{why}。")
-    is_long_2b = plan["stage2_decision"].get("order_direction") in ("做多", "long")
-    trend, dist = trend_state(inst)
-    ok_t, why_t = trend_allows(trend, dist, is_long_2b)
-    if not ok_t:
-        log(f"[{inst}] Tier 2b 趋势确认否决：{why_t}，不下单。")
-        # 否决的计划文件不能留着，防护会把它当有效计划用（同 M3）。
-        try:
-            synth_path.unlink(missing_ok=True)
-        except Exception:
-            pass
-        return
-    # 下根 K 线否决只拦市价对冲单（用户 2026-11-28 21:08）：限价单豁免。
-    ok_b, why_b = (True, "限价单豁免")
-    if _is_hedge_order(inst, is_long_2b):
-        ok_b, why_b = next_bar_agrees(s2dec.get("next_bar_prediction"), is_long_2b)
-    if not ok_b:
-        log(f"[{inst}] Tier 2b 下根 K 线否决（市价对冲单）：{why_b}，不下单。")
-        try:
-            synth_path.unlink(missing_ok=True)
-        except Exception:
-            pass
-        return
-    if bridge_check(synth_path, inst, sym, TIER2_MIN_CONFIDENCE, half_long, half_short):
-        guards_and_execute(sym, plan["stage2_decision"], synth_path,
-                           half_long, half_short, "Tier 2b")
-    else:
-        log(f"[{inst}] Tier 2b 桥接校验未通过，不下单。")
-        # 2026-11-28 复查 M3：校验没通过的计划文件不能留着，防护会把它当有效计划用。
-        try:
-            synth_path.unlink(missing_ok=True)
-        except Exception:
-            pass
-
-
-def is_weekend_beijing():
-    """北京时间周六/周日。进程时区在 exec（CST）与 cron（UTC）下不一致，直接按 UTC+8 算。"""
-    return time.gmtime(time.time() + 8 * 3600).tm_wday >= 5
-
-
 def main():
     cycle_started_at = datetime.now(timezone.utc)
     log(f"=== 周期开始 === 配置版本 {CONFIG_VERSION}")
-    # 2026-11-28 复查 M2：周期互斥锁。单轮耗时超过 15 分钟时（PA 超时 300 秒 × 2、
-    # CLI 重装 180 秒），下一轮会重叠启动，并发下单、互相覆盖 state。
-    # flock 抢不到直接退出；进程退出/崩溃时锁自动释放，不会卡住下一轮。
+    # 与手动保护进程共享锁，避免重复发单或覆盖状态。
     try:
         import fcntl
         _lock_f = open(BASE / "auto_trade.lock", "w")
@@ -4252,6 +3633,8 @@ def main():
         log(f"[额度] 刷新异常：{e}（沿用上次额度 {total_margin():g}）")
     # 0a. 交易模式（2026-11-29 r2.2，方案 A）：币全天做，股票只在美股时段做，两者可同时生效。
     modes = active_modes()
+    if not crypto_entries_enabled():
+        log("[模式] PA_CRYPTO_ENABLED 已暂停币种入场，继续核对旧单和保护持仓。")
     log(f"[模式] {'+'.join(modes) if modes else 'off'}"
         "（stocks=美股时段做股票，crypto=币，off=只防护）")
     selected = []
@@ -4261,14 +3644,6 @@ def main():
                 selected.append(s)
     if not modes:
         selected = get_selection("stocks")  # 只为防护：沿用当日选标，落选标的的防护在下面另外补
-    # 0. 防护检查：入选的 4 个 + 落选但有持仓/挂单的池内标的
-    #    （落选标的的挂单成交了要补保护单、过期了要撤，不能扔下不管）
-    live = live_pool_insts()
-    guard_syms = list(selected)
-    for s in POOL:
-        if s["inst"] in live and s not in guard_syms:
-            guard_syms.append(s)
-            log(f"[{s['inst']}] 今日未入选但有持仓/挂单，防护照常管。")
     # r3.1 审查修正：防护之前先把 r2.9 触发单的成交记成系统仓（触发后的单不一定带 tag，防护按归属决定管不管）
     try:
         _retire_ineligible_pending()
@@ -4284,6 +3659,13 @@ def main():
         manage_range_orders()
     except Exception as e:
         log(f"[区间] 管理异常：{e}")
+    # 撤回旧单期间也可能成交。完成认领后再查账户，将本轮刚成交的未入选标的纳入防护。
+    live = live_pool_insts()
+    guard_syms = list(selected)
+    for s in POOL:
+        if s["inst"] in live and s not in guard_syms:
+            guard_syms.append(s)
+            log(f"[{s['inst']}] 今日未入选但有持仓/挂单，防护照常管。")
     for s in guard_syms:
         try:
             trade_guard.cancel_stale_orders(s["inst"], log, keep_ids=range_order_ids(s["inst"]))
@@ -4380,7 +3762,7 @@ def main():
         elif not macro_3r:
             _observe_stock_ranges_if_due(cycle_started_at)
         # r3.1：币区间系统，24 小时每轮都跑
-        if not macro_3r and RANGE_CRYPTO_ENABLED:
+        if not macro_3r and RANGE_CRYPTO_ENABLED and crypto_entries_enabled():
             try:
                 register_range_setups(run_range_rules("crypto", record=pa_round))
             except Exception as e:
@@ -4390,41 +3772,14 @@ def main():
         else:
             log("=== 周期结束（规则策略：本轮已检查待触发突破单）===")
         return 0
-    # 0b'. 信号来源关闭（r2.5）：不调用 LLM、不开新仓。上面的防护和熔断检查已经照常跑完。
+    # 关闭入场后，按配置记录规则结论。
     if SIGNAL_SOURCE == "off":
         # r2.6：防护做完后，PA 轮次（每个 15 分钟块的前 5 分钟）跑规则引擎影子分析，只记录不下单
         if not range_only and RULES_SHADOW and modes and datetime.now(timezone.utc).minute % 15 < 5:
             run_rules_shadow(selected, modes)
-        log("=== 周期结束（信号来源已关闭：LLM 停用、规则策略开发中，本轮只做防护，不开新仓）===")
+        log("=== 周期结束（信号来源已关闭，本轮只做防护，不开新仓）===")
         return 0
-    # 0c. 不在任何交易模式里（只有 CRYPTO_ALL_DAY=False 且美股休市时才会出现）：只防护，不花 token。
-    if range_only:
-        log("=== 周期结束（净赔率区间模式已停用旧信号源入场）===")
-        return 0
-    if not modes:
-        log("=== 周期结束（不在交易时段，本轮只做防护，不开新仓）===")
-        return 0
-    # 1. 跑 PA + 执行（2026-11-29 r2.2）：股票和币都是 15m。调度每 5 分钟跑一轮，
-    #    PA 只在每个 15 分钟块的前 5 分钟内跑一次（minute % 15 < 5，不依赖调度对齐到整 15 分），
-    #    其余轮次只做防护。先预筛（连续亏损暂停、波动太小），再并行跑 PA，最后逐个按 Tier 处理。
-    now_min = datetime.now(timezone.utc).minute
-    if now_min % 15 >= 5:
-        log(f"[模式] 当前分钟 {now_min} 不在 15 分钟块前 5 分钟内，本轮只做防护，不跑 PA（15m 周期）。")
-        log("=== 周期结束（PA 每 15 分钟跑一次，本轮只做防护）===")
-        return 0
-    if CRYPTO_ROTATE and "crypto" in modes:
-        # r2.4：股票按当日选标；币从币池按 15m 波动轮换（不用固定的 BTC/ETH/SOL）
-        todo = symbols_for_pa([s for s in selected if s in POOL_STOCKS]) + rotate_crypto()
-    else:
-        todo = symbols_for_pa(selected)
-    log(f"[PA] 本轮分析 {len(todo)} 个标的：{[s['symbol'] for s in todo]}（并行，每批最多 {MAX_PARALLEL_PA} 个）")
-    results = run_pa_parallel(todo)
-    for s in todo:
-        try:
-            trade_one(s, timeframe_for(s), pa=results.get(s["symbol"]))
-        except Exception as e:
-            log(f"[{s['inst']}] 本轮异常：{e}")
-    log("=== 周期结束 ===")
+    log(f"[模式] 未知信号来源 {SIGNAL_SOURCE!r}，本轮已完成防护，不开新仓。")
     return 0
 
 

@@ -1,9 +1,4 @@
-"""2026-11-29 审查：auto_trade_cycle 的 Tier 门槛、对冲开关、Tier 2b（影子模式、reject 拦截）、
-相关组选标、最小风险、执行意图记录。
-
-不连 OKX、不跑 PA：trade_guard 用 conftest 里的空壳，其余外部调用全部打桩；
-所有落盘路径都指向临时目录，绝不会写线上的 auto_trade.log / *.jsonl。
-"""
+"""验证桥接信心、持仓去重、对冲禁止、执行记录和风险门槛。"""
 from __future__ import annotations
 
 import json
@@ -36,7 +31,6 @@ def sandbox(tmp_path, monkeypatch):
     monkeypatch.setattr(cycle, "LOG", tmp_path / "auto_trade.log")
     monkeypatch.setattr(cycle, "SELECTION_FILE", tmp_path / "selection.json")
     monkeypatch.setattr(cycle, "TRADE_JOURNAL", tmp_path / "trade_journal.jsonl")
-    monkeypatch.setattr(cycle, "TIER2B_SHADOW_LOG", tmp_path / "tier2b_shadow.jsonl")
     monkeypatch.setattr(cycle, "okx_json", _forbidden("okx_json"))
     monkeypatch.setattr(cycle, "run", _forbidden("run"))
     return tmp_path
@@ -53,41 +47,6 @@ def _jsonl(path):
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
-def _fake_pa(monkeypatch, tmp_path, *, outcome, conf):
-    """模拟一轮 PA：写 decision_summary.json，run() 返回成功。"""
-    out = tmp_path / "headless_out_soxl_live"
-    out.mkdir(parents=True, exist_ok=True)
-    if outcome == "trade":
-        dec = dict(PLAN, trade_confidence=conf)
-    else:
-        dec = {"order_direction": None, "order_type": "不下单", "entry_price": None,
-               "stop_loss_price": None, "take_profit_price": None,
-               "take_profit_price_2": None, "trade_confidence": conf}
-    (out / "decision_summary.json").write_text(json.dumps(
-        {"stage2_terminal": {"outcome": outcome}, "stage2_decision": dec},
-        ensure_ascii=False), encoding="utf-8")
-    monkeypatch.setattr(cycle, "run", lambda cmd, timeout=300: types.SimpleNamespace(
-        returncode=0, stdout="", stderr=""))
-
-
-def _fake_market(monkeypatch, executed):
-    """行情与护栏打桩：多头背景、无持仓；桥接 dry-run 只模拟最低信心校验。"""
-    stage1 = {"direction": "bullish", "trend_context": {"primary_direction": "bullish"},
-              "support_levels": [36.25, 36.0], "resistance_levels": [36.8, 37.2]}
-    s2dec = {"next_cycle_prediction": {"direction": "bullish", "cycle": "broad_channel"}}
-    monkeypatch.setattr(cycle, "load_latest_record", lambda sym: (stage1, s2dec))
-    monkeypatch.setattr(cycle, "trend_state", lambda inst: ("up", 0.01))
-    monkeypatch.setattr(cycle, "positions", lambda inst: [])
-
-    def bridge_check(path, inst, sym, min_conf, long_margin, short_margin, force_market=False):
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return data["stage2_decision"]["trade_confidence"] >= min_conf
-
-    monkeypatch.setattr(cycle, "bridge_check", bridge_check)
-    monkeypatch.setattr(cycle, "guards_and_execute",
-                        lambda sym, dec, path, lm, sm, tier, **kw: executed.append((tier, lm, sm)))
-
-
 # ── Tier 门槛 ────────────────────────────────────────────────────────────────
 
 def test_thresholds_are_consistent():
@@ -95,59 +54,6 @@ def test_thresholds_are_consistent():
     assert cycle.TIER2_MIN_CONFIDENCE == 50
     # Tier 2b 合成单的标注信心要过得了桥接的最低信心校验
     assert cycle.TIER2B_SYNTH_CONFIDENCE >= cycle.TIER2_MIN_CONFIDENCE
-
-
-@pytest.mark.parametrize("conf, tier", [(72, "Tier 1"), (60, "Tier 1"), (59, "Tier 2a"), (50, "Tier 2a")])
-def test_tier_routing(monkeypatch, sandbox, conf, tier):
-    executed = []
-    _fake_pa(monkeypatch, sandbox, outcome="trade", conf=conf)
-    _fake_market(monkeypatch, executed)
-    cycle.trade_one(SOXL, "15m")
-    assert [t for t, _, _ in executed] == [tier]
-    factor = 1 if tier == "Tier 1" else cycle.TIER2_MARGIN_FACTOR
-    assert executed[0][1] == pytest.approx(SOXL["long_margin"] * factor)
-
-
-@pytest.mark.parametrize("conf", [49, 40, 30])
-def test_below_tier2_floor_does_not_trade(monkeypatch, sandbox, conf):
-    executed = []
-    _fake_pa(monkeypatch, sandbox, outcome="trade", conf=conf)
-    _fake_market(monkeypatch, executed)
-    cycle.trade_one(SOXL, "15m")
-    assert executed == []
-    assert f"[{cycle.TIER2_MIN_CONFIDENCE}, {cycle.MIN_CONFIDENCE})" in _log(sandbox)
-
-
-# ── Tier 2b ─────────────────────────────────────────────────────────────────
-
-def test_tier2b_shadow_records_without_executing(monkeypatch, sandbox):
-    executed = []
-    _fake_pa(monkeypatch, sandbox, outcome="wait", conf=0)
-    _fake_market(monkeypatch, executed)
-    monkeypatch.setattr(cycle.trade_guard, "live_price", lambda inst: 36.30)
-    monkeypatch.setattr(cycle, "bridge_check", _forbidden("bridge_check"))
-    assert cycle.TIER2B_MODE == "shadow"
-    cycle.trade_one(SOXL, "15m")
-    assert executed == []
-    # 影子模式不能留下计划文件，否则防护可能把它当成有效计划
-    assert not (sandbox / "headless_out_soxl_live" / "decision_tier2b.json").exists()
-    rows = _jsonl(sandbox / "tier2b_shadow.jsonl")
-    assert len(rows) == 1
-    assert rows[0]["plan"]["order_direction"] == "做多"
-    assert rows[0]["plan"]["entry_price"] == 36.25
-    assert rows[0]["config_version"] == cycle.CONFIG_VERSION
-
-
-@pytest.mark.parametrize("outcome", ["reject", None])
-def test_tier2b_skipped_unless_model_waited(monkeypatch, sandbox, outcome):
-    executed = []
-    _fake_pa(monkeypatch, sandbox, outcome=outcome, conf=0)
-    _fake_market(monkeypatch, executed)
-    monkeypatch.setattr(cycle.trade_guard, "live_price", _forbidden("live_price"))
-    cycle.trade_one(SOXL, "15m")
-    assert executed == []
-    assert _jsonl(sandbox / "tier2b_shadow.jsonl") == []
-    assert "Tier 2b 跳过" in _log(sandbox)
 
 
 # ── 对冲开关与执行意图记录（走真实的 guards_and_execute）───────────────────────
@@ -221,6 +127,10 @@ def test_get_selection_applies_groups(monkeypatch, sandbox):
 
 
 def test_min_risk_pct_filters_tight_stops(sandbox):
+    from brooks_rules import rule_market_quote_rejection
+    def check(stop):
+        return rule_market_quote_rejection(True, 100, stop, 101.2, 100,
+                                           cycle.RULES_MAX_CHASE_R, min_stop_pct=cycle.MIN_RISK_PCT)
     assert cycle.MIN_RISK_PCT == pytest.approx(0.003)
-    assert not cycle.plan_risk_ok({"entry_price": 100.0, "stop_loss_price": 99.8}, "X")
-    assert cycle.plan_risk_ok({"entry_price": 100.0, "stop_loss_price": 99.6}, "X")
+    assert "距止损不足" in check(99.8)
+    assert check(99.6) is None

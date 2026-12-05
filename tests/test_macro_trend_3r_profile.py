@@ -17,10 +17,10 @@ from pa_agent.ai.decision_nodes import NodeFill, PreflightResult
 from pa_agent.util import trade_metrics as tm
 
 
-def test_r50_default_profile_is_macro_trend_3r_when_env_unset(monkeypatch):
+def test_r60_default_profile_is_macro_trend_3r_when_env_unset(monkeypatch):
     monkeypatch.delenv("PA_ENTRY_PROFILE", raising=False)
     assert brooks_rules.macro_trend_3r_profile_enabled()
-    assert cycle.CONFIG_VERSION == "2026-12-05-r5.0.3"
+    assert cycle.CONFIG_VERSION == "2026-12-06-r6.0"
 
 
 def test_macro_trend_3r_decide_emits_3r_trade_end_to_end(monkeypatch):
@@ -100,11 +100,20 @@ def test_macro_trend_3r_risk_leverage_and_range_block(monkeypatch):
     assert cycle._entry_block_reason("BTC-USDT-SWAP", range_entry=False) is None
 
 
-def test_macro_trend_3r_main_skips_range_and_runs_4h_plus_1h(monkeypatch, tmp_path):
+@pytest.mark.parametrize("source, shadow, evaluate, submit", [
+    ("rules", False, True, True),
+    ("off", False, False, False),
+    ("off", True, True, False),
+    ("llm", True, False, False),
+    ("typo", True, False, False),
+])
+def test_dispatch_preserves_protection(monkeypatch, tmp_path, source, shadow, evaluate, submit):
     monkeypatch.setenv("PA_ENTRY_PROFILE", "macro_trend_3r")
     monkeypatch.setattr(cycle, "BASE", tmp_path)
     monkeypatch.setattr(cycle, "LOG", tmp_path / "auto_trade.log")
-    monkeypatch.setattr(cycle, "SIGNAL_SOURCE", "rules")
+    monkeypatch.setattr(cycle, "SIGNAL_SOURCE", source)
+    monkeypatch.setattr(cycle, "RULES_SHADOW", shadow)
+    monkeypatch.setenv("PA_CRYPTO_ENABLED", "true")
     monkeypatch.setattr(cycle, "ensure_okx_cli", lambda: True)
     monkeypatch.setattr(cycle, "active_modes", lambda: ["stocks", "crypto"])
     held = cycle.POOL_BY_SYMBOL["BTC"]
@@ -124,10 +133,22 @@ def test_macro_trend_3r_main_skips_range_and_runs_4h_plus_1h(monkeypatch, tmp_pa
         monkeypatch.setattr(cycle.trade_guard, name, lambda *a, **kw: None)
     monkeypatch.setattr(cycle.trade_guard, "breaker_status", lambda *a: "ok")
 
+    events = []
+    for obj, names in (
+        (cycle, ("_retire_ineligible_pending", "mark_trigger_fills", "manage_range_orders",
+                 "process_rule_triggers", "register_rule_setups")),
+        (cycle.trade_guard, ("reconcile_algos", "attach_missing_oco", "protect_manual_positions")),
+    ):
+        for n in names:
+            monkeypatch.setattr(obj, n, lambda *a, key=n, **kw: events.append(key))
+    monkeypatch.setattr(cycle.trade_guard, "breaker_status", lambda *a: events.append("breaker") or "ok")
     markets_called = []
     monkeypatch.setattr(cycle, "_run_rules_market", lambda m, todo: markets_called.append(m) or [])
     monkeypatch.setattr(cycle, "run_range_rules", lambda *a, **kw: pytest.fail("range must not run in macro_trend_3r"))
     monkeypatch.setattr(cycle, "run_closed_stock_trend", lambda *a, **kw: pytest.fail("closed stock trend must not run"))
 
     assert cycle.main() == 0
-    assert markets_called == ["stocks", "crypto4h", "crypto"]
+    assert markets_called == (["stocks", "crypto4h", "crypto"] if evaluate else [])
+    protection = ["_retire_ineligible_pending", "mark_trigger_fills", "manage_range_orders", "reconcile_algos",
+                  "attach_missing_oco", "protect_manual_positions", "breaker"]
+    assert events == protection + (["process_rule_triggers", "register_rule_setups", "process_rule_triggers"] if submit else [])

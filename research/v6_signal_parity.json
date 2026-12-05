@@ -1,0 +1,113 @@
+{
+  "baseline_commit": "26be0031eb224226da67318ced513b45875f0038",
+  "baseline_version": "r5.0.3",
+  "candidate_version": "V6",
+  "direct_function": "brooks_rules.decide (no modified rule or validator)",
+  "source_git_blobs": {
+    "r503": {
+      "brooks_rules.py": "c7ff600d26e7c14b54d8873da1a6e16c5edaa674",
+      "PA_Agent/pa_agent/util/trade_metrics.py": "fee0e96a0088f1b413895f9fad51589ed74d5355"
+    },
+    "v6": {
+      "brooks_rules.py": "218486c69227a9eccc2af0e148cd4ee7f06128ed",
+      "PA_Agent/pa_agent/util/trade_metrics.py": "0221be62f43ef76b87dcc4b74d2db23bf432bdbd"
+    }
+  },
+  "other_loaded_feature_files_identical": 12,
+  "methodology": "8 coins; balanced macro; structural first-entry; UTC+8 daily; fixed tick sizes; closed bars only; 4h+1h early and 1h+15m early, both on 15m boundaries. Independent process per source version. Ignore upstream symbol and risk filters.",
+  "sources": "okx7: OKX 5m trades with older Binance 15m warmup. holdout and known62/91: Binance USD-M 15m. known62/91 do not test absence of extra signals.",
+  "unique_plan_key": [
+    "symbol",
+    "main_tf",
+    "entry",
+    "stop",
+    "target"
+  ],
+  "windows": {
+    "okx7": {
+      "start": "2026-11-28T15:15:00+00:00",
+      "end_exclusive": "2026-12-05T15:15:00+00:00",
+      "scheduled_ticks": 10752,
+      "plan_events": 39,
+      "unique_plans": 21,
+      "evaluation": "All decisions serialized",
+      "all_plans_sha256": "960ae5068050bc785d858f1b586d5eb59fe2f89cc5ffe2407eb29034e3d968ce",
+      "input_manifest_sha256": "7aeaa8faa1f06463adde5a7dc3e840aa20cdb8ee5bfc0cd961dd014dcdeb320f",
+      "identical_to_previous_signal_stream": true,
+      "mismatched_plan_events": 0,
+      "all_decisions_matched": true,
+      "decision_digest_by_sorted_coin": "e1a86b61ba9cf011c2775ec05e9ac4d5cef28fb2529781ded297e8aa70ab63a5",
+      "unique_inputs": 6728
+    },
+    "holdout": {
+      "start": "2024-02-01T00:00:00+00:00",
+      "end_exclusive": "2024-03-01T00:00:00+00:00",
+      "scheduled_ticks": 44544,
+      "plan_events": 55,
+      "unique_plans": 37,
+      "evaluation": "All trade plan outputs, with impossible direction states skipped and equal input cached",
+      "all_plans_sha256": "4f926196a74d2121cc44c144c878fb64ece3dfd223effdac59ed6c4e27bb1dee",
+      "input_manifest_sha256": "ee6602baa6177dc5c5d2b8eefddedd7084de33ad5241c3daf939caa61a171075",
+      "identical_to_previous_signal_stream": true,
+      "mismatched_plan_events": 0
+    },
+    "known62": {
+      "start": "2026-09-30T00:00:00+00:00",
+      "end_exclusive": "2026-12-01T00:00:00+00:00",
+      "plan_events": 291,
+      "unique_plans": 101,
+      "evaluation": "Previously accepted signal points only",
+      "all_plans_sha256": "7e462f0ddc167e97d1d72a1647a840393dec25db752a7ad6808548aafb2ee8ae",
+      "input_manifest_sha256": "3b4227db4eaee664fd6a6bd718af7a79ef38f046343f04d7851975acef243f0e",
+      "identical_to_previous_signal_stream": true,
+      "mismatched_plan_events": 0,
+      "examined_plan_timestamps": 291
+    },
+    "known91": {
+      "start": "2026-04-01T00:00:00+00:00",
+      "end_exclusive": "2026-07-01T00:00:00+00:00",
+      "plan_events": 267,
+      "unique_plans": 93,
+      "evaluation": "Previously accepted signal points only",
+      "all_plans_sha256": "3c918d5530f542d355af121eb10ff6f147e86d300b67f6965a35355d0c922c50",
+      "input_manifest_sha256": "628c704c3c249101fa63c1753085251444a8e7bbdeb2400bb813ed6234f45c05",
+      "identical_to_previous_signal_stream": true,
+      "mismatched_plan_events": 0,
+      "examined_plan_timestamps": 267
+    }
+  },
+  "limits": "Signal comparisons only. Not a production dispatch, account/portfolio, fee, or order execution comparison. V6 changes quote re-validation, crypto pause enforcement and other gates. No claim of identical live fills.",
+  "delayed_price_stress": {
+    "scope": "Only polling fallback function on 21 distinct OKX plans. Hypothetical adverse quote = entry + offset*(entry-stop). 0.3R chase cap, plan fees. Not observed fills.",
+    "passes": {
+      "0": {
+        "r503": 21,
+        "v6": 21
+      },
+      "0.05": {
+        "r503": 20,
+        "v6": 20
+      },
+      "0.1": {
+        "r503": 19,
+        "v6": 19
+      },
+      "0.15": {
+        "r503": 19,
+        "v6": 15
+      },
+      "0.2": {
+        "r503": 19,
+        "v6": 0
+      },
+      "0.25": {
+        "r503": 18,
+        "v6": 0
+      },
+      "0.3": {
+        "r503": 18,
+        "v6": 0
+      }
+    }
+  }
+}

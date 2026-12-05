@@ -81,6 +81,61 @@ def test_constants_match_system():
     assert br.MAX_RR == tm.MAX_TP1_RISK_REWARD_RATIO
 
 
+@pytest.mark.parametrize("long", [True, False])
+def test_macro_3r_is_scoped_and_preserves_prices(judges, monkeypatch, long):
+    monkeypatch.setenv("PA_ENTRY_PROFILE", "macro_trend_3r")
+    bars = [(100.0, 100.4, 99.9, 100.35), (100.2, 100.3, 98.5, 99.8),
+            (100.5, 100.6, 99.7, 99.9), (100.8, 104.0, 100.6, 101.2)] + FILLER
+    if not long:
+        bars = [(200 - o, 200 - l, 200 - h, 200 - c) for o, h, l, c in bars]
+        judges.update(direction="bearish", ai="AIS", ai_reason="强AIS",
+                      feats=_feats(hl_count=HLCountState(0, 1, None, 3, "none", "l1", "K4-K1", None, 4)))
+    kwargs = dict(tick=0.01, htf_4h_ma={"align_bull": long, "align_bear": not long},
+                  htf_1d_ma={"above": long, "below": not long})
+    result = br.decide(_frame(bars), **kwargs)
+    assert result["outcome"] == "trade"
+    plan = result["plan"]
+    expected = (100.41, 98.49, 106.17) if long else (99.59, 101.51, 93.83)
+    assert (plan["entry_price"], plan["stop_loss_price"], plan["take_profit_price"]) == expected
+    assert plan["take_profit_price_2"] is None and plan["take_profit_price_3"] is None
+    original = dict(plan)
+    scoped = dict(apply_rr_cap_adjustment=False, tp1_rr_cap_override=3.0)
+    assert tm.validate_order_trade_metrics(plan, **scoped) == []
+    assert plan == original
+    # Generic callers retain the 2R ceiling even with the macro tag present.
+    errors = tm.validate_order_trade_metrics(dict(plan), apply_rr_cap_adjustment=False)
+    assert any("exceeds maximum 2.00" in err for err in errors)
+    beyond = dict(plan, take_profit_price=plan["take_profit_price"] + (0.01 if long else -0.01))
+    assert any("exceeds maximum 3.00" in err for err in tm.validate_order_trade_metrics(beyond, **scoped))
+    # Never discard validator errors based on their English wording.
+    failure = "trader equation: other condition exceeds maximum"
+    monkeypatch.setattr(tm, "validate_order_trade_metrics", lambda *a, **kw: [failure])
+    rejected = br.decide(_frame(bars), **kwargs)
+    assert rejected["outcome"] == "reject" and failure in rejected["reason"]
+
+
+@pytest.mark.parametrize("changes", [
+    {"entry_profile": "legacy"}, {"entry_profile": "range_net_rr"}, {"order_type": "限价单"},
+    {"runner": True}, {"stop_stages": [99.5]}, {"pullback": True},
+    {"take_profit_price_2": 104}, {"take_profit_price_3": 105}, {"order_direction": "unknown"},
+    {"stop_loss_price": float("nan")}, {"take_profit_price": float("inf")},
+    {"stop_loss_price": 101}, {"estimated_win_rate": 1},
+])
+def test_macro_cap_preserves_non_rr_safeguards(changes):
+    plan = dict(entry_profile="macro_trend_3r", order_type="突破单", order_direction="做多",
+                entry_price=100, stop_loss_price=99, take_profit_price=103, estimated_win_rate=31)
+    plan.update(changes)
+    assert tm.validate_order_trade_metrics(plan, apply_rr_cap_adjustment=False, tp1_rr_cap_override=3.0)
+
+
+def test_macro_cap_disallows_arbitrary_caps_and_stop_adjustment():
+    plan = dict(entry_profile="macro_trend_3r", order_type="突破单", order_direction="做多",
+                entry_price=100, stop_loss_price=99, take_profit_price=103, estimated_win_rate=31)
+    assert tm.validate_order_trade_metrics(plan, apply_rr_cap_adjustment=False, tp1_rr_cap_override=4.0)
+    assert tm.validate_order_trade_metrics(plan, tp1_rr_cap_override=3.0)
+    assert plan["stop_loss_price"] == 99
+
+
 def test_win_prob_and_equation():
     assert br.win_prob(1.0) == pytest.approx(0.6) and br.win_prob(2.0) == pytest.approx(0.4)
     assert br.win_prob(1.5) == pytest.approx(0.5) and br.win_prob(3.0) == pytest.approx(0.4)
@@ -251,6 +306,27 @@ def test_engine_runs_on_real_system_functions():
             or p["take_profit_price_2"] < p["take_profit_price"] < p["entry_price"] < p["stop_loss_price"]
 
 
+def test_macro_stock_reuses_same_daily_prices(monkeypatch):
+    monkeypatch.setenv("PA_ENTRY_PROFILE", "macro_trend_3r")
+    seen = []
+    supplied = {}
+
+    def closes(symbol, timeframe):
+        seen.append((symbol, timeframe))
+        return list(range(50, 10, -1))
+
+    def capture(frame, tick, **kwargs):
+        supplied.update(kwargs)
+        return {"outcome": "wait"}
+
+    monkeypatch.setattr(pa_rules_run.brooks_rules, "decide", capture)
+    result = pa_rules_run.run(["NVDA:0.01"], "15m", fetch=lambda *_: _real_frame(),
+                              trend_timeframe="1d", closes=closes)
+    assert result[0]["outcome"] == "wait"
+    assert seen == [("NVDA", "1d"), ("NVDA", "4h")]
+    assert supplied["trend_ma"] is supplied["htf_1d_ma"] is not None
+
+
 def test_runner_collects_results_and_errors():
     frame = _real_frame()
 
@@ -383,6 +459,27 @@ def test_register_setups_only_trades(live_sandbox):
     assert (st["side"], st["entry"], st["stop"], st["expires"]) == ("long", 70.5, 70.1, 1000.0 + 120 * 60)
     assert (st["market"], st["tier"]) == ("crypto", "确认")
     assert json.loads((live_sandbox / "rules_pending.json").read_text(encoding="utf-8")) == pend
+
+
+@pytest.mark.parametrize(("live", "accepted"), [(100.0, True), (100.2, False)])
+def test_macro_profile_from_signal_to_poll_and_bridge(monkeypatch, live_sandbox, live, accepted):
+    plan = dict(TRADE_RES["plan"], entry_profile="macro_trend_3r", estimated_win_rate=31,
+                entry_price=100., stop_loss_price=99., take_profit_price=103., take_profit_price_2=None)
+    cycle.register_rule_setups([dict(TRADE_RES, plan=plan)], now=1000.0)
+    assert cycle._load_pending()["SOL-USDT-SWAP"]["entry_profile"] == plan["entry_profile"]
+    monkeypatch.setattr(cycle.trade_guard, "live_price", lambda inst: live)
+    monkeypatch.setattr(cycle, "trend_state", lambda inst: ("up", 0.01))
+    bridge_inputs = []
+    def capture(sym, dec, dec_path, *args, **kwargs):
+        bridge_inputs.append(json.loads(dec_path.read_text(encoding="utf-8"))["stage2_decision"])
+    monkeypatch.setattr(cycle, "guards_and_execute", capture)
+    cycle.process_rule_triggers(now=1060.0)
+    assert bool(bridge_inputs) == accepted
+    if accepted:
+        assert bridge_inputs[0]["entry_profile"] == plan["entry_profile"]
+        assert bridge_inputs[0]["estimated_win_rate"] == 31
+    else:
+        assert "扣成本期望" in (live_sandbox / "auto_trade.log").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("live, now_off, executed, kept, why", [

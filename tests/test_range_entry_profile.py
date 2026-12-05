@@ -53,7 +53,7 @@ def test_main_keeps_existing_protection_and_respects_source(enabled, monkeypatch
                  "attach_missing_oco","protect_manual_positions"):
         monkeypatch.setattr(cycle.trade_guard, name, lambda *a, n=name, **kw: events.append(n))
     monkeypatch.setattr(cycle.trade_guard, "breaker_status", lambda *a: events.append("breaker") or breaker)
-    for name in ("run_rules_shadow", "run_closed_stock_trend", "register_rule_setups", "run_pa_parallel", "trade_one"):
+    for name in ("run_rules_shadow", "run_closed_stock_trend", "register_rule_setups"):
         monkeypatch.setattr(cycle, name, unexpected)
     monkeypatch.setattr(cycle, "run_range_rules", lambda market, **kw: [market])
     out=[]
@@ -98,7 +98,7 @@ def test_direct_trend_and_legacy_paths_cannot_execute_or_reverse(enabled, monkey
     for name in ("run", "positions", "trend_state", "_load_range"):
         monkeypatch.setattr(cycle, name, unexpected)
     monkeypatch.setattr(cycle.trade_guard, "close_position_market", unexpected)
-    assert cycle.trade_one(s, "15m") is None
+    assert not hasattr(cycle, "trade_one")
     assert not cycle.execute_rule_setup(s,{})
     assert cycle.place_rule_trigger(s,{}) == (None,0)
     assert cycle.guards_and_execute(s,{},None,1,1,"legacy",force_market=True) is None

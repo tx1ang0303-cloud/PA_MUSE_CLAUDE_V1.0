@@ -1,0 +1,99 @@
+{
+  "run_at_beijing": "2026-12-06T00:20:54+08:00",
+  "reference_commit": "26be0031eb224226da67318ced513b45875f0038",
+  "candidate": "V6 candidate worktree",
+  "python": "3.12.14",
+  "pytest": "9.2.0",
+  "method": "Baseline isolated from git archive. V6 mirrored by read-only copying of tracked and untracked, non-ignored source files. Each V6 suite ran in a separate disposable source snapshot. Temporary home and data paths, no access to live account. Python audit hook blocked outbound sockets, DNS and shell/subprocess execution in test processes. User index and scheduler untouched.",
+  "source_stable": true,
+  "source_hashes": {
+    "PA_Agent/pa_agent/util/trade_metrics.py": "5b253d307b1dec5011dcb3bb3d3286d470b22e1277421a9f1f6542fa7d02fbf5",
+    "auto_trade_cycle.py": "7d4c7f3d4636c5d31cdecd848001084ef0e718a4cb8ccd277eec19a36c3e8ad3",
+    "brooks_rules.py": "53063a8450122ea09afc37da66043e3758a94ff1c93ef144d9efb07b26b5c827",
+    "pa_agent_bridge_live_soxl.py": "0d9d48f96b8a70c4f8ec9e7ab4ca84856e941ed88ed6ac0589e9f9b226025fd5",
+    "pa_rules_run.py": "eb8e20eab937def249c89f0d1df40aacdf029fe6b0b4489ffdb41f402cc6cf01",
+    "research/soxl_observer.py": "5401eb315db4211da801a14e091f31aa17de4dad0f9be5e9ebb06fb70c351531",
+    "trade_guard.py": "566627aace1945dde65e79de869f64ccfdd0c8143081ed1c42cbf3a19309795b"
+  },
+  "python_sources_fingerprint": "160c0d61604da5504ca599fe5d882bef3c663001895740e75d34784d69b578f0",
+  "syntax_check": {
+    "changed_python_files_compiled": 25,
+    "new_unknown_globals": {}
+  },
+  "root_suite_warning": "1 pre-existing SyntaxWarning for an invalid escape sequence in PA_Agent/pa_agent/ai/incremental_shift.py",
+  "upstream_limits": "PA_Agent/tests is a separate project, run with -m \"not live\" and --continue-on-collection-errors. Local GUI/provider/property-test dependencies such as PyQt6, pyqtgraph, hypothesis, openai and tvDatafeed absent. Some modules fail collection and tests requiring those dependencies cannot be validated. Raw and headless runs are different modes, not additive. Full upstream is not green. upstream-metrics uses repository headless bootstrapping and two test_trade_metrics*.py modules.",
+  "root": {
+    "baseline": {
+      "passed": 693,
+      "failure": 0,
+      "error": 0,
+      "skipped": 0,
+      "additional_passed_subtests": 6
+    },
+    "candidate": {
+      "passed": 756,
+      "error": 0,
+      "failure": 0,
+      "skipped": 0,
+      "additional_passed_subtests": 6
+    },
+    "new_failures_or_errors": 0,
+    "identical_node_statuses": 674,
+    "added_node_ids": 82,
+    "removed_node_ids": 19
+  },
+  "upstream": {
+    "baseline": {
+      "passed": 274,
+      "failure": 34,
+      "error": 91,
+      "skipped": 4
+    },
+    "candidate": {
+      "passed": 274,
+      "error": 91,
+      "failure": 34,
+      "skipped": 4
+    },
+    "new_failures_or_errors": 0,
+    "identical_node_statuses": 403,
+    "added_node_ids": 0,
+    "removed_node_ids": 0
+  },
+  "upstream-headless": {
+    "baseline": {
+      "passed": 798,
+      "failure": 35,
+      "error": 51,
+      "skipped": 2
+    },
+    "candidate": {
+      "passed": 798,
+      "error": 51,
+      "failure": 35,
+      "skipped": 2
+    },
+    "new_failures_or_errors": 0,
+    "identical_node_statuses": 886,
+    "added_node_ids": 0,
+    "removed_node_ids": 0
+  },
+  "upstream-metrics": {
+    "baseline": {
+      "passed": 21,
+      "failure": 0,
+      "error": 0,
+      "skipped": 0
+    },
+    "candidate": {
+      "passed": 21,
+      "error": 0,
+      "failure": 0,
+      "skipped": 0
+    },
+    "new_failures_or_errors": 0,
+    "identical_node_statuses": 21,
+    "added_node_ids": 0,
+    "removed_node_ids": 0
+  }
+}

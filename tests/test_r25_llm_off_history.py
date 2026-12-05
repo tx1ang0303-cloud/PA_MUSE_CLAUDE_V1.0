@@ -26,7 +26,7 @@ def test_signal_source_off_returns_before_any_pa():
     assert body.index("attach_missing_oco") < off
     assert body.index("breaker_status") < off   # r3.1：熔断分三种（breaker_status）
     for later in ("symbols_for_pa(", "rotate_crypto()", "run_pa_parallel(", "trade_one("):
-        assert off < body.index(later), later
+        assert later not in body, later
     assert "本轮只做防护，不开新仓" in body[off:off + 400]
 
 

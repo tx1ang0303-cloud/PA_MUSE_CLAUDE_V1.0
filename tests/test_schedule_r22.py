@@ -1,10 +1,7 @@
-"""2026-11-29 r2.2（用户选方案 A）：币全天、股票美股时段、统一 15m、预筛省 token、并行跑 PA。"""
+"""市场时段、标的预筛与规则周期配置。"""
 from __future__ import annotations
 
-import json
-import subprocess
 from datetime import datetime, timezone
-from types import SimpleNamespace
 
 import pytest
 
@@ -23,7 +20,6 @@ def sandbox(tmp_path, monkeypatch):
     monkeypatch.setattr(cycle, "LOG", tmp_path / "auto_trade.log")
     monkeypatch.setattr(cycle, "SELECTION_FILE", tmp_path / "selection.json")
     monkeypatch.setattr(cycle, "TRADE_JOURNAL", tmp_path / "trade_journal.jsonl")
-    monkeypatch.setattr(cycle, "TIER2B_SHADOW_LOG", tmp_path / "tier2b_shadow.jsonl")
     monkeypatch.setattr(cycle, "okx_json", _forbidden("okx_json"))
     return tmp_path
 
@@ -35,12 +31,6 @@ def _log(tmp_path):
 
 def U(y, mo, d, h, mi=0):
     return datetime(y, mo, d, h, mi, tzinfo=timezone.utc)
-
-
-def test_all_timeframes_are_15m():
-    assert cycle.TIMEFRAME_STOCKS == cycle.TIMEFRAME_CRYPTO == "15m"
-    assert cycle.timeframe_for(cycle.POOL_BY_SYMBOL["SOXL"]) == "15m"
-    assert cycle.timeframe_for(cycle.POOL_BY_SYMBOL["BTC"]) == "15m"
 
 
 def test_active_modes_option_a():
@@ -76,56 +66,7 @@ def test_symbols_for_pa_filters(monkeypatch, sandbox):
     assert "低于 0.15%" in text and "暂停开新仓" in text and "查询失败" in text
 
 
-class FakePopen:
-    active = 0
-    max_active = 0
-    started: list = []
-
-    def __init__(self, cmd, stdout=None, stderr=None, text=None, cwd=None):
-        self.cmd = cmd
-        self.symbol = cmd[2]
-        self.returncode = None
-        self._killed = False
-        FakePopen.started.append(self.symbol)
-        FakePopen.active += 1
-        FakePopen.max_active = max(FakePopen.max_active, FakePopen.active)
-
-    def communicate(self, timeout=None):
-        if self.symbol == "SLOW" and not self._killed:
-            raise subprocess.TimeoutExpired(self.cmd, timeout)
-        FakePopen.active -= 1
-        self.returncode = -9 if self._killed else 0
-        return ("ok-" + self.symbol, "")
-
-    def kill(self):
-        self._killed = True
-
-
-def test_run_pa_parallel_batches_and_timeout(monkeypatch, sandbox):
-    FakePopen.active = FakePopen.max_active = 0
-    FakePopen.started = []
-    monkeypatch.setattr(cycle.subprocess, "Popen", FakePopen)
-    syms = [{"symbol": n, "inst": f"{n}-USDT-SWAP"} for n in ("A", "B", "SLOW", "D")]
-    res = cycle.run_pa_parallel(syms, max_parallel=3, timeout=5)
-    assert FakePopen.max_active == 3                    # 一批最多 3 个
-    assert FakePopen.started == ["A", "B", "SLOW", "D"]
-    assert res["A"].returncode == 0 and res["A"].stdout == "ok-A"
-    assert res["D"].returncode == 0
-    assert res["SLOW"].returncode == -9 and "超时" in res["SLOW"].stderr
-    assert FakePopen.active == 0                        # 全部子进程都已回收
-
-
-def test_trade_one_uses_given_pa_result(monkeypatch, sandbox):
-    out = sandbox / "headless_out_btc_live"
-    out.mkdir(parents=True)
-    (out / "decision_summary.json").write_text(json.dumps(
-        {"stage2_terminal": {"outcome": "wait"},
-         "stage2_decision": {"order_type": "不下单", "trade_confidence": 0}}), encoding="utf-8")
-    monkeypatch.setattr(cycle, "run", _forbidden("run"))          # 不应再单独跑 PA
-    monkeypatch.setattr(cycle, "load_latest_record", lambda sym: ({}, {}))
-    monkeypatch.setattr(cycle.trade_guard, "live_price", lambda inst: None)
-    btc = cycle.POOL_BY_SYMBOL["BTC"]
-    cycle.trade_one(btc, "15m", pa=SimpleNamespace(returncode=0, stdout="", stderr=""))
-    assert "PA 决策：outcome=wait" in _log(sandbox)
-    cycle.trade_one(btc, "15m", pa=SimpleNamespace(returncode=1, stdout="x", stderr="boom"))
-    assert "PA 分析失败 rc=1" in _log(sandbox)
+def test_rule_timeframes():
+    assert cycle.MARKET_RULES["stocks"]["timeframe"] == "15m"
+    assert cycle.MARKET_RULES["crypto"]["timeframe"] == "1h"
+    assert cycle.MARKET_RULES["crypto4h"]["timeframe"] == "4h"

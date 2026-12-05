@@ -1128,6 +1128,7 @@ def main():
                     is_long, entry, detail["stop_loss_price"], detail["take_profit_price"], px,
                     args.rule_market_max_chase_r, cost_win_pct=dec.get("cost_win_pct"),
                     cost_loss_pct=dec.get("cost_loss_pct"),
+                    entry_profile=dec.get("entry_profile"),
                     min_stop_pct=args.min_risk_pct if args.min_risk_pct is not None else MIN_STOP_PCT)
                 if reason:
                     print(f"规则轮询最终报价检查：{reason}", flush=True)

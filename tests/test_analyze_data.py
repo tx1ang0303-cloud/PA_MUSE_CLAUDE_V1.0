@@ -218,8 +218,8 @@ def test_funnel_patterns_still_match_cycle_log_texts():
     bridge_src = (Path(__file__).resolve().parents[1] / "pa_agent_bridge_live_soxl.py").read_text(encoding="utf-8")
     for text in ("止盈限价挂单已挂上", "止盈退回条件单"):
         assert text in bridge_src, text
-    for text in ("PA 决策：outcome=", "执行桥接。", "结构止损难以达到最小止损距离", "暂停开新仓",
-                 "对冲已关闭", "计划信心 {conf} 不在", "趋势确认否决", "桥接校验未通过", "进入本轮 PA",
+    for text in ("执行桥接。", "结构止损难以达到最小止损距离", "暂停开新仓",
+                 "对冲已关闭", "进入本轮 PA",
                  "=== 周期开始 === 配置版本"):
         assert text in src, text
 

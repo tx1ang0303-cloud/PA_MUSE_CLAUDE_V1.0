@@ -77,7 +77,7 @@ def run(symbols, timeframe: str = "15m", bars: int = 100, fetch=None, early_time
             if brooks_rules.macro_trend_3r_profile_enabled():
                 c4 = [b.close for b in frame.bars] if timeframe.lower() == "4h" else closes(sym, "4h")
                 htf_4h = brooks_rules.ma_state(c4)
-                htf_1d = brooks_rules.ma_state(closes(sym, "1d"))
+                htf_1d = trend if trend_timeframe == "1d" else brooks_rules.ma_state(closes(sym, "1d"))
                 res = brooks_rules.decide(frame, float(tick) if tick else None, early_frame=early,
                                           stance=stance, trend_ma=trend, htf_4h_ma=htf_4h, htf_1d_ma=htf_1d)
             else:

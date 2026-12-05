@@ -1,10 +1,13 @@
 """周末缺口交易模式（2026-11-29 r2.2 起币改为全天，美股时段外一律是 crypto；以下为历史说明：2026-11-28 20:07 用户定：周末只做 BTC、ETH；2026-11-29 01:08 用户定：周末也加到 3 个，BTC、ETH、SOL；2026-11-29 01:10 用户定：周末白天不交易，只在晚间来；2026-11-29 01:11 用户纠正：晚间到凌晨，不只到 24:00）。
 模式：美股时段 stocks / 周末晚间 crypto / 其余 off。
 周末缺口 = 周五 16:00 ET 收盘后 → 周一 09:30 ET 开盘前（北京时间周六 05:00 → 周一 22:30）；其中只有北京时间 18:00–次日 05:00 才开新仓（晚间+凌晨量大），其余周末白天只防护。"""
+import os
 import sys
 from datetime import datetime, timezone
 
 sys.path.insert(0, "/home/hatch/workspace/okx-demo-setup")
+# 本脚本独立验证开启币种后的交易时段，V6 的默认暂停由 test_crypto_entry_switch 验证。
+os.environ["PA_CRYPTO_ENABLED"] = "true"
 import auto_trade_cycle as cyc
 
 PASS, FAIL = [], []
@@ -21,8 +24,8 @@ def U(y, mo, d, h, mi=0):
 
 
 # 2026-11-27 周五，11-30 周一；11 月美东 EST（UTC-5）；北京时间 = UTC+8
-check("周五 15:59 EST（盘中）-> stocks", cyc.trading_mode(U(2026, 11, 27, 20, 59)), "stocks")
-check("周五 16:00 EST（刚收盘，北京周六 05:00 白天）-> crypto（r2.2 起币全天）", cyc.trading_mode(U(2026, 11, 27, 21, 0)), "crypto")
+check("提前收盘日 12:59 EST（盘中）-> stocks", cyc.trading_mode(U(2026, 11, 27, 17, 59)), "stocks")
+check("提前收盘日 13:00 EST（收盘）-> crypto", cyc.trading_mode(U(2026, 11, 27, 18, 0)), "crypto")
 check("周五 20:00 EST（北京周六 09:00 白天）-> crypto（r2.2 起币全天）", cyc.trading_mode(U(2026, 11, 28, 1, 0)), "crypto")
 check("周六 10:00 UTC（北京 18:00 晚间开始）-> crypto", cyc.trading_mode(U(2026, 11, 28, 10, 0)), "crypto")
 check("周六 09:59 UTC（北京 17:59 白天）-> crypto（r2.2 起币全天）", cyc.trading_mode(U(2026, 11, 28, 9, 59)), "crypto")

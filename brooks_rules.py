@@ -36,6 +36,7 @@ FIRST_ENTRY_STRENGTH_MODE = os.environ.get("PA_FIRST_ENTRY_STRENGTH_MODE", "stru
 
 MACRO_MIN_STOP_PCT = 0.01       # macro_trend_3r：最小结构止损距离 1.0%（压低手续费占 R 比例至 <10%）
 MACRO_TARGET_RR = 3.0           # macro_trend_3r：顺大级别趋势吃肥尾，单一 3.0R 止盈目标
+MACRO_ASSUMED_WIN_RATE = 0.31   # 计划与轮询报价共用的模型假设，未经实盘校准
 DEFAULT_ENTRY_PROFILE = "macro_trend_3r"   # r5.0 默认启用正期望宏观顺势 3R 组合（设 PA_ENTRY_PROFILE=legacy 回 r4.0.1）
 
 
@@ -86,7 +87,8 @@ def expectancy_r(p: float, rr: float, stop_pct: float, cost_win_pct: float, cost
 
 
 def rule_market_quote_rejection(is_long, entry, stop, tp1, quote, max_chase_r, *,
-                                cost_win_pct=None, cost_loss_pct=None, min_stop_pct=MIN_STOP_PCT):
+                                cost_win_pct=None, cost_loss_pct=None, min_stop_pct=MIN_STOP_PCT,
+                                entry_profile=None):
     """Check a polled trend entry at the observed price; None means it may proceed."""
     try:
         entry, stop, tp1, quote, max_chase_r, min_stop_pct = map(
@@ -110,11 +112,15 @@ def rule_market_quote_rejection(is_long, entry, stop, tp1, quote, max_chase_r, *
     if rr < MIN_RR - 1e-9:
         return f"按现价 {quote} 重算盈亏比 {rr:.2f} 不足 {MIN_RR:g}，不追"
     stop_pct = risk / quote
+    macro = entry_profile == "macro_trend_3r"
+    if macro:
+        min_stop_pct = max(min_stop_pct, MACRO_MIN_STOP_PCT)
     if stop_pct < min_stop_pct - 1e-9:
         return f"现价 {quote} 距止损不足 {min_stop_pct:.2%}，不追"
     if stop_pct > MAX_STOP_PCT + 1e-9:
         return f"现价 {quote} 距止损超过 {MAX_STOP_PCT:.2%}，不追"
-    ev = expectancy_r(win_prob(rr), rr, stop_pct, cw, cl)
+    probability = MACRO_ASSUMED_WIN_RATE if macro else win_prob(rr)
+    ev = expectancy_r(probability, rr, stop_pct, cw, cl)
     if ev <= 0 or not math.isfinite(ev):
         return f"按现价 {quote} 重算扣成本期望 {ev:+.3f}R 不为正，不追"
     return None
@@ -366,7 +372,7 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
         need_strong = stance != "极度激进"
         first_strength = strength
         if stance == "均衡" and FIRST_ENTRY_STRENGTH_MODE != "legacy":
-            first_ai = judge_always_in(frame, strength_mode=FIRST_ENTRY_STRENGTH_MODE)
+            first_ai = f24 if macro_3r else judge_always_in(frame, strength_mode=FIRST_ENTRY_STRENGTH_MODE)
             confirmed = first_ai.branch == f24.branch and f"强{f24.branch}" in (first_ai.reason or "")
             first_strength = "强" if confirmed else "未确认"
             note("2.4.H1L1", "是" if confirmed else "否", f"{tag} 结构强度：{first_strength}")
@@ -398,16 +404,15 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
 
     def price(signal_bar, tier: str, signal_tf: str, vbars=None) -> dict:
         """§10 定价（止损、目标都按主周期结构），过交易者方程和 trade_metrics 校验。"""
+        vr = (ctx["volume"] if not vbars or vbars is bars else volume_state(vbars)).get("ratio")
         if trial:
             # r3.5：放宽过档位过滤的单要看成交量——信号棒的量不低于前 20 根的中位数；量查不到也不试
-            vr = volume_state(vbars or bars).get("ratio")
             if vr is None or vr < TRIAL_MIN_VOLUME_RATIO:
                 return done("wait", f"试仓要信号棒的成交量不低于前 20 根的中位数（量比 "
                                     f"{'—' if vr is None else f'{vr:.2f}'}），等放量（{'；'.join(trial)}）", setup=tag)
             tier = "试仓"   # 放宽过档位过滤的单一律按试仓做（仓位最小）
         # r3.18 强趋势末段跟踪用 is_runner（§2.4 强 AIL + 放量、非试仓）；r3.22 回踩入场用 pullback。
-        vr_runner = volume_state(vbars or bars).get("ratio")
-        is_runner = bool(strength == "强" and not trial and vr_runner is not None and vr_runner >= RUNNER_MIN_VOLUME_RATIO)
+        is_runner = bool(not macro_3r and strength == "强" and not trial and vr is not None and vr >= RUNNER_MIN_VOLUME_RATIO)
         # r3.22（用户“非强趋势单做突破回踩”）：只有均衡档的二次入场投机单回踩进（追高最吃亏的那批）；强趋势（is_runner）
         # 在突破点追（r3.18 让它吃大行情、等回踩会踏空），保守档本就是最严格的趋势确认单、也直接追（不削弱它）。
         pullback = False if macro_3r else bool(stance == "均衡" and not is_runner and not trial)
@@ -415,8 +420,8 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
         # 低量弱突破照样挡，有据、低误杀）。r3.24 原本还有 breakout_quality=failed/wick_probe 闸，但核心池 A/B 回测
         # 显示它把本该盈利的突破误杀（约 -21R/周）——breakout_quality 是"最近那次突破站没站稳"的过去式环境标签、不是
         # 本单的入场预测，故 r3.24.1 去掉该闸、只留量闸。追弱突破的残余由 r3.22 回踩入场 + 前向 per-setup 数据继续兜。
-        if not trial and vr_runner is not None and vr_runner < BREAKOUT_MIN_VOLUME_RATIO:
-            return done("wait", f"突破信号棒量比 {vr_runner:.2f} < {BREAKOUT_MIN_VOLUME_RATIO:g}，量不足不追", setup=tag)
+        if not trial and vr is not None and vr < BREAKOUT_MIN_VOLUME_RATIO:
+            return done("wait", f"突破信号棒量比 {vr:.2f} < {BREAKOUT_MIN_VOLUME_RATIO:g}，量不足不追", setup=tag)
         sb_h, sb_l, sb_c = float(signal_bar.high), float(signal_bar.low), float(signal_bar.close)
         if long:
             brk = sb_h + tick
@@ -457,7 +462,6 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
             return done("reject", f"到前{'高' if long else '低'}的盈亏比 {rr:.2f} 不足 {min_rr:g}（§10 空间不足）",
                         setup=tag)
         if macro_3r:
-            is_runner = False
             runner_atr = None
             tp1 = round_to_tick(entry + MACRO_TARGET_RR * risk if long else entry - MACRO_TARGET_RR * risk, tick, up=long)
             rr = abs(tp1 - entry) / risk
@@ -489,9 +493,9 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
             struct = ([x for _, x in piv_lo] + list(feats.supports or ()) + [signal_bar.low]) if long else \
                 ([x for _, x in piv_hi] + list(feats.resistances or ()) + [signal_bar.high])
             stages = stop_stages(long, entry, stop, _atr_of(frame), struct, tick)
-        p = 0.31 if macro_3r else win_prob(rr)
-        e = equation(p, rr, stop_pct)
+        p = MACRO_ASSUMED_WIN_RATE if macro_3r else win_prob(rr)
         cw, cl = _costs()
+        e = expectancy_r(p, rr, stop_pct, cw, cl)
         plan = {"order_type": "突破单", "order_direction": "做多" if long else "做空",
                 "entry_price": entry, "stop_loss_price": stop, "take_profit_price": tp1,
                 "take_profit_price_2": tp2, "take_profit_price_3": tp3, "stop_stages": stages,
@@ -514,8 +518,14 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
         if e <= 0:
             return done("reject", f"扣成本后期望 {e:+.3f}R 不为正（§10.3）", setup=tag, plan=plan)
         from pa_agent.util import trade_metrics as tm
-        errs = [x for x in tm.validate_order_trade_metrics(dict(plan), apply_rr_cap_adjustment=False)
-                if "trader equation" not in x and not (macro_3r and "exceeds maximum" in x)]   # 方程已按突破单成本算过；macro_trend_3r 放开 2R 封顶允许 3R
+        if macro_3r:
+            errs = tm.validate_order_trade_metrics(
+                dict(plan), apply_rr_cap_adjustment=False, tp1_rr_cap_override=MACRO_TARGET_RR
+            )
+        else:
+            # Legacy pricing already checked expectancy with its own unrounded probability.
+            errs = [x for x in tm.validate_order_trade_metrics(dict(plan), apply_rr_cap_adjustment=False)
+                    if "trader equation" not in x]
         if errs:
             return done("reject", "价位校验不通过：" + "；".join(errs)[:300], setup=tag, plan=plan)
         return done("trade", f"{tag} {'做多' if long else '做空'}（{tier}单，{signal_tf} 信号棒）：突破单 {entry}，"

@@ -491,9 +491,22 @@ def validate_order_trade_metrics(
     bar_analysis: dict[str, Any] | None = None,
     apply_rr_cap_adjustment: bool = True,
     allow_single_target: bool = False,
+    tp1_rr_cap_override: float | None = None,
 ) -> list[str]:
-    """Validate entry/TP/SL geometry, RR floor, and trader equation for live orders."""
+    """Validate prices and expectancy. Only the fixed macro breakout can opt into 3R."""
     order_type = decision.get("order_type")
+    if tp1_rr_cap_override is not None:
+        if (tp1_rr_cap_override != 3.0 or apply_rr_cap_adjustment
+                or decision.get("entry_profile") != "macro_trend_3r" or order_type != "突破单"
+                or decision.get("take_profit_price_2") is not None
+                or decision.get("take_profit_price_3") is not None
+                or decision.get("runner") or decision.get("stop_stages") or decision.get("pullback")):
+            return ["TP1 cap override requires a fixed-stop, single-target macro_trend_3r breakout at 3R"]
+        prices = ("entry_price", "stop_loss_price", "take_profit_price")
+        if not all(_finite_positive(decision.get(key)) for key in prices):
+            return ["macro_trend_3r requires finite positive prices"]
+        if decision.get("order_direction") not in ("做多", "做空"):
+            return ["macro_trend_3r requires an explicit long or short direction"]
     if order_type not in ("限价单", "突破单", "市价单"):
         return []
 
@@ -525,7 +538,7 @@ def validate_order_trade_metrics(
             "order_type=不下单 with 10.3=否"
         )
 
-    max_rr = max_risk_reward_ratio()
+    max_rr = max_risk_reward_ratio() if tp1_rr_cap_override is None else tp1_rr_cap_override
     if max_rr is not None and ratio > max_rr + 1e-9:
         errors.append(
             f"decision prices: risk_reward {rr['ratio_text']} exceeds maximum "
@@ -573,6 +586,7 @@ def validate_order_trade_metrics(
             )
         )
 
-    errors.extend(validate_take_profit_2_geometry(decision, allow_single_target=allow_single_target))
+    if tp1_rr_cap_override is None:
+        errors.extend(validate_take_profit_2_geometry(decision, allow_single_target=allow_single_target))
 
     return errors

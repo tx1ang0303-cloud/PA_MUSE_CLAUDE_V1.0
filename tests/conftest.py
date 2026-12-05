@@ -52,7 +52,6 @@ sys.modules["trade_guard"] = _trade_guard_stub
 # 其中 test_us_session.py 还会调用真实的 get_selection()，美股时段运行会请求 OKX 并改写当天的选标缓存。
 # 需要时在 VM 上手动运行：.venv-pa/bin/python tests/test_xxx.py（建议在休市时段）
 collect_ignore = [
-    "test_tier2_neutral.py",
     "test_trend_filter.py",
     "test_us_session.py",
     "test_weekend_crypto.py",
@@ -60,6 +59,12 @@ collect_ignore = [
 
 
 import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _isolate_crypto_switch(monkeypatch):
+    """保留历史用例的币种开启口径。V6 专项独立覆盖缺省暂停与显式开关。"""
+    monkeypatch.setenv("PA_CRYPTO_ENABLED", "true")
 
 
 @pytest.fixture(autouse=True)

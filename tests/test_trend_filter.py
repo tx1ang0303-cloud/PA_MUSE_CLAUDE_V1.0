@@ -84,44 +84,4 @@ finally:
     cyc._TREND_CACHE.clear()
 
 print(f"\n{len(PASS)} 通过，{len(FAIL)} 失败：{FAIL}")
-
-
-# --- next_bar_agrees（用户 2026-11-28 20:27 定“用上”：只拦反向，不抬门槛）---
-def nbp(direction, bullish=40, bearish=40, neutral=20, unpredictable=False):
-    return {"direction": direction,
-            "probabilities": {"bullish": bullish, "bearish": bearish, "neutral": neutral},
-            "unpredictable": unpredictable}
-
-
-ok, _ = cyc.next_bar_agrees(nbp("bullish", 50, 30), True)
-check("下根看多 + 做多 -> 通过", ok, True)
-ok, _ = cyc.next_bar_agrees(nbp("bearish", 30, 50), False)
-check("下根看空 + 做空 -> 通过", ok, True)
-ok, _ = cyc.next_bar_agrees(nbp("bearish", 30, 50), True)
-check("下根看空 + 做多 -> 否决", ok, False)
-ok, _ = cyc.next_bar_agrees(nbp("bullish", 50, 30), False)
-check("下根看多 + 做空 -> 否决", ok, False)
-ok, _ = cyc.next_bar_agrees(nbp("neutral", 33, 33, 34), True)
-check("下根中性 + 做多 -> 放行", ok, True)
-ok, _ = cyc.next_bar_agrees(nbp("neutral", 33, 33, 34), False)
-check("下根中性 + 做空 -> 放行", ok, True)
-ok, _ = cyc.next_bar_agrees(nbp("bullish", 50, 30, unpredictable=True), False)
-check("下根不可预测 -> 放行", ok, True)
-ok, _ = cyc.next_bar_agrees(None, True)
-check("无下根预期 -> 放行", ok, True)
-ok, _ = cyc.next_bar_agrees({}, False)
-check("空字典 -> 放行", ok, True)
-
-# --- 下根 K 线豁免：限价单豁免，只拦市价对冲单（用户 2026-11-28 21:08）---
-_orig_positions = cyc.positions
-cyc.positions = lambda inst: [{"posSide": "long", "pos": 0.08}, {"posSide": "short", "pos": 0}]
-check("只有多仓 + 做多 -> 不是对冲（限价豁免）", cyc._is_hedge_order("BTC-USDT-SWAP", True), False)
-check("只有多仓 + 做空 -> 是对冲（市价拦）", cyc._is_hedge_order("BTC-USDT-SWAP", False), True)
-cyc.positions = lambda inst: []
-check("无仓 + 做多 -> 不是对冲", cyc._is_hedge_order("BTC-USDT-SWAP", True), False)
-cyc.positions = lambda inst: None
-check("查不到仓位 -> 保守按对冲算", cyc._is_hedge_order("BTC-USDT-SWAP", True), True)
-cyc.positions = _orig_positions
-
-print(f"\n{len(PASS)} 通过，{len(FAIL)} 失败：{FAIL}")
 sys.exit(1 if FAIL else 0)

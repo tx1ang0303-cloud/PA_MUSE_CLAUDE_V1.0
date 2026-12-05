@@ -1752,11 +1752,9 @@ def breaker_status(inst_ids: list[str], log) -> str:
     if pnl is None:
         log("熔断检查失败（查不到平仓记录，或当日平仓笔数超过一屏 100 条），保守处理：本轮不开新仓。")
         return "unknown"
-    from brooks_rules import macro_trend_3r_profile_enabled
-    eff_limit = 15.0 if macro_trend_3r_profile_enabled() else DAILY_LOSS_LIMIT
-    log(f"今日已实现盈亏（只算系统的单）{pnl:+.2f} USDT（熔断线 -{eff_limit:.0f}；"
+    log(f"今日已实现盈亏（只算系统的单）{pnl:+.2f} USDT（熔断线 -{DAILY_LOSS_LIMIT:.2f}，"
         f"手动单 {_LAST_MANUAL_PNL[0]:+.2f} 不算）")
-    if pnl <= -eff_limit:
+    if pnl <= -DAILY_LOSS_LIMIT:
         why = _breaker_cancelled_today()
         if why:
             log(f"熔断线已到（今日已亏 {abs(pnl):.2f} USDT），但用户取消了今天的熔断限制（{why}），照常开仓。")
