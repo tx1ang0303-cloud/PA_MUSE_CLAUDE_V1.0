@@ -320,7 +320,10 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
     trial: list = []   # r3.5：这一单靠试仓档放宽了哪几条
     # ── 1a'. 宏观多周期顺势共振闸门（macro_trend_3r：4H 均线多空排列 + 日线 520 同向）──────────
     if macro_3r:
-        ok_4h = bool(htf_4h_ma and (htf_4h_ma.get("align_bull") if long else htf_4h_ma.get("align_bear")))
+        eff_4h_ma = htf_4h_ma
+        if eff_4h_ma is None and str(getattr(frame, "timeframe", "")).lower() == "4h":
+            eff_4h_ma = ma_state([b.close for b in bars])
+        ok_4h = bool(eff_4h_ma and (eff_4h_ma.get("align_bull") if long else eff_4h_ma.get("align_bear")))
         ok_1d = bool(htf_1d_ma and (htf_1d_ma.get("above") if long else htf_1d_ma.get("below")))
         note("HTF", "是" if (ok_4h and ok_1d) else "否", f"4H排列={ok_4h} 日线520={ok_1d}")
         if not (ok_4h and ok_1d):
@@ -512,7 +515,7 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
             return done("reject", f"扣成本后期望 {e:+.3f}R 不为正（§10.3）", setup=tag, plan=plan)
         from pa_agent.util import trade_metrics as tm
         errs = [x for x in tm.validate_order_trade_metrics(dict(plan), apply_rr_cap_adjustment=False)
-                if "trader equation" not in x and not (macro_3r and "RR" in x)]   # 方程已按突破单成本算过（更严）
+                if "trader equation" not in x and not (macro_3r and "exceeds maximum" in x)]   # 方程已按突破单成本算过；macro_trend_3r 放开 2R 封顶允许 3R
         if errs:
             return done("reject", "价位校验不通过：" + "；".join(errs)[:300], setup=tag, plan=plan)
         return done("trade", f"{tag} {'做多' if long else '做空'}（{tier}单，{signal_tf} 信号棒）：突破单 {entry}，"

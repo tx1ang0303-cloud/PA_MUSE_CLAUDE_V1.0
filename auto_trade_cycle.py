@@ -103,8 +103,8 @@ MIN_RISK_PCT = 0.003
 # 2026-11-29 审查新增的开关与记录：
 ALLOW_HEDGE = False  # False：已有反向仓位时 Tier 2a/2b 不开对冲仓，直接跳过（Tier 1 仍是先平反向仓再开）
 TIER2B_MODE = "shadow"  # "shadow" 只记录本来会下的单、不下单；回放验证期望为正后再改 "live"
-# r5.0：4H+1H 宏观顺势共振（4H 均线排列 + 日线 520）+ 最小 1% 止损 + 3R 肥尾止盈 + 单笔 1% 风险 / 最高 20x 杠杆 / 日熔断 3%（停用 15m 与区间挂单）。
-CONFIG_VERSION = "2026-12-05-r5.0"  # 每次改参数或逻辑都更新（r4.0：试仓档关闭（TRIAL_ENABLED=False）+ 动态筛选关闭、固定 8+8 核心池（用户 2026-12-02“在 3.28 基础上去掉试仓，改为核心池，直接变为 4.0”）；其余继承 r3.28（MAX_TRIGGERS=5、RANGE_LOOKBACK=60、r3.26/26.1 修复）。r3.28：趋势 MAX_TRIGGERS 3→5(用户「做好3.28」)——回撤里已触发几次判"趋势可能转弱"停手的上限 3→5。趋势闸回测 审查/trend_gate_sweep.py：币-顺势 总R +2.65→+46.7、胜率 36%→44%、信号更多(强趋势磨升时第4/5次回撤触发反而更好、SOXL 类错过的就是这段)；留 5 不设不限、保趋势衰竭/瀑布安全阀；仅改此一条，闸4 量比小正(币0.7)、闸6 RR 不清晰、闸1/2/3(不在回撤/K1定义/已触发)代码级待后续。r3.27：区间 RANGE_LOOKBACK 100→60(用户「改成 60 先」)——回测 审查/range_lookback_sweep.py 显示 60 与 100 合格区间数≈持平(748 vs 769)、期望在噪声内(48 反更差=非单调)，降更短(48/36)合格数反降+更多被最小止损门砍；碰沿次数 RANGE_MIN_TOUCHES=2 与前后三分之一结构闸不动；同步解锁 test_safety_bounds 的 LOCKED_R30_ENGINE。r3.26.1：GPT 复核 r3.26 发现 3 条修不彻底(只改单元/本地路径、漏并行生产路径)，本版全补完——#2 撤单先查状态、状态未知/仍live 都不释放预留(原先读成交量后再查状态、第二次查询失败会误释放)；#3 回踩单只走每轮检查、不挂交易所条件单(交易所条件单在回踩价就触发、绕过突破确认)；#4 runner 端到端穿进 detail/state(原 detail 无 runner→尾仓是空操作)+attach_missing_oco/reconcile 按「持仓−固定尾仓」定量(原对账把尾仓当差额重分成满仓、r3.18 从没真生效)，尾仓按原始开仓张数固定。r3.26：GPT 执行层审查修复 5 项——①杠杆命令硬失败也停不下主单、②撤单补"待终态确认"再释放预留、③回踩单先确认突破再等回踩入场、④runner 单给末段留尾仓(r3.18 才真生效)、⑤r3.25 抢占门槛改"挂得久为主+期望护栏+埋点"(原 0.30R 数学不可达=死功能)；r3.25：额度抢占/撤旧换新——更优的新区间信号被"额度不够"挡住时，撤掉别的标的上期望更低、挂够久、记录了期望的旧区间单腾额度，三重保守闸，只动区间挂单；r3.24.2：只读工具改动、交易逻辑不变——export_history 加 --insts CLI，可拉动态筛进来的山寨 ZEC/ENA/UNI 等历史供"高波动→只做区间"选标调整回测验证；r3.24.1：P0-1 回测收敛去质量闸留量闸 + export_data 上传带 sha 修 422；r3.24：对抗式深度审计修复 9 项）
+# r5.0.3：修复 brooks_rules.decide 在 macro_trend_3r 下被 trade_metrics 2R 上限拦截（0 信号 bug），并保留美股时段 stocks 独立运行。
+CONFIG_VERSION = "2026-12-05-r5.0.3"  # 每次改参数或逻辑都更新（r4.0：试仓档关闭（TRIAL_ENABLED=False）+ 动态筛选关闭、固定 8+8 核心池（用户 2026-12-02“在 3.28 基础上去掉试仓，改为核心池，直接变为 4.0”）；其余继承 r3.28（MAX_TRIGGERS=5、RANGE_LOOKBACK=60、r3.26/26.1 修复）。r3.28：趋势 MAX_TRIGGERS 3→5(用户「做好3.28」)——回撤里已触发几次判"趋势可能转弱"停手的上限 3→5。趋势闸回测 审查/trend_gate_sweep.py：币-顺势 总R +2.65→+46.7、胜率 36%→44%、信号更多(强趋势磨升时第4/5次回撤触发反而更好、SOXL 类错过的就是这段)；留 5 不设不限、保趋势衰竭/瀑布安全阀；仅改此一条，闸4 量比小正(币0.7)、闸6 RR 不清晰、闸1/2/3(不在回撤/K1定义/已触发)代码级待后续。r3.27：区间 RANGE_LOOKBACK 100→60(用户「改成 60 先」)——回测 审查/range_lookback_sweep.py 显示 60 与 100 合格区间数≈持平(748 vs 769)、期望在噪声内(48 反更差=非单调)，降更短(48/36)合格数反降+更多被最小止损门砍；碰沿次数 RANGE_MIN_TOUCHES=2 与前后三分之一结构闸不动；同步解锁 test_safety_bounds 的 LOCKED_R30_ENGINE。r3.26.1：GPT 复核 r3.26 发现 3 条修不彻底(只改单元/本地路径、漏并行生产路径)，本版全补完——#2 撤单先查状态、状态未知/仍live 都不释放预留(原先读成交量后再查状态、第二次查询失败会误释放)；#3 回踩单只走每轮检查、不挂交易所条件单(交易所条件单在回踩价就触发、绕过突破确认)；#4 runner 端到端穿进 detail/state(原 detail 无 runner→尾仓是空操作)+attach_missing_oco/reconcile 按「持仓−固定尾仓」定量(原对账把尾仓当差额重分成满仓、r3.18 从没真生效)，尾仓按原始开仓张数固定。r3.26：GPT 执行层审查修复 5 项——①杠杆命令硬失败也停不下主单、②撤单补"待终态确认"再释放预留、③回踩单先确认突破再等回踩入场、④runner 单给末段留尾仓(r3.18 才真生效)、⑤r3.25 抢占门槛改"挂得久为主+期望护栏+埋点"(原 0.30R 数学不可达=死功能)；r3.25：额度抢占/撤旧换新——更优的新区间信号被"额度不够"挡住时，撤掉别的标的上期望更低、挂够久、记录了期望的旧区间单腾额度，三重保守闸，只动区间挂单；r3.24.2：只读工具改动、交易逻辑不变——export_history 加 --insts CLI，可拉动态筛进来的山寨 ZEC/ENA/UNI 等历史供"高波动→只做区间"选标调整回测验证；r3.24.1：P0-1 回测收敛去质量闸留量闸 + export_data 上传带 sha 修 422；r3.24：对抗式深度审计修复 9 项）
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 TIER2B_SHADOW_LOG = BASE / "tier2b_shadow.jsonl"  # Tier 2b 影子单记录
 
@@ -2859,6 +2859,8 @@ def run_rules_shadow(selected, modes):
     只负责“出结论 + 记录”："off" 时到此为止；"rules" 时由调用方把 trade 结论登记为待触发突破单。"""
     results = []
     if brooks_rules.macro_trend_3r_profile_enabled():
+        if "stocks" in modes:
+            results += _run_rules_market("stocks", symbols_for_pa([x for x in selected if x in POOL_STOCKS]))
         if "crypto" in modes:
             todo = symbols_for_pa(list(POOL_CRYPTO), limit=len(POOL_CRYPTO))
             results += _run_rules_market("crypto4h", todo)
