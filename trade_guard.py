@@ -30,9 +30,13 @@ MAX_DEV = 0.02  # 用户 2026-11-28 11:49 全放宽：偏离上限 1% -> 2%（�
 TIME_STOP_HOURS = 8  # 平仓设计（用户 2026-11-28 11:23 三项全做）：持仓超 8 小时未碰 TP1，市价平掉
 
 
+def _okx_profile() -> str:
+    return os.environ.get("PA_OKX_PROFILE", "").strip() or "live"
+
+
 def _okx_json(*args, timeout=60):
     try:
-        r = subprocess.run(["okx", "--profile", "live", "--json", *args],
+        r = subprocess.run(["okx", "--profile", _okx_profile(), "--json", *args],
                            capture_output=True, text=True, timeout=timeout)
         return json.loads(r.stdout)
     except Exception:
@@ -40,7 +44,7 @@ def _okx_json(*args, timeout=60):
 
 
 def _okx(*args, timeout=60):
-    r = subprocess.run(["okx", "--profile", "live", *args],
+    r = subprocess.run(["okx", "--profile", _okx_profile(), *args],
                        capture_output=True, text=True, timeout=timeout)
     return r.returncode == 0, r.stdout + r.stderr
 
@@ -1241,12 +1245,14 @@ def protect_profits(inst_id: str, log, tick_sz: float | None = None):
             rec["peak_ts"] = round(time.time() * 1000)
             gain = ((peak - entry) if long else (entry - peak)) / r0
             trails = []
-            if gain >= PROFIT_LOCK_R:
+            from brooks_rules import macro_trend_3r_profile_enabled
+            macro_3r = macro_trend_3r_profile_enabled()
+            if not macro_3r and gain >= PROFIT_LOCK_R:
                 lk = entry + PROFIT_LOCK_FRAC * (peak - entry)
                 lk = max(lk, be) if long else min(lk, be)
                 lk = round_to_tick(lk, tick_sz, up=not long) if tick_sz else round(lk, 10)
                 trails.append((lk, "浮盈锁利"))
-            if gain >= PROFIT_BE_R and not rec.get("breakeven"):
+            if not macro_3r and gain >= PROFIT_BE_R and not rec.get("breakeven"):
                 trails.append((be, "浮盈保本"))   # 审查修正：锁一半那个价已经被跌穿时，退一步到保本
             ra = _f(rec.get("runner_atr"))
             if rec.get("runner") and done >= 2 and ra:   # r3.18：强趋势末段（TP2 已成交、末段 1/3 无固定 TP3）按峰值回撤 RUNNER_TRAIL_ATR 个 ATR 跟踪
@@ -1336,6 +1342,9 @@ def close_stale_positions(inst_id: str, log):
     TP1 已成交过的（张数减半、已保本）不管，让它自己走到 TP2/止损；r3.11 起浮盈保护已把止损挪到保本以上的也不管（已保本）。
     开仓时间只取持仓 cTime，拿不到就跳过本轮（不猜——2026-11-28 复查 L4：
     state 的 updated_at 是记录最后更新时间，晚于开仓，会低估仓龄）。"""
+    from brooks_rules import macro_trend_3r_profile_enabled
+    if macro_trend_3r_profile_enabled():
+        return   # macro_trend_3r：4H/1H 顺势 3R 持仓自然跨天，不做 8 小时强制截断
     state = load_state()
     saved = state.get("positions") or {}
     now_ms = time.time() * 1000
@@ -1743,9 +1752,11 @@ def breaker_status(inst_ids: list[str], log) -> str:
     if pnl is None:
         log("熔断检查失败（查不到平仓记录，或当日平仓笔数超过一屏 100 条），保守处理：本轮不开新仓。")
         return "unknown"
-    log(f"今日已实现盈亏（只算系统的单）{pnl:+.2f} USDT（熔断线 -{DAILY_LOSS_LIMIT:.0f}；"
+    from brooks_rules import macro_trend_3r_profile_enabled
+    eff_limit = 15.0 if macro_trend_3r_profile_enabled() else DAILY_LOSS_LIMIT
+    log(f"今日已实现盈亏（只算系统的单）{pnl:+.2f} USDT（熔断线 -{eff_limit:.0f}；"
         f"手动单 {_LAST_MANUAL_PNL[0]:+.2f} 不算）")
-    if pnl <= -DAILY_LOSS_LIMIT:
+    if pnl <= -eff_limit:
         why = _breaker_cancelled_today()
         if why:
             log(f"熔断线已到（今日已亏 {abs(pnl):.2f} USDT），但用户取消了今天的熔断限制（{why}），照常开仓。")

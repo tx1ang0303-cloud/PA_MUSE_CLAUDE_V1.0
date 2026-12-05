@@ -74,8 +74,15 @@ def run(symbols, timeframe: str = "15m", bars: int = 100, fetch=None, early_time
             frame = fetch(sym, timeframe)
             early = fetch(sym, early_timeframe) if early_timeframe else None
             trend = brooks_rules.ma_state(closes(sym, trend_timeframe)) if trend_timeframe else None
-            res = brooks_rules.decide(frame, float(tick) if tick else None, early_frame=early,
-                                      stance=stance, trend_ma=trend)
+            if brooks_rules.macro_trend_3r_profile_enabled():
+                c4 = [b.close for b in frame.bars] if timeframe.lower() == "4h" else closes(sym, "4h")
+                htf_4h = brooks_rules.ma_state(c4)
+                htf_1d = brooks_rules.ma_state(closes(sym, "1d"))
+                res = brooks_rules.decide(frame, float(tick) if tick else None, early_frame=early,
+                                          stance=stance, trend_ma=trend, htf_4h_ma=htf_4h, htf_1d_ma=htf_1d)
+            else:
+                res = brooks_rules.decide(frame, float(tick) if tick else None, early_frame=early,
+                                          stance=stance, trend_ma=trend)
             res["k1_ts"] = frame.bars[0].ts_open
             res["k1_close"] = frame.bars[0].close
             if trend:

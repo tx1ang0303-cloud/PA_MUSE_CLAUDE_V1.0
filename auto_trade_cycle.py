@@ -55,8 +55,8 @@ from types import SimpleNamespace
 from pathlib import Path
 import brooks_rules
 
-BASE = Path("/home/hatch/workspace/okx-demo-setup")
-VENV_PY = BASE / ".venv-pa" / "bin" / "python"
+BASE = Path(os.environ.get("PA_BASE_DIR") or "/home/hatch/workspace/okx-demo-setup")
+VENV_PY = Path(sys.executable) if os.environ.get("PA_BASE_DIR") else (BASE / ".venv-pa" / "bin" / "python")
 LOG = BASE / "auto_trade.log"
 RISK_PER_TRADE_PCT = 0.04   # r3.10 A 档（用户 2026-11-30“靠到我的量级大概要怎么调整，收益快，风险可控”“那就按A来先，师傅可以稍微再放大一些？4%？”）：1% → 4%
 #   （r3.7 用户“总仓位不变的情况下，你可以动态调整每个标的的购买量，不再限制”，选 1%；r3.9“适当放大”1.5% 没单独上线）
@@ -103,8 +103,8 @@ MIN_RISK_PCT = 0.003
 # 2026-11-29 审查新增的开关与记录：
 ALLOW_HEDGE = False  # False：已有反向仓位时 Tier 2a/2b 不开对冲仓，直接跳过（Tier 1 仍是先平反向仓再开）
 TIER2B_MODE = "shadow"  # "shadow" 只记录本来会下的单、不下单；回放验证期望为正后再改 "live"
-# r4.0.1：区间边界与强趋势判定、旧入场单对账及市价执行前复核。
-CONFIG_VERSION = "2026-12-02-r4.0.1"  # 每次改参数或逻辑都更新（r4.0：试仓档关闭（TRIAL_ENABLED=False）+ 动态筛选关闭、固定 8+8 核心池（用户 2026-12-02“在 3.28 基础上去掉试仓，改为核心池，直接变为 4.0”）；其余继承 r3.28（MAX_TRIGGERS=5、RANGE_LOOKBACK=60、r3.26/26.1 修复）。r3.28：趋势 MAX_TRIGGERS 3→5(用户「做好3.28」)——回撤里已触发几次判"趋势可能转弱"停手的上限 3→5。趋势闸回测 审查/trend_gate_sweep.py：币-顺势 总R +2.65→+46.7、胜率 36%→44%、信号更多(强趋势磨升时第4/5次回撤触发反而更好、SOXL 类错过的就是这段)；留 5 不设不限、保趋势衰竭/瀑布安全阀；仅改此一条，闸4 量比小正(币0.7)、闸6 RR 不清晰、闸1/2/3(不在回撤/K1定义/已触发)代码级待后续。r3.27：区间 RANGE_LOOKBACK 100→60(用户「改成 60 先」)——回测 审查/range_lookback_sweep.py 显示 60 与 100 合格区间数≈持平(748 vs 769)、期望在噪声内(48 反更差=非单调)，降更短(48/36)合格数反降+更多被最小止损门砍；碰沿次数 RANGE_MIN_TOUCHES=2 与前后三分之一结构闸不动；同步解锁 test_safety_bounds 的 LOCKED_R30_ENGINE。r3.26.1：GPT 复核 r3.26 发现 3 条修不彻底(只改单元/本地路径、漏并行生产路径)，本版全补完——#2 撤单先查状态、状态未知/仍live 都不释放预留(原先读成交量后再查状态、第二次查询失败会误释放)；#3 回踩单只走每轮检查、不挂交易所条件单(交易所条件单在回踩价就触发、绕过突破确认)；#4 runner 端到端穿进 detail/state(原 detail 无 runner→尾仓是空操作)+attach_missing_oco/reconcile 按「持仓−固定尾仓」定量(原对账把尾仓当差额重分成满仓、r3.18 从没真生效)，尾仓按原始开仓张数固定。r3.26：GPT 执行层审查修复 5 项——①杠杆命令硬失败也停不下主单、②撤单补"待终态确认"再释放预留、③回踩单先确认突破再等回踩入场、④runner 单给末段留尾仓(r3.18 才真生效)、⑤r3.25 抢占门槛改"挂得久为主+期望护栏+埋点"(原 0.30R 数学不可达=死功能)；r3.25：额度抢占/撤旧换新——更优的新区间信号被"额度不够"挡住时，撤掉别的标的上期望更低、挂够久、记录了期望的旧区间单腾额度，三重保守闸，只动区间挂单；r3.24.2：只读工具改动、交易逻辑不变——export_history 加 --insts CLI，可拉动态筛进来的山寨 ZEC/ENA/UNI 等历史供"高波动→只做区间"选标调整回测验证；r3.24.1：P0-1 回测收敛去质量闸留量闸 + export_data 上传带 sha 修 422；r3.24：对抗式深度审计修复 9 项）
+# r5.0：4H+1H 宏观顺势共振（4H 均线排列 + 日线 520）+ 最小 1% 止损 + 3R 肥尾止盈 + 单笔 1% 风险 / 最高 20x 杠杆 / 日熔断 3%（停用 15m 与区间挂单）。
+CONFIG_VERSION = "2026-12-05-r5.0"  # 每次改参数或逻辑都更新（r4.0：试仓档关闭（TRIAL_ENABLED=False）+ 动态筛选关闭、固定 8+8 核心池（用户 2026-12-02“在 3.28 基础上去掉试仓，改为核心池，直接变为 4.0”）；其余继承 r3.28（MAX_TRIGGERS=5、RANGE_LOOKBACK=60、r3.26/26.1 修复）。r3.28：趋势 MAX_TRIGGERS 3→5(用户「做好3.28」)——回撤里已触发几次判"趋势可能转弱"停手的上限 3→5。趋势闸回测 审查/trend_gate_sweep.py：币-顺势 总R +2.65→+46.7、胜率 36%→44%、信号更多(强趋势磨升时第4/5次回撤触发反而更好、SOXL 类错过的就是这段)；留 5 不设不限、保趋势衰竭/瀑布安全阀；仅改此一条，闸4 量比小正(币0.7)、闸6 RR 不清晰、闸1/2/3(不在回撤/K1定义/已触发)代码级待后续。r3.27：区间 RANGE_LOOKBACK 100→60(用户「改成 60 先」)——回测 审查/range_lookback_sweep.py 显示 60 与 100 合格区间数≈持平(748 vs 769)、期望在噪声内(48 反更差=非单调)，降更短(48/36)合格数反降+更多被最小止损门砍；碰沿次数 RANGE_MIN_TOUCHES=2 与前后三分之一结构闸不动；同步解锁 test_safety_bounds 的 LOCKED_R30_ENGINE。r3.26.1：GPT 复核 r3.26 发现 3 条修不彻底(只改单元/本地路径、漏并行生产路径)，本版全补完——#2 撤单先查状态、状态未知/仍live 都不释放预留(原先读成交量后再查状态、第二次查询失败会误释放)；#3 回踩单只走每轮检查、不挂交易所条件单(交易所条件单在回踩价就触发、绕过突破确认)；#4 runner 端到端穿进 detail/state(原 detail 无 runner→尾仓是空操作)+attach_missing_oco/reconcile 按「持仓−固定尾仓」定量(原对账把尾仓当差额重分成满仓、r3.18 从没真生效)，尾仓按原始开仓张数固定。r3.26：GPT 执行层审查修复 5 项——①杠杆命令硬失败也停不下主单、②撤单补"待终态确认"再释放预留、③回踩单先确认突破再等回踩入场、④runner 单给末段留尾仓(r3.18 才真生效)、⑤r3.25 抢占门槛改"挂得久为主+期望护栏+埋点"(原 0.30R 数学不可达=死功能)；r3.25：额度抢占/撤旧换新——更优的新区间信号被"额度不够"挡住时，撤掉别的标的上期望更低、挂够久、记录了期望的旧区间单腾额度，三重保守闸，只动区间挂单；r3.24.2：只读工具改动、交易逻辑不变——export_history 加 --insts CLI，可拉动态筛进来的山寨 ZEC/ENA/UNI 等历史供"高波动→只做区间"选标调整回测验证；r3.24.1：P0-1 回测收敛去质量闸留量闸 + export_data 上传带 sha 修 422；r3.24：对抗式深度审计修复 9 项）
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 TIER2B_SHADOW_LOG = BASE / "tier2b_shadow.jsonl"  # Tier 2b 影子单记录
 
@@ -212,6 +212,8 @@ _SIDE_CN = {"long": "多", "short": "空"}
 #   股票：日线 MA5/MA20（520 状态）定方向，美股时段内 15m Brooks 形态入场；
 #       收盘前 1 小时不开新仓，收盘前 15 分钟平掉当天开的股票仓（不过夜，用户选）。
 MARKET_RULES = {
+    "crypto4h": {"label": "币4H", "name": "币 4H", "stance": "均衡", "timeframe": "4h", "early_timeframe": "1h",
+                 "trend_timeframe": None, "confirm_minutes": 480, "early_minutes": 60},
     "crypto": {"label": "币", "name": "币 1H", "stance": "均衡", "timeframe": "1h", "early_timeframe": "15m",
                "trend_timeframe": None, "confirm_minutes": 120, "early_minutes": RULES_TRIGGER_MINUTES},
     # r2.8（用户 2026-11-30 定“符合条件的 15 分钟也可以下单”）：币另跑一套 15m 独立规则（同 r2.6，均衡档，
@@ -236,7 +238,7 @@ MARKET_RULES = {
 }
 STOCK_CLOSED_TREND_ENABLED = True      # r3.2：正股休市时段的股票顺势系统
 STOCK_CLOSED_MARGIN_FACTOR = 0.25      # 休市时段的股票顺势单一律四分之一仓（合约周末成交清淡）
-HOURLY_OF = {"crypto15": "crypto", "stocks15": "stocks1h"}   # 15m 系统让给同一市场的 1H 系统
+HOURLY_OF = {"crypto": "crypto4h", "crypto15": "crypto", "stocks15": "stocks1h"}   # 低级别系统让给同一市场的高级别系统
 STOCK_NO_NEW_BEFORE_CLOSE_MIN = 60     # 收盘前 60 分钟起股票不开新仓
 STOCK_OPEN_BUFFER_MIN = 15             # r3.4（用户 2026-11-30“还要考虑竞价和开盘那一瞬间的波动”）：开盘后头 15 分钟不开新仓
 STOCK_FLAT_BEFORE_CLOSE_MIN = 15       # 收盘前 15 分钟起平掉当天开的股票仓
@@ -361,6 +363,8 @@ def _entry_block_reason(inst, tier=None, *, range_entry=False):
     """当前配置是否仍允许这张入场单。旧计划和新的规则判定共用此检查。"""
     if not range_entry and brooks_rules.range_net_rr_profile_enabled():
         return "净赔率区间模式仅允许区间入场"
+    if range_entry and brooks_rules.macro_trend_3r_profile_enabled():
+        return "macro_trend_3r 模式已停用负期望区间单"
     if not any(s["inst"] == inst and s.get("active", True) for s in POOL):
         return "标的不在当前可开仓池中"
     if tier and tier.rsplit("-", 1)[-1] == "试仓":
@@ -446,8 +450,12 @@ def ensure_okx_cli():
     return False
 
 
+def _okx_profile() -> str:
+    return os.environ.get("PA_OKX_PROFILE", "").strip() or "live"
+
+
 def okx_json(*args):
-    r = run(["okx", "--profile", "live", "--json", *args], timeout=60)
+    r = run(["okx", "--profile", _okx_profile(), "--json", *args], timeout=60)
     try:
         return json.loads(r.stdout)
     except Exception:
@@ -1195,6 +1203,8 @@ def total_margin():
 
 def day_risk_limit():
     """r3.13 当前每日风险上限（USDT）= 动态总额度 × 基础比例（MAX_DAY_RISK_USDT / MAX_TOTAL_MARGIN = 90/500 = 0.18）。"""
+    if brooks_rules.macro_trend_3r_profile_enabled():
+        return round(total_margin() * 0.03, 4)   # macro_trend_3r：每日最大风险收敛至总额度 3%（3R 熔断）
     return _DYN_DAY_RISK
 
 
@@ -1267,6 +1277,8 @@ def refresh_quota(inst_ids, now=None):
 def risk_usdt_for(factor):
     """r3.7：这一档打到止损（含成本）最多亏多少 USDT = 总额度 × RISK_PER_TRADE_PCT × 档位系数 / RISK_REF_FACTOR。
     r3.13：总额度用动态的 total_margin()。"""
+    if brooks_rules.macro_trend_3r_profile_enabled():
+        return total_margin() * 0.01   # macro_trend_3r：每单等权 1.0% 风险定仓（分散最多 5 仓）
     return total_margin() * RISK_PER_TRADE_PCT * float(factor) / RISK_REF_FACTOR
 
 
@@ -1283,6 +1295,8 @@ def risk_margin(dec, is_long, factor, lev_mult=1.0, max_lever=None):
         return None
     if (stop >= entry) if is_long else (stop <= entry):
         return None
+    if brooks_rules.macro_trend_3r_profile_enabled():
+        max_lever = min(int(max_lever or 20), 20)   # macro_trend_3r：单仓最高 20 倍杠杆封顶（与用户手动单上限一致）
     lev = int(dynamic_leverage(is_long, entry, stop, dec.get("trade_confidence"), mult=lev_mult, max_lever=max_lever))
     risk = risk_usdt_for(f)
     m = risk_sized_margin(is_long, entry, entry, stop, lev, risk, MAX_TRADE_MARGIN, cost_loss_of(dec))
@@ -1559,8 +1573,11 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
            "--short-margin", str(short_margin),
            "--lev-mult", str(lev_mult),
            "--execute", "--confirm-live"]
-    if sym.get("max_lever"):   # r3.8：交易所这个合约的最大杠杆（候选池的合约信息）
-        cmd += ["--max-lever", str(int(sym["max_lever"]))]
+    eff_max_lever = sym.get("max_lever")
+    if brooks_rules.macro_trend_3r_profile_enabled():
+        eff_max_lever = min(int(eff_max_lever or 20), 20)
+    if eff_max_lever:   # r3.8：交易所这个合约的最大杠杆（或 macro_trend_3r 的 20x 封顶）
+        cmd += ["--max-lever", str(int(eff_max_lever))]
     if rm:   # r3.7 审查修正：张数由桥接按它自己的价格和杠杆算
         cmd += ["--risk-usdt", str(round(risk_send, 6)), "--max-margin", str(max_margin),
                 "--min-risk-pct", str(MIN_RISK_PCT)]
@@ -1908,7 +1925,7 @@ def _cancel_trigger(inst, st, why):
     if not algo:
         return True
     try:
-        r = run(["okx", "--profile", "live", "--json", "swap", "algo", "cancel", "--instId", inst,
+        r = run(["okx", "--profile", _okx_profile(), "--json", "swap", "algo", "cancel", "--instId", inst,
                  "--algoId", str(algo)], timeout=60)
         rows = _manual_rows(json.loads(r.stdout)) if r.returncode == 0 else None
         ack = any(isinstance(row, dict) and str(row.get("algoId")) == str(algo)
@@ -2841,6 +2858,12 @@ def run_rules_shadow(selected, modes):
     每个市场用自己的参数运行 pa_rules_run.py（不调用模型），结论记 rules_shadow.jsonl。
     只负责“出结论 + 记录”："off" 时到此为止；"rules" 时由调用方把 trade 结论登记为待触发突破单。"""
     results = []
+    if brooks_rules.macro_trend_3r_profile_enabled():
+        if "crypto" in modes:
+            todo = symbols_for_pa(list(POOL_CRYPTO), limit=len(POOL_CRYPTO))
+            results += _run_rules_market("crypto4h", todo)
+            results += _run_rules_market("crypto", todo)
+        return results
     if "stocks" in modes:
         results += _run_rules_market("stocks", symbols_for_pa([x for x in selected if x in POOL_STOCKS]))
     if "crypto" in modes:
@@ -3283,7 +3306,7 @@ def _cancel_range_order(inst, o, why):
     if not oid:
         return True
     try:
-        r = run(["okx", "--profile", "live", "swap", "cancel", "--instId", inst, "--ordId", str(oid)], timeout=60)
+        r = run(["okx", "--profile", _okx_profile(), "swap", "cancel", "--instId", inst, "--ordId", str(oid)], timeout=60)
         ok = r.returncode == 0
     except Exception as e:
         log(f"[{inst}] [区间] 撤区间单 {oid} 异常：{e}")
@@ -4327,6 +4350,7 @@ def main():
     except Exception as e:
         log(f"[手动] 判断用户手动操作异常：{e}")
     range_only = brooks_rules.range_net_rr_profile_enabled()
+    macro_3r = brooks_rules.macro_trend_3r_profile_enabled()
     if SIGNAL_SOURCE == "rules":
         try:
             process_rule_triggers()
@@ -4338,7 +4362,7 @@ def main():
             process_rule_triggers()
         # r3.2：正股休市时段，股票合约照币的做法跑 1H / 15m 顺势（交易时段的股票系统这时不跑；离正股开始交易 1 小时起
         # 不开新仓、15 分钟前平掉）。同一标的和区间系统互斥，先占住的那套做
-        if not range_only and STOCK_CLOSED_TREND_ENABLED and pa_round and range_entries_allowed():
+        if not range_only and not macro_3r and STOCK_CLOSED_TREND_ENABLED and pa_round and range_entries_allowed():
             try:
                 register_rule_setups(run_closed_stock_trend())
                 process_rule_triggers()
@@ -4346,15 +4370,15 @@ def main():
                 log(f"[规则] 休市时段股票顺势异常：{e}")
         # r3.0：股票区间系统（正股不交易的时段；离正股开始交易不到 1 小时就不挂新单）。每轮（5 分钟）都按最新 K 线
         # 重算区间、调整挂单（用户 2026-11-30：挂单价要动态调整），记录只在 PA 轮次写，免得记录文件太大
-        if RANGE_ENABLED and range_entries_allowed():
+        if not macro_3r and RANGE_ENABLED and range_entries_allowed():
             try:
                 register_range_setups(run_range_rules("stocks", record=pa_round))
             except Exception as e:
                 log(f"[区间] 登记异常：{e}")
-        else:
+        elif not macro_3r:
             _observe_stock_ranges_if_due(cycle_started_at)
         # r3.1：币区间系统，24 小时每轮都跑
-        if RANGE_CRYPTO_ENABLED:
+        if not macro_3r and RANGE_CRYPTO_ENABLED:
             try:
                 register_range_setups(run_range_rules("crypto", record=pa_round))
             except Exception as e:

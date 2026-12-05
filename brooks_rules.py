@@ -34,6 +34,14 @@ from typing import Any
 
 FIRST_ENTRY_STRENGTH_MODE = os.environ.get("PA_FIRST_ENTRY_STRENGTH_MODE", "structural")
 
+MACRO_MIN_STOP_PCT = 0.01       # macro_trend_3r：最小结构止损距离 1.0%（压低手续费占 R 比例至 <10%）
+MACRO_TARGET_RR = 3.0           # macro_trend_3r：顺大级别趋势吃肥尾，单一 3.0R 止盈目标
+DEFAULT_ENTRY_PROFILE = "macro_trend_3r"   # r5.0 默认启用正期望宏观顺势 3R 组合（设 PA_ENTRY_PROFILE=legacy 回 r4.0.1）
+
+
+def macro_trend_3r_profile_enabled() -> bool:
+    return os.getenv("PA_ENTRY_PROFILE", DEFAULT_ENTRY_PROFILE).strip().lower() == "macro_trend_3r"
+
 MIN_STOP_PCT = 0.003            # 与 trade_metrics.MIN_STOP_DISTANCE_PCT、auto_trade_cycle.MIN_RISK_PCT 一致（测试检查）
 MAX_STOP_PCT = 0.03             # 结构止损超过 3%：日内不做
 MIN_RR, MAX_RR = 1.0, 2.0       # 规则书 §10：RR < 1 不做，> 2 封顶
@@ -250,7 +258,8 @@ def _tick_of(frame: Any, tick: float | None) -> float:
 
 
 def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
-           stance: str = DEFAULT_STANCE, trend_ma: dict | None = None) -> dict:
+           stance: str = DEFAULT_STANCE, trend_ma: dict | None = None, *,
+           htf_4h_ma: dict | None = None, htf_1d_ma: dict | None = None) -> dict:
     """对主周期的已收盘 K 线快照（bars[0] = K1）给出决定：trade / wait / reject。
     early_frame：盯盘周期（币用 15m）快照，给了就允许提前单；trend_ma：均线确认的来源（股票传日线的
     ma_state，不传就用主周期自己的收盘价）。"""
@@ -289,9 +298,10 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
         note("3.5", "是", feats.spike_aftermath_hint)
         return done("wait", f"尖峰后有反转风险（§3.5 路径 C：{feats.spike_aftermath_hint}），观望")
 
+    macro_3r = macro_trend_3r_profile_enabled()
     direction, f23 = judge_direction(frame)
     note("2.3", f23.answer, direction)
-    f24 = judge_always_in(frame)
+    f24 = judge_always_in(frame, strength_mode=FIRST_ENTRY_STRENGTH_MODE) if macro_3r else judge_always_in(frame)
     rs = f24.reason or ""
     strength = ("强" if ("强AIL" in rs or "强AIS" in rs)
                 else "仅背景" if "仅背景确认" in rs else "近端弱")
@@ -308,6 +318,13 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
         return done("wait", f"不在 Always In 状态（§2.4 无，§2.3 {direction}）：只顺势，观望")
 
     trial: list = []   # r3.5：这一单靠试仓档放宽了哪几条
+    # ── 1a'. 宏观多周期顺势共振闸门（macro_trend_3r：4H 均线多空排列 + 日线 520 同向）──────────
+    if macro_3r:
+        ok_4h = bool(htf_4h_ma and (htf_4h_ma.get("align_bull") if long else htf_4h_ma.get("align_bear")))
+        ok_1d = bool(htf_1d_ma and (htf_1d_ma.get("above") if long else htf_1d_ma.get("below")))
+        note("HTF", "是" if (ok_4h and ok_1d) else "否", f"4H排列={ok_4h} 日线520={ok_1d}")
+        if not (ok_4h and ok_1d):
+            return done("wait", f"macro_trend_3r：4H 均线排列（{ok_4h}）或日线 520（{ok_1d}）未同向共振，观望")
     # ── 1b. 均线确认（按档位）─────────────────────────────────────────────────
     if stance in ("均衡", "保守"):
         ma = trend_ma or ma_state([b.close for b in bars])
@@ -390,7 +407,7 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
         is_runner = bool(strength == "强" and not trial and vr_runner is not None and vr_runner >= RUNNER_MIN_VOLUME_RATIO)
         # r3.22（用户“非强趋势单做突破回踩”）：只有均衡档的二次入场投机单回踩进（追高最吃亏的那批）；强趋势（is_runner）
         # 在突破点追（r3.18 让它吃大行情、等回踩会踏空），保守档本就是最严格的趋势确认单、也直接追（不削弱它）。
-        pullback = bool(stance == "均衡" and not is_runner and not trial)
+        pullback = False if macro_3r else bool(stance == "均衡" and not is_runner and not trial)
         # P0-1（r3.24 审计 → r3.24.1 回测收敛）：非试仓突破单加"量闸"——信号棒量比低于下限不追（ZEC 量比 0.25 这类
         # 低量弱突破照样挡，有据、低误杀）。r3.24 原本还有 breakout_quality=failed/wick_probe 闸，但核心池 A/B 回测
         # 显示它把本该盈利的突破误杀（约 -21R/周）——breakout_quality 是"最近那次突破站没站稳"的过去式环境标签、不是
@@ -426,6 +443,8 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
             return done("reject", f"结构止损不足入场价的 {MIN_STOP_PCT:.1%}，更远处也没有结构位（§10）", setup=tag)
         risk = abs(entry - stop)
         stop_pct = risk / entry
+        if macro_3r and stop_pct < MACRO_MIN_STOP_PCT - 1e-12:
+            return done("reject", f"macro_trend_3r：结构止损 {stop_pct:.2%} 不足 {MACRO_MIN_STOP_PCT:.1%}（手续费占比偏高）", setup=tag)
         if stop_pct > MAX_STOP_PCT:
             return done("reject", f"结构止损 {stop_pct:.2%} 超过 {MAX_STOP_PCT:.0%}，日内不做", setup=tag)
         if target is None or ((target - entry) if long else (entry - target)) <= 0:
@@ -434,31 +453,40 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
         if rr < min_rr - 1e-9:
             return done("reject", f"到前{'高' if long else '低'}的盈亏比 {rr:.2f} 不足 {min_rr:g}（§10 空间不足）",
                         setup=tag)
-        rr = min(rr, MAX_RR)
-        tp1 = round_to_tick(entry + rr * risk if long else entry - rr * risk, tick, up=not long)
-        rr = abs(tp1 - entry) / risk
-        if rr < min_rr - 1e-9:   # 取整把盈亏比压到下限以下时，改为远离入场的方向取整
-            tp1 = round_to_tick(entry + min_rr * risk if long else entry - min_rr * risk, tick, up=long)
+        if macro_3r:
+            is_runner = False
+            runner_atr = None
+            tp1 = round_to_tick(entry + MACRO_TARGET_RR * risk if long else entry - MACRO_TARGET_RR * risk, tick, up=long)
             rr = abs(tp1 - entry) / risk
-        mm = [m.target_price for m in feats.measured_moves if m.kind == ("leg_up" if long else "leg_down")]
-        far = entry + 2 * (tp1 - entry)
-        if mm:
-            far = max(far, mm[0]) if long else min(far, mm[0])
-        tp2 = round_to_tick(far, tick, up=long)
-        # r3.2 分段：TP3 在 TP2 外再一个 TP1 距离（留给行情延续）；前两段止损按 ATR 和结构位（波段点、支撑阻力、
-        # 信号棒另一端）定，放不下就少段
-        ladder = tp_ladder(long, entry, (tp1, tp2, round_to_tick(tp2 + (tp1 - entry), tick, up=long)), tick)
-        tp3 = ladder[2] if len(ladder) == 3 else None
-        # r3.18（用户 2026-12-01“放开跑”）：强趋势单（上面的 is_runner：§2.4 强 AIL + 放量、非试仓）末段 1/3 不设固定 TP3，
-        # 交给 protect_profits 按峰值回撤 RUNNER_TRAIL_ATR 个 ATR 跟踪（放开 2R 封顶、让大趋势多吃）；弱 / 试仓单仍三段固定止盈。
-        runner_atr = _atr_of(frame) if is_runner else None
-        if is_runner:
+            tp2 = None
             tp3 = None
-        piv_hi, piv_lo = _pivots(bars[:40])
-        struct = ([x for _, x in piv_lo] + list(feats.supports or ()) + [signal_bar.low]) if long else \
-            ([x for _, x in piv_hi] + list(feats.resistances or ()) + [signal_bar.high])
-        stages = stop_stages(long, entry, stop, _atr_of(frame), struct, tick)
-        p = win_prob(rr)
+            stages = []
+        else:
+            rr = min(rr, MAX_RR)
+            tp1 = round_to_tick(entry + rr * risk if long else entry - rr * risk, tick, up=not long)
+            rr = abs(tp1 - entry) / risk
+            if rr < min_rr - 1e-9:   # 取整把盈亏比压到下限以下时，改为远离入场的方向取整
+                tp1 = round_to_tick(entry + min_rr * risk if long else entry - min_rr * risk, tick, up=long)
+                rr = abs(tp1 - entry) / risk
+            mm = [m.target_price for m in feats.measured_moves if m.kind == ("leg_up" if long else "leg_down")]
+            far = entry + 2 * (tp1 - entry)
+            if mm:
+                far = max(far, mm[0]) if long else min(far, mm[0])
+            tp2 = round_to_tick(far, tick, up=long)
+            # r3.2 分段：TP3 在 TP2 外再一个 TP1 距离（留给行情延续）；前两段止损按 ATR 和结构位（波段点、支撑阻力、
+            # 信号棒另一端）定，放不下就少段
+            ladder = tp_ladder(long, entry, (tp1, tp2, round_to_tick(tp2 + (tp1 - entry), tick, up=long)), tick)
+            tp3 = ladder[2] if len(ladder) == 3 else None
+            # r3.18（用户 2026-12-01“放开跑”）：强趋势单（上面的 is_runner：§2.4 强 AIL + 放量、非试仓）末段 1/3 不设固定 TP3，
+            # 交给 protect_profits 按峰值回撤 RUNNER_TRAIL_ATR 个 ATR 跟踪（放开 2R 封顶、让大趋势多吃）；弱 / 试仓单仍三段固定止盈。
+            runner_atr = _atr_of(frame) if is_runner else None
+            if is_runner:
+                tp3 = None
+            piv_hi, piv_lo = _pivots(bars[:40])
+            struct = ([x for _, x in piv_lo] + list(feats.supports or ()) + [signal_bar.low]) if long else \
+                ([x for _, x in piv_hi] + list(feats.resistances or ()) + [signal_bar.high])
+            stages = stop_stages(long, entry, stop, _atr_of(frame), struct, tick)
+        p = 0.31 if macro_3r else win_prob(rr)
         e = equation(p, rr, stop_pct)
         cw, cl = _costs()
         plan = {"order_type": "突破单", "order_direction": "做多" if long else "做空",
@@ -475,6 +503,8 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
                 "tier": tier, "signal_tf": signal_tf, "stance": stance,
                 # 周期触发后按现价重算期望要用（r2.6.1）：突破单吃单入场的两侧成本
                 "cost_win_pct": round(cw, 6), "cost_loss_pct": round(cl, 6)}
+        if macro_3r:
+            plan["entry_profile"] = "macro_trend_3r"
         note("10.3", "是" if e > 0 else "否",
              f"{tier}单：胜率 {p:.0%}、RR {rr:.2f}、止损 {stop_pct:.2%}，扣成本后期望 {e:+.3f}R")
         note("STG", "是", f"止损 {len(stages) + 1} 段 {stages + [stop]}；止盈 {[x for x in (tp1, tp2, tp3) if x]}")
@@ -482,7 +512,7 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
             return done("reject", f"扣成本后期望 {e:+.3f}R 不为正（§10.3）", setup=tag, plan=plan)
         from pa_agent.util import trade_metrics as tm
         errs = [x for x in tm.validate_order_trade_metrics(dict(plan), apply_rr_cap_adjustment=False)
-                if "trader equation" not in x]   # 方程已按突破单成本算过（更严）
+                if "trader equation" not in x and not (macro_3r and "RR" in x)]   # 方程已按突破单成本算过（更严）
         if errs:
             return done("reject", "价位校验不通过：" + "；".join(errs)[:300], setup=tag, plan=plan)
         return done("trade", f"{tag} {'做多' if long else '做空'}（{tier}单，{signal_tf} 信号棒）：突破单 {entry}，"

@@ -132,6 +132,9 @@ def dynamic_leverage(is_long: bool, entry: float, sl: float, confidence, mult=1.
     if (confidence or 0) < FULL_LEVERAGE_MIN_CONFIDENCE:
         lev = max(floor, int(lev * 0.7))
     try:   # r3.8：交易所这个合约的最大杠杆（候选池里有的合约上限低于 50x）
+        from brooks_rules import macro_trend_3r_profile_enabled
+        if macro_trend_3r_profile_enabled():
+            max_lever = min(int(max_lever or 20), 20)
         if max_lever and int(max_lever) >= 1:
             cap, floor = min(cap, int(max_lever)), min(floor, int(max_lever))
     except (TypeError, ValueError):
@@ -169,9 +172,13 @@ def find_last(obj):
     return None
 
 
+def _okx_profile() -> str:
+    return os.environ.get("PA_OKX_PROFILE", "").strip() or "live"
+
+
 def okx_json(*args, timeout=30):
     try:
-        r = subprocess.run(["okx", "--profile", "live", "--json", *args],
+        r = subprocess.run(["okx", "--profile", _okx_profile(), "--json", *args],
                            capture_output=True, text=True, timeout=timeout)
         return json.loads(r.stdout)
     except Exception:
@@ -397,14 +404,14 @@ def build_fallback_cmds(inst_id: str, pos_side: str, sl: float, tp_levels, legs=
     side = "sell" if is_long else "buy"
     cmds = []
     for px, s in tp_levels:
-        cmds.append(["okx", "--profile", "live", "swap", "algo", "place",
+        cmds.append(["okx", "--profile", _okx_profile(), "swap", "algo", "place",
                      "--instId", inst_id, "--side", side,
                      "--posSide", pos_side, "--ordType", "conditional",
                      "--sz", str(s), "--tdMode", "isolated", "--reduceOnly",
                      "--tpTriggerPx", str(px), "--tpOrdPx=-1"])
     total = round(sum(s for _, s in tp_levels), 8)
     for px, s in (legs or [(sl, total)]):
-        cmds.append(["okx", "--profile", "live", "swap", "algo", "place",
+        cmds.append(["okx", "--profile", _okx_profile(), "swap", "algo", "place",
                      "--instId", inst_id, "--side", side,
                      "--posSide", pos_side, "--ordType", "conditional",
                      "--sz", str(s), "--tdMode", "isolated", "--reduceOnly",
@@ -441,7 +448,7 @@ def tp_limit_orders(rows, pos_side: str) -> list:
 def build_tp_limit_cmd(inst_id: str, pos_side: str, px: float, sz: float,
                        reduce_only: bool = True):
     side = "sell" if pos_side == "long" else "buy"
-    cmd = ["okx", "--profile", "live", "swap", "place",
+    cmd = ["okx", "--profile", _okx_profile(), "swap", "place",
            "--instId", inst_id, "--side", side, "--posSide", pos_side,
            "--ordType", "post_only", "--px", str(px), "--sz", str(sz), "--tdMode", "isolated"]
     if reduce_only:
@@ -451,7 +458,7 @@ def build_tp_limit_cmd(inst_id: str, pos_side: str, px: float, sz: float,
 
 def build_tp_algo_cmd(inst_id: str, pos_side: str, px: float, sz: float):
     side = "sell" if pos_side == "long" else "buy"
-    return ["okx", "--profile", "live", "swap", "algo", "place",
+    return ["okx", "--profile", _okx_profile(), "swap", "algo", "place",
             "--instId", inst_id, "--side", side,
             "--posSide", pos_side, "--ordType", "conditional",
             "--sz", str(sz), "--tdMode", "isolated", "--reduceOnly",
@@ -460,7 +467,7 @@ def build_tp_algo_cmd(inst_id: str, pos_side: str, px: float, sz: float):
 
 def build_sl_algo_cmd(inst_id: str, pos_side: str, sl: float, sz: float, td_mode: str = "isolated"):
     side = "sell" if pos_side == "long" else "buy"
-    return ["okx", "--profile", "live", "swap", "algo", "place",
+    return ["okx", "--profile", _okx_profile(), "swap", "algo", "place",
             "--instId", inst_id, "--side", side,
             "--posSide", pos_side, "--ordType", "conditional",
             "--sz", str(sz), "--tdMode", td_mode, "--reduceOnly",
@@ -700,10 +707,10 @@ def build_commands(dec: dict, inst_id: str, long_margin: float,
     ord_type = "market" if force_market else (
         "limit" if dec.get("order_type") in ("限价单", "突破单") else "market")
     cmds = []
-    cmds.append(["okx", "--profile", "live", "swap", "leverage",
+    cmds.append(["okx", "--profile", _okx_profile(), "swap", "leverage",
                  "--instId", inst_id, "--lever", lever,
                  "--mgnMode", "isolated", "--posSide", pos_side])
-    cmd = ["okx", "--profile", "live", "swap", "place",
+    cmd = ["okx", "--profile", _okx_profile(), "swap", "place",
            "--instId", inst_id, "--side", side, "--posSide", pos_side,
            "--ordType", ord_type, "--sz", str(sz), "--tdMode", "isolated"]
     if ord_type == "limit":
@@ -761,7 +768,7 @@ def record_protection(detail: dict):
 # 成交那一刻止损就在；止盈在成交后由每轮防护按记录的计划挂限价单（同 r2.4）。
 # 注意：值为负数的参数必须用等号连起来（--orderPx=-1），否则 CLI 把 -1 当成另一个选项（实测报错）。
 def build_trigger_entry_cmd(inst_id: str, detail: dict):
-    cmd = ["okx", "--profile", "live", "--json", "swap", "algo", "place",
+    cmd = ["okx", "--profile", _okx_profile(), "--json", "swap", "algo", "place",
             "--instId", inst_id, "--tdMode", "isolated",
             "--side", detail["side"], "--posSide", detail["posSide"],
             "--ordType", "trigger", "--sz", str(detail["sz"]),
@@ -861,7 +868,7 @@ def place_trigger_entry(inst_id: str, detail: dict, run=None):
 # 成交那一刻止损就在；止盈在成交后由每轮防护按计划挂（TP1 区间中线，TP2 对面边缘——也就是反手单的价位）。
 # post_only 在价格已越过挂单价时会被交易所直接撤掉（它会吃单），周期下一轮发现没挂上会重挂。
 def build_range_entry_cmd(inst_id: str, detail: dict):
-    cmd = ["okx", "--profile", "live", "--json", "swap", "place",
+    cmd = ["okx", "--profile", _okx_profile(), "--json", "swap", "place",
             "--instId", inst_id, "--tdMode", "isolated",
             "--side", detail["side"], "--posSide", detail["posSide"],
             "--ordType", "post_only", "--px", str(detail["entry_price"]), "--sz", str(detail["sz"]),
@@ -998,7 +1005,7 @@ def main():
         return 0
 
     if args.allow_hedge:
-        hedge_cmd = ["okx", "--profile", "live", "account", "set-position-mode",
+        hedge_cmd = ["okx", "--profile", _okx_profile(), "account", "set-position-mode",
                      "--posMode", "hedge"]
         print("仓位模式：", " ".join(hedge_cmd), flush=True)
         if execute:

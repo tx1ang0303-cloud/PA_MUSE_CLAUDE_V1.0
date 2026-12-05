@@ -22,7 +22,9 @@ os.environ["PA_GUARD_BASE"] = tempfile.mkdtemp(prefix="pa_guard_test_")
 # r3.8：候选池缓存也指到临时目录（VM 上的 instruments_meta.json 会让标的池多出候选，按核心池写的测试就挂了）
 os.environ["PA_UNIVERSE_FILE"] = os.path.join(os.environ["PA_GUARD_BASE"], "instruments_meta.json")
 # r3.13：动态额度账本也指到临时目录（测试不读 / 不写 VM 的真实 quota_ledger.json）
-os.environ["PA_QUOTA_FILE"] = os.path.join(os.environ["PA_GUARD_BASE"], "quota_ledger.json")
+os.environ["PA_QUOTA_FILE"] = os.path.join(os.environ["PA_QUOTA_FILE"] if "PA_QUOTA_FILE" in os.environ else os.path.join(os.environ["PA_GUARD_BASE"], "quota_ledger.json"))
+# r5.0：旧版回归测试默认在 legacy 配置下运行；r5.0 默认行为由 test_macro_trend_3r_profile 专项验证
+os.environ.setdefault("PA_ENTRY_PROFILE", "legacy")
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
