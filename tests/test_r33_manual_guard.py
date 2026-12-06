@@ -45,7 +45,7 @@ def test_user_stop_replaces_the_backstop_and_user_orders_are_never_touched(monke
     ex = FakeEx(positions=[POS], fills=[MANUAL_FILL], price=100.5)
     _wire(monkeypatch, tg, ex)
     tg.protect_manual_positions(INST, lambda m: None, 0.01)
-    ex.algos.append({"algoId": "user1", "posSide": "long", "slTriggerPx": "95", "sz": "3", "state": "live", "tag": ""})
+    ex.algos.append({"instId": INST, "side":"sell", "ordType":"conditional", "slOrdPx":"-1", "slTriggerPxType":"last", "tdMode":"cross", "algoId": "user1", "posSide": "long", "slTriggerPx": "95", "sz": "3", "state": "live", "tag": ""})
     tg.protect_manual_positions(INST, lambda m: None, 0.01)
     assert [a["algoId"] for a in ex.algos] == ["user1"]                               # 系统那张撤掉，用户的留着
     assert "algoId" not in (tg.load_state().get("manual_guard") or {}).get(f"{INST}|long", {})   # r3.4：只留最有利价格

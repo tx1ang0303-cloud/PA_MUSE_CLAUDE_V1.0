@@ -46,6 +46,11 @@ class FakeEx:
         self.calls, self.placed, self.tps = [], [], []
 
     def okx_json(self, *args, timeout=60):
+        if args[:3] == ("swap", "algo", "place") and "--clOrdId" in args:
+            if self.run_cmd(list(args)):
+                a = self.algos[-1]
+                return [{"algoId":a["algoId"], "algoClOrdId":a["algoClOrdId"], "sCode":"0"}]
+            return None
         if args[:2] == ("account", "positions"):
             return [dict(p) for p in self.positions]
         if args[:2] == ("swap", "orders"):
@@ -78,7 +83,9 @@ class FakeEx:
         self.placed.append(cmd)
         if "algo" in cmd and "--slTriggerPx" in cmd:
             d = dict(zip(cmd, cmd[1:]))
-            self.algos.append({"algoId": f"n{len(self.placed)}", "posSide": d["--posSide"], "sz": d["--sz"],
+            self.algos.append({"instId":d.get("--instId"), "side":d.get("--side"),
+                               "algoClOrdId":d.get("--clOrdId"), "slOrdPx":"-1",
+                               "slTriggerPxType":"last", "tdMode":d.get("--tdMode"), "ordType":"conditional", "algoId": f"n{len(self.placed)}", "posSide": d["--posSide"], "sz": d["--sz"],
                                "slTriggerPx": d["--slTriggerPx"], "state": "live", "tag": "CLI", "cTime": "5000"})
         return True
 

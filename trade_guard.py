@@ -15,10 +15,12 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import subprocess
 import time
 from datetime import datetime, timezone, timedelta
+from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 from pathlib import Path
 
 # r3.2.3：测试时用 PA_GUARD_BASE 指到临时目录，绝不读 VM 上的真实状态文件（熔断取消开关、区间状态）；线上不设这个变量
@@ -129,6 +131,13 @@ def open_positions(inst_id: str):
         return None
     out = []
     for e in rows:
+        if inst_id == _SOXL:
+            # In hedge mode invalid quantities are unknown. Never report flat.
+            if not isinstance(e, dict) or e.get("instId", inst_id) != inst_id:
+                return None
+            size = _f(e.get("pos"))
+            if size is None or not math.isfinite(size) or size < 0:
+                return None
         pos = _f(e.get("pos")) or 0
         if pos > 0:
             out.append({"posSide": e.get("posSide"), "pos": pos,
@@ -1426,7 +1435,7 @@ def _closed_owner(row: dict, state: dict) -> str:
 
 # ── 手动仓兜底止损（r3.3，用户 2026-11-30“我自己操作会存在保护来不及挂的情况”“多空双爆”，选“只防爆仓”）──────────
 # 用户自己开的仓完全没有止损时，系统挂一张兜底止损：开仓价到强平价 MANUAL_LIQ_GUARD_FRAC 处（只在快爆仓时出手，不干预
-# 正常的来回）；用户一挂自己的止损，系统就撤掉自己这张；用户自己的单一张不碰。每轮跟随持仓张数和强平价（加了保证金、
+# 正常的来回）。SOXL 首次可计算时锁住总价差风险，后续只收紧。系统不改单用户止损。其他合约仍跟随强平价（加了保证金、
 # 改了杠杆时强平价会变）。周期 5 分钟一轮、ops/manual_guard.py 每分钟一轮——下单时在 App 里勾选止盈止损才是第一道保护。
 MANUAL_LIQ_GUARD_FRAC = 0.75
 # r3.4 浮盈保护（用户 2026-11-30“同时保护浮盈”）：价格往有利方向走了 MANUAL_BE_GAIN，系统止损挪到保本（+0.1% 手续费）；
@@ -1525,21 +1534,255 @@ def _recent_1m_closes(inst_id: str, since_ms: float) -> list:
     return out
 
 
-def protect_manual_positions(inst_id: str, log, tick_sz: float | None = None):
-    """手动仓的系统止损（r3.3 只防爆仓的兜底；r3.4 浮盈保护）。只挂、改、撤系统自己记下的那张；用户的单一张不碰。
-    r3.6 审查修正：新仓 / 用户加仓（均价变了）时最有利价格和止损类型重算，系统那张（还在的话）按新仓改价、改张数；
-    算不出新价位（强平价缺失、全仓强平价跑到另一侧、贴着强平价）时留着原来那张；已挂着的兜底只跟着强平价挪，不因现价
-    越过往强平价放松；用户的止损要盖满整笔仓（张数够、而且和系统的一样紧或更紧）系统才撤自己那张；新挂的单带
-    --cxlOnClosePos（仓位平掉时交易所自动撤），交易所不认这个旗标时退回不带。"""
+def _manual_positive(v):
+    x = _f(v)
+    return x if x is not None and math.isfinite(x) and x > 0 else None
+
+
+def _manual_configured_cap(log, ct_val):
+    key = "PA_SOXL_MANUAL_MAX_RISK_USDT"
+    raw = os.environ.get(key)
+    if raw is None:
+        return None
+    if not _manual_positive(raw) or not _manual_positive(ct_val):
+        log(f"[{_SOXL}] ALERT {key} 或合约面值无效，未应用 USDT 上限，沿用原有保护预算。")
+        return None
+    # Convert positive USDT amount to the persisted price-gap × contracts unit.
+    return Decimal(raw) / Decimal(str(ct_val))
+
+
+def _manual_risk_target(side, avg, pos, prices, saved_budget=None, tick_sz=None, *, cap=None):
+    """Return requested trigger and non-increasing price-gap × contracts budget.
+
+    The constant contract multiplier cancels for the same linear instrument.
+    This bounds gross open exposure at the trigger, excluding execution costs,
+    gaps and P&L previously realized on partial closes.
+    """
+    if side not in ("long", "short") or not _manual_positive(avg) or not _manual_positive(pos):
+        raise ValueError("持仓方向、均价或张数无效")
+    sign = 1 if side == "long" else -1
+    price, size = Decimal(str(avg)), Decimal(str(pos))
+    levels = [Decimal(str(px)) for px in prices if _manual_positive(px)]
+    budget = None
+    if saved_budget is not None:
+        v = _f(saved_budget)
+        if v is None or not math.isfinite(v) or v < 0:
+            raise ValueError("持久化风险预算无效")
+        budget = Decimal(str(saved_budget))
+        if cap is not None:
+            budget = min(budget, cap)
+    limit = budget if budget is not None else cap
+    if limit is not None:
+        # Without a saved budget, round the tightest of the original stop
+        # and the cap, then persist its actual planned risk below.
+        levels.append(price - sign * limit / size)
+    if not levels:
+        return None, None
+    target = (max if sign == 1 else min)(levels)
+    if tick_sz is not None:
+        if not _manual_positive(tick_sz):
+            raise ValueError("最小报价单位无效")
+        tick = Decimal(str(tick_sz))
+        rounding = ROUND_CEILING if sign == 1 else ROUND_FLOOR
+        target = (target / tick).to_integral_value(rounding=rounding) * tick
+    if target <= 0:
+        raise ValueError("风险预算没有对应的正数保护价")
+    if budget is None:
+        budget = max(Decimal(0), sign * (price - target) * size)
+    return float(target), str(budget)
+
+
+def _manual_full_cover_px(users, side, pos):
+    """Weakest trigger needed to cover the full position, tighter stops first."""
+    levels = []
+    for a in users:
+        px, sz = _manual_positive(a.get("slTriggerPx")), _manual_positive(a.get("sz"))
+        if str(a.get("closeFraction")) == "1":
+            sz = pos
+        if px and sz:
+            levels.append((px, Decimal(str(sz))))
+    remaining = Decimal(str(pos))
+    for px, sz in sorted(levels, reverse=side == "long"):
+        remaining -= sz
+        if remaining <= 0:
+            return px
+    return None
+
+
+
+_SOXL = "SOXL-USDT-SWAP"
+
+
+def _manual_state():
+    try:
+        state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(state, dict) or not isinstance(state.get("manual_guard", {}), dict):
+        raise ValueError("invalid manual protection state")
+    return state
+
+
+def manual_protection_pending(inst_id):
+    if inst_id != _SOXL:
+        return False
+    try:
+        return any(rec.get("confirmed") is not True for key, rec in
+                   _manual_state().get("manual_guard", {}).items() if key.startswith(inst_id + "|"))
+    except Exception:
+        return True
+
+
+def _manual_alert(side, why, log):
+    log(f"[{_SOXL}] ALERT 手动{side}仓止损未确认（{why}），请在交易所核对，保留现有单。")
+    return False
+
+
+def _manual_stop(a, side, mode):
+    return (a.get("instId") == _SOXL and a.get("posSide") == side
+            and mode in ("isolated", "cross") and a.get("tdMode") == mode
+            and a.get("side") == ("sell" if side == "long" else "buy")
+            and a.get("ordType") in ("conditional", "oco") and a.get("state") == "live"
+            and a.get("algoId") and (_manual_positive(a.get("sz")) or str(a.get("closeFraction")) == "1")
+            and _manual_positive(a.get("slTriggerPx")) and _f(a.get("slOrdPx")) == -1
+            and a.get("slTriggerPxType") == "last")
+
+
+def _manual_terminal(side, rec, flat=False):
+    # Active-list absence is not proof. Use the same-account read-only detail
+    # lookup, including the client ID if the original acknowledgement was lost.
+    aid, cid = rec.get("algoId"), rec.get("manual_client_id")
+    if not (aid or cid):
+        return False
+    try:
+        from auto_trade_cycle import _trigger_algo_detail
+        rows = _ok_rows(_trigger_algo_detail(aid) if aid else _trigger_algo_detail(client_id=cid))
+        if not rows or len(rows) != 1:
+            return False
+        r = rows[0]
+        return (r.get("instId") == _SOXL and r.get("posSide") == side and r.get("ordType") == "conditional"
+                and r.get("side") == ("sell" if side == "long" else "buy")
+                and r.get("algoId") and (not aid or str(r["algoId"]) == str(aid))
+                and (not cid or r.get("algoClOrdId") == cid)
+                and (r.get("state") in ("canceled", "order_failed") or (flat and r.get("state") == "effective")))
+    except Exception:
+        return False
+
+
+def _forget_manual_order(rec):
+    for field in ("algoId", "manual_client_id", "kind", "px", "confirmed_qty"):
+        rec.pop(field, None)
+
+
+def _manual_owned(rows, side, rec, mode):
+    aid, cid = rec.get("algoId"), rec.get("manual_client_id")
+    found = [a for a in rows if (aid and str(a.get("algoId")) == str(aid))
+             or (cid and a.get("algoClOrdId") == cid)]
+    if not found:
+        return []
+    a = found[0]
+    if (len(found) != 1 or not _manual_stop(a, side, mode) or a.get("ordType") != "conditional"
+            or not _manual_positive(a.get("sz"))
+            or (aid and str(a.get("algoId")) != str(aid)) or (cid and a.get("algoClOrdId") != cid)
+            or (not cid and a.get("tag") != SYSTEM_TAG)):
+        raise ValueError("不匹配的保护单")
+    return found
+
+
+def _manual_same_position(p):
+    rows = open_positions(_SOXL)
+    matches = [q for q in rows or [] if q["posSide"] == p["posSide"]]
+    return len(matches) == 1 and all(p.get(k) == matches[0].get(k) for k in ("cTime", "avgPx", "pos", "mgnMode"))
+
+
+def _sync_manual_stop(state, rec, p, mine, target, kind, covered, log):
+    from pa_agent_bridge_live_soxl import build_sl_algo_cmd
+    import uuid
+    side, pos = p["posSide"], p["pos"]
+    rec["confirmed"] = False
+    price = rec["floor_px"]
+    sign = 1 if side == "long" else -1
+
+    def user_cover(rows, own):
+        users = [a for a in rows if a not in own and not is_system_order(a) and _manual_stop(a, side, p["mgnMode"])]
+        if len(set(str(a["algoId"]) for a in users)) != len(users):
+            return False
+        px = _manual_full_cover_px(users, side, pos)
+        return px is not None and sign * (px-price) >= 0
+
+    def matches(a):
+        return _f(a["sz"]) == pos and sign * (_f(a["slTriggerPx"])-price) >= 0
+
+    if not _manual_same_position(p):
+        return _manual_alert(side, "持仓变动", log)
+    if covered and mine:
+        rows = active_algos(_SOXL)
+        if rows is None or not _manual_owned(rows, side, rec, p["mgnMode"]) or not user_cover(rows, mine):
+            return _manual_alert(side, "用户覆盖变动", log)
+        save_state(state)
+        _okx("swap","algo","cancel","--instId",_SOXL,"--algoId",str(mine[0]["algoId"]))
+    elif not covered and mine:
+        a = mine[0]
+        if not matches(a):
+            rows = active_algos(_SOXL)
+            fresh = _manual_owned(rows or [], side, rec, p["mgnMode"])
+            if not fresh or any(fresh[0].get(k) != a.get(k) for k in ("sz", "slTriggerPx")):
+                return _manual_alert(side, "保护单已变动", log)
+            args=["swap","algo","amend","--instId",_SOXL,"--algoId",str(a["algoId"])]
+            if _f(a["sz"]) != pos:
+                args += ["--newSz",str(pos)]
+            if sign * (_f(a["slTriggerPx"])-price)<0:
+                args += ["--newSlTriggerPx",str(price),"--newSlOrdPx=-1"]
+            save_state(state)
+            _okx(*args)
+    elif not covered:
+        cid = "mg" + uuid.uuid4().hex[:30]
+        rec["manual_client_id"] = cid
+        save_state(state)  # fence before send, including a crash or a missing reply
+        cmd = build_sl_algo_cmd(_SOXL,side,target,pos,td_mode=p["mgnMode"])
+        # Agent Trade Kit 1.5.2 maps this CLI option to REST algoClOrdId.
+        reply = _okx_json(*cmd[3:], "--cxlOnClosePos", "--clOrdId", cid)
+        reply_rows = reply.get("data") if isinstance(reply,dict) else reply
+        if isinstance(reply_rows,list) and len(reply_rows)==1:
+            r=reply_rows[0]
+            if r.get("algoClOrdId")==cid and not r.get("algoId") and str(r.get("sCode")) in ("51000","51008","51020","51121"):
+                _forget_manual_order(rec)
+                return _manual_alert(side,"提交明确拒绝",log)
+    after = active_algos(_SOXL)
+    if after is None or not _manual_same_position(p):
+        return _manual_alert(side,"交易所回读失败或持仓变动",log)
+    owned = _manual_owned(after, side, rec, p["mgnMode"])
+    if covered:
+        if owned or not user_cover(after,owned):
+            return _manual_alert(side,"用户接管未确认",log)
+        _forget_manual_order(rec)
+        rec["confirmed"]=True
+        return True
+    if not owned or not matches(owned[0]):
+        return _manual_alert(side,"目标价或数量未生效",log)
+    a=owned[0]
+    rec.update(confirmed=True, confirmed_qty=pos, algoId=str(a["algoId"]),px=_f(a["slTriggerPx"]),kind=kind)
+    if not mine or not matches(mine[0]):
+        log(f"[{_SOXL}] 手动{side}仓已核实{kind}止损 {rec['px']}，数量 {pos}。")
+    return True
+
+
+def protect_manual_positions(inst_id: str, log, tick_sz: float | None = None, ct_val=1.0):
+    """手动仓仅管理系统自己的止损。SOXL 按建仓时间区分生命周期，预算和请求保护价持久化。
+
+    预算覆盖当前仓位的计划价差风险。目标不可挂时保留现有单，报警，不主动平仓。
+    """
     from pa_agent_bridge_live_soxl import run_cmd, build_sl_algo_cmd
+    strict = inst_id == _SOXL
     positions = open_positions(inst_id)
     if positions is None:
-        return
+        return _manual_alert("", "持仓查询失败", log) if strict else None
     algos = active_algos(inst_id)
     if algos is None:
-        return
-    state = load_state()
-    guard = state.get("manual_guard") or {}
+        return _manual_alert("", "保护单查询失败", log) if strict else None
+    state = _manual_state() if strict else load_state()
+    guard = state.setdefault("manual_guard", {})
+    ok_all = True
     changed = False
     held = set()
     now_ms = time.time() * 1000
@@ -1547,7 +1790,10 @@ def protect_manual_positions(inst_id: str, log, tick_sz: float | None = None):
         side = p["posSide"]
         key = f"{inst_id}|{side}"
         held.add(side)
-        if position_owner(inst_id, p) != "manual":
+        owner = position_owner(inst_id,p)
+        if owner != "manual":
+            if strict and owner != "system":
+                ok_all = _manual_alert(side, "持仓归属不明", log)
             continue   # 系统仓由前面的防护管；认不出的这一轮不动
         long = side == "long"
         avg, pos = p["avgPx"], p["pos"]
@@ -1555,15 +1801,59 @@ def protect_manual_positions(inst_id: str, log, tick_sz: float | None = None):
         rec = dict(guard.get(key) or {})
         mine = [a for a in sls if rec.get("algoId") and str(a.get("algoId")) == str(rec.get("algoId"))]
         users = [a for a in sls if not is_system_order(a)]
+        if strict:
+            rec["confirmed"] = False
+            guard[key] = rec
+            changed = True
+            try:
+                mine = _manual_owned(algos, side, rec, p["mgnMode"])
+            except ValueError:
+                _manual_alert(side, "委托身份不匹配", log)
+                continue
+            if not mine and (rec.get("manual_client_id") or rec.get("algoId")):
+                if not _manual_terminal(side, rec):
+                    _manual_alert(side, "上次委托状态未知，暂不重复提交", log)
+                    continue
+                _forget_manual_order(rec)
+            if mine:
+                rec["algoId"] = str(mine[0]["algoId"])
+            if p.get("mgnMode") not in ("isolated", "cross"):
+                _manual_alert(side, "保证金模式未知", log)
+                continue
+            if not _manual_positive(p.get("cTime")):
+                _manual_alert(side, "缺建仓时间", log)
+                continue
+            users = [a for a in users if _manual_stop(a, side, p["mgnMode"]) and a not in mine]
+            if len(set(str(a["algoId"]) for a in users)) != len(users):
+                _manual_alert(side, "保护单重复", log)
+                continue
         if any(is_system_order(a) and a not in mine for a in sls):
+            if strict:
+                _manual_alert(side, "其他系统保护委托尚未核实", log)
             continue   # 还有别的系统止损（比如混了手动单之前系统挂的那张）：由那张保护，不再加
-        new_pos = bool(_f(rec.get("cTime")) and _f(p.get("cTime"))
-                       and abs(_f(rec.get("cTime")) - _f(p.get("cTime"))) > 5000)
-        added = bool(avg and _f(rec.get("avg")) and abs(_f(rec.get("avg")) - avg) / avg > 0.001)
-        if new_pos or added:   # 新仓 / 加仓：最有利价格和止损类型重算；系统那张还在就留着按新仓改
-            rec = {"algoId": rec.get("algoId"), "since": now_ms} if mine else {"since": now_ms}
+        if strict:
+            if not _manual_positive(avg) or not _manual_positive(pos) or side not in ("long", "short"):
+                rec.update(confirmed=False, error="invalid_position")
+                guard[key] = rec
+                changed = True
+                log(f"[{inst_id}] ALERT 手动仓持仓数据无效，保留原保护，请核对。")
+                continue
+            ctime, old_ctime = _manual_positive(p.get("cTime")), _manual_positive(rec.get("cTime"))
+            if ctime and old_ctime and ctime != old_ctime:
+                rec = {k:rec[k] for k in ("algoId", "manual_client_id") if k in rec} if mine else {}
+            old_avg, old_qty = _manual_positive(rec.get("avg")), _manual_positive(rec.get("qty"))
+            if (old_avg and avg != old_avg) or (old_qty and pos > old_qty):
+                rec.update(peak=avg, since=now_ms)  # never reuse a pre-add peak on the new basis
+        else:
+            new_pos = bool(_f(rec.get("cTime")) and _f(p.get("cTime"))
+                           and abs(_f(rec.get("cTime")) - _f(p.get("cTime"))) > 5000)
+            added = bool(avg and _f(rec.get("avg")) and abs(_f(rec.get("avg")) - avg) / avg > 0.001)
+            if new_pos or added:   # 新仓 / 加仓：最有利价格和止损类型重算；系统那张还在就留着按新仓改
+                rec = {"algoId": rec.get("algoId"), "since": now_ms} if mine else {"since": now_ms}
         live = live_price(inst_id)
-        peak = _f(rec.get("peak")) or avg
+        if strict:
+            live = _manual_positive(live)
+        peak = (_manual_positive(rec.get("peak")) if strict else _f(rec.get("peak"))) or avg
         if avg:   # r3.4.1：加上开仓（或加仓）以后的 1 分钟 K 线收盘价
             since = max(_f(p.get("cTime")) or 0, _f(rec.get("since")) or 0)
             seen = ([live] if live else []) + _recent_1m_closes(inst_id, since)
@@ -1571,9 +1861,59 @@ def protect_manual_positions(inst_id: str, log, tick_sz: float | None = None):
                 peak = max([peak] + seen) if long else min([peak] + seen)
         cur = _f(mine[0].get("slTriggerPx")) if mine else None
         tighter = (lambda x, y: x >= y) if long else (lambda x, y: x <= y)   # x 和 y 一样紧或更紧
+        lock = _manual_lock_px(side, avg, peak, tick_sz, p.get("lever")) if avg else None
+        if strict:
+            user_px = _manual_full_cover_px(users, side, pos)
+            if lock is not None and (not live or tighter(lock, live)):
+                lock = None
+            bs = _manual_guard_px(side, avg, _manual_positive(p.get("liqPx")), live, tick_sz)
+            budget = rec.get("risk_budget_px_qty")
+            try:
+                if "floor_px" in rec and (not _manual_positive(rec["floor_px"]) or budget is None):
+                    raise ValueError("持久化保护价或预算缺失")
+                if budget is None and mine and old_avg and _manual_positive(cur):
+                    # Existing installations have no budget. Recover the prior
+                    # size from the recorded system stop when available.
+                    prior_size = old_qty or _manual_positive(mine[0].get("sz"))
+                    if prior_size:
+                        _, budget = _manual_risk_target(side, old_avg, prior_size, [cur])
+                target, budget = _manual_risk_target(
+                    side, avg, pos, [bs, lock, cur, rec.get("floor_px"), rec.get("px"), user_px],
+                    budget, tick_sz, cap=_manual_configured_cap(log, ct_val),
+                )
+            except ValueError as exc:
+                rec.update(confirmed=False, error="invalid_risk_state")
+                guard[key] = rec
+                changed = True
+                log(f"[{inst_id}] ALERT 手动{side}仓{exc}，保留原保护，请核对。")
+                continue
+            rec.update(cTime=ctime or old_ctime, peak=peak, avg=avg, qty=pos, confirmed=False)
+            rec.pop("error", None)
+            if target is not None:
+                rec.update(floor_px=target, risk_budget_px_qty=budget)
+            guard[key] = rec
+            state["manual_guard"] = guard
+            save_state(state)  # persist intent before any exchange mutation, px remains confirmed only
+            changed = True
+            liq = _manual_positive(p.get("liqPx"))
+            past_liq = target is not None and liq is not None and tighter(liq, target)
+            if target is None or live is None or tighter(target, live) or past_liq:
+                rec["error"] = "risk_trigger_unavailable"
+                log(f"[{inst_id}] ALERT 手动{side}仓无法挂满足预算的止损（目标 {target}，现价 {live}，强平 {liq}），"
+                    "保留已有保护，覆盖未确认，请立即核对。")
+                continue
+            kind = "浮盈保护" if tighter(target, avg) else "兜底"
+            covered = user_px is not None and tighter(user_px, target)
+            if covered:
+                target = None
+            try:
+                _sync_manual_stop(state, rec, p, mine, target, kind, covered, log)
+            except Exception:
+                rec["confirmed"] = False
+                _manual_alert(side, "提交或回读异常", log)
+            continue
         user_cov = sum(_f(a.get("sz")) or 0 for a in users)
         target, kind, covered = None, None, False
-        lock = _manual_lock_px(side, avg, peak, tick_sz, p.get("lever")) if avg else None
         if lock is not None and live and ((lock < live) if long else (lock > live)):
             target, kind = lock, "浮盈保护"
         if rec.get("kind") == "浮盈保护" and cur is not None and (target is None or tighter(cur, target)):
@@ -1643,11 +1983,20 @@ def protect_manual_positions(inst_id: str, log, tick_sz: float | None = None):
         guard[key] = rec
         changed = True
     for key in [k for k in guard if k.startswith(inst_id + "|") and k.split("|", 1)[1] not in held]:
+        rec = guard[key]
+        if strict and (rec.get("manual_client_id") or rec.get("algoId")) and not rec.get("confirmed"):
+            side = key.split("|",1)[1]
+            if not _manual_terminal(side, rec, flat=True):
+                _manual_alert(side, "平仓后保护委托仍待核实", log)
+                continue
         guard.pop(key, None)   # 仓位没了：记录清掉（交易所上的单由对账当孤儿撤）
         changed = True
     if changed:
         state["manual_guard"] = guard
         save_state(state)
+
+    if strict:
+        return ok_all and not manual_protection_pending(inst_id)
 
 _HIST_LIMIT = 100   # OKX positions-history 单次返回上限（全账户、按 uTime 新→旧）
 

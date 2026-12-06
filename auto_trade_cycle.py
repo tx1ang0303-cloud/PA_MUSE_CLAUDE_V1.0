@@ -275,10 +275,58 @@ def crypto_entries_enabled():
     return os.environ.get("PA_CRYPTO_ENABLED", "").strip().lower() in ("true", "1", "yes", "on")
 
 
+_SOXL_INST = "SOXL-USDT-SWAP"
+_soxl_guard_failed = False
+
+
+def _soxl_protection_block(inst):
+    if inst != _SOXL_INST:
+        return None
+    try:
+        if not _soxl_guard_failed and trade_guard.manual_protection_pending(inst) is False:
+            return None
+    except Exception:
+        pass
+    return "SOXL 手动仓保护状态未确认"
+
+
+def _check_manual_protection(sym):
+    global _soxl_guard_failed
+    inst = sym["inst"]
+    try:
+        if inst == _SOXL_INST and "ct_val" in sym:
+            result = trade_guard.protect_manual_positions(inst, log, sym["tick_sz"], sym["ct_val"])
+        else:
+            result = trade_guard.protect_manual_positions(inst, log, sym["tick_sz"])
+    except Exception as exc:
+        result = False
+        log(f"[{inst}] 手动仓兜底止损异常：{exc}")
+    if inst == _SOXL_INST and result is not True:
+        _soxl_guard_failed = True
+        log(f"[{inst}] ALERT 手动保护未核实，本轮暂停 SOXL 新入场，继续管理存量仓位。")
+
+
+def _soxl_final_block(inst):
+    if inst != _SOXL_INST:
+        return None
+    if _soxl_protection_block(inst):
+        return "manual_protection_pending"
+    try:
+        pos = trade_guard.open_positions(inst)
+    except Exception:
+        pos = None
+    if not isinstance(pos, list):
+        return "positions_unknown"
+    return "existing_position" if pos else None
+
+
 def _entry_block_reason(inst, tier=None, *, range_entry=False):
     """当前配置是否仍允许这张入场单。旧计划和新的规则判定共用此检查。"""
     if SIGNAL_SOURCE != "rules":
         return "规则入场已暂停"
+    blocked = _soxl_protection_block(inst)
+    if blocked:
+        return blocked
     if not crypto_entries_enabled() and _range_market(inst) == "crypto":
         return "PA_CRYPTO_ENABLED 已暂停币种入场"
     if not range_entry and brooks_rules.range_net_rr_profile_enabled():
@@ -1107,6 +1155,10 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
         log(f"[{inst}] {tier}：查仓位失败（OKX 查询异常），为防重复加仓，本轮跳过。")
         entry_trace.event(dec, "preflight_skip", "positions_unknown")
         return
+    if inst == _SOXL_INST and range_entry and pos:
+        log(f"[{inst}] {tier}：已有 SOXL 仓位，不增加风险。")
+        entry_trace.event(dec, "preflight_skip", "existing_position")
+        return
     if any(p["posSide"] == side and p["pos"] > 0 for p in pos) and not range_entry:
         # r3.23：区间单豁免——内档成交后边缘档(另一档)是计划中的 scale-in，不算“加仓”；档位去重由 _place_range_sides 按 tier 管
         log(f"[{inst}] {tier}：已有 {side} 仓位，不加仓，跳过。")
@@ -1215,6 +1267,11 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
         cmd.append("--force-market")
         if rule_market:
             cmd += ["--rule-market-max-chase-r", str(RULES_MAX_CHASE_R)]
+    reason = _soxl_final_block(inst)
+    if reason:
+        log(f"[{inst}] {tier}：发送前持仓或保护状态不符合入场条件（{reason}），跳过。")
+        entry_trace.event(dec, "preflight_skip", reason)
+        return False
     r = run(cmd, timeout=300)
     log(f"[{inst}] {tier} 桥接执行输出：\n" + r.stdout[-2000:]
         + (("\nSTDERR: " + r.stderr[-1000:]) if r.stderr else ""))
@@ -1542,12 +1599,14 @@ _cycle_withdrawals = None
 
 @contextmanager
 def _track_trigger_withdrawals():
-    global _cycle_withdrawals
+    global _cycle_withdrawals, _soxl_guard_failed
     _cycle_withdrawals = set()
+    _soxl_guard_failed = False
     try:
         yield
     finally:
         _cycle_withdrawals = None
+        _soxl_guard_failed = False
 
 
 def _cancel_trigger(inst, st, why):
@@ -2183,6 +2242,7 @@ def register_rule_setups(results, now=None):
                 log(f"[{inst}] [规则] 发单前无法保存趋势条件单与预留额度，跳过本单")
                 entry_trace.event(res, "skipped", "snapshot_failed")
                 continue
+            entry_trace.event(st, "registered")   # 本地存档成功，尚未调用下单桥接
             algo, margin = None, 0.0
             entry_trace.event(st, "attempt", route="trigger")
             try:
@@ -2205,6 +2265,8 @@ def register_rule_setups(results, now=None):
                 continue
         pend[inst] = st
         if _save_pending(pend) and st.get("mode") == "poll":
+            if st.get("pullback") or not RULES_USE_TRIGGER_ORDERS:
+                entry_trace.event(st, "registered", route="market")
             entry_trace.event(st, "poll_armed", route="market")
     _save_pending(pend)
     return pend
@@ -2390,11 +2452,13 @@ def _check_trigger_order(inst, st, sym, now, now_utc):
     return "changed"
 
 
-def _retire_ineligible_pending():
+def _retire_ineligible_pending(only_inst=None):
     """先撤已失去资格的旧入场计划，即使本轮熔断检查退回也不让旧单继续在场。"""
     pend = _load_pending()
     changed = False
     for inst, st in list(pend.items()):
+        if only_inst is not None and inst != only_inst:
+            continue
         reason = _entry_block_reason(inst, st.get("tier"))
         if reason:
             if not _has_trigger(st) and not st.get("market_client_id"):
@@ -2403,6 +2467,30 @@ def _retire_ineligible_pending():
             changed = True
     if changed:
         _save_pending(pend)
+
+
+def _retire_unprotected_soxl_entries():
+    reason = _soxl_protection_block(_SOXL_INST)
+    if not reason:
+        return
+    try:
+        _retire_ineligible_pending(only_inst=_SOXL_INST)
+    except Exception as exc:
+        log(f"[{_SOXL_INST}] ALERT 保护未确认，触发单撤回待核实：{exc}")
+    try:
+        # Older configurations can still have resting range entries.
+        # Withdraw those entry legs only, retaining filled positions and
+        # unconfirmed cancellations for the normal reconciler.
+        state = _load_range()
+        st = state.get(_SOXL_INST) or {}
+        if st.get("orders"):
+            for orders in st["orders"].values():
+                for order in orders:
+                    order["retiring_entry"] = True
+            _drop_side_orders(_SOXL_INST, st, reason, time.time())
+            _save_range(state)
+    except Exception as exc:
+        log(f"[{_SOXL_INST}] ALERT 保护未确认，区间入场单撤回待核实：{exc}")
 
 
 def process_rule_triggers(now=None):
@@ -3795,6 +3883,7 @@ def mark_trigger_fills():
 
 @_track_trigger_withdrawals()
 def main():
+    global _soxl_guard_failed
     cycle_started_at = datetime.now(timezone.utc)
     log(f"=== 周期开始 === 配置版本 {CONFIG_VERSION}")
     # 与手动保护进程共享锁，避免重复发单或覆盖状态。
@@ -3816,6 +3905,9 @@ def main():
     if not ensure_okx_cli():
         log("=== 周期结束（okx CLI 缺失且重装失败，跳过本轮）===")
         return 0
+    # Read the protection state before any legacy reconciliation can rewrite
+    # it. Uncertainty at cycle start blocks SOXL entry for this cycle only.
+    _soxl_guard_failed = bool(_soxl_protection_block(_SOXL_INST))
     try:   # r3.8：候选池（每 UNIVERSE_REFRESH_HOURS 小时按交易所的合约信息和成交额重挑一次）
         refresh_universe()
     except Exception as e:
@@ -3884,10 +3976,13 @@ def main():
                 s["tick_sz"])
         except Exception as e:
             log(f"[{s['inst']}] 裸仓检查异常：{e}")
-        try:   # r3.3：用户的手动仓完全没有止损时，挂一张只防爆仓的兜底止损（用户自己的单一张不碰）
-            trade_guard.protect_manual_positions(s["inst"], log, s["tick_sz"])
-        except Exception as e:
-            log(f"[{s['inst']}] 手动仓兜底止损异常：{e}")
+        _check_manual_protection(s)
+    if _soxl_protection_block(_SOXL_INST) and not any(s["inst"] == _SOXL_INST for s in guard_syms):
+        # Resolve outstanding SOXL protection even when the pool snapshot is flat.
+        sym = next((s for s in POOL if s["inst"] == _SOXL_INST), None)
+        if sym:
+            _check_manual_protection(sym)
+    _retire_unprotected_soxl_entries()
     # 0a'. 股票不过夜（r2.7）：收盘前 15 分钟到收盘后 30 分钟，平掉当天开的股票仓（熔断检查之前做，熔断了也要平）
     try:
         flat_stocks_before_close()

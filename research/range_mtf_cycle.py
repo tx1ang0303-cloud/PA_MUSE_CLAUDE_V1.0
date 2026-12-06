@@ -12,6 +12,7 @@ from .range_mtf_pool import instrument, ticks
 URL = 'https://www.okx.com/api/v5/market/history-candles'
 STEPS = {'1s': 1000, '1m': 60000, '5m': 300000, '15m': 900000}
 FIVE = STEPS['5m']
+SOXL = 'SOXL-USDT-SWAP'
 
 
 class DataError(ValueError):
@@ -112,6 +113,27 @@ def _seconds(fetch, symbol, end):
     return rows
 
 
+def _soxl_trend(raw, count, asof, minute, fast):
+    # Isolate the optional experiment from the original 16-contract observer.
+    result = {'status': 'unavailable', '1m': None, '15s': None}
+    try:
+        from .soxl_trend import detect
+        five = _decode(raw, '5m', asof, count, SOXL)
+
+        def cents(rows):
+            return [(row[0], *(ticks(x, '0.01') for x in row[1:5]), row[5]) for row in rows]
+
+        fifteen = cents(aggregate(five[:60], 3))
+        five = cents(five)
+        for key, step, rows in (('1m',60,minute), ('15s',15,fast)):
+            if rows:
+                result[key] = detect(five, fifteen, cents(rows), asof_ms=asof, confirm_seconds=step)
+        result['status'] = 'ok' if fast and minute else ('partial' if minute else 'unavailable')
+    except Exception as exc:
+        return dict(status='unavailable', error=safe_error(exc), **{'1m':None, '15s':None})
+    return result
+
+
 def collect(asof_ms, *, symbol, fetch=fetch_page):
     """One complete 5m anchor. The caller owns the clock and global rate limit."""
     instrument(symbol)
@@ -120,17 +142,23 @@ def collect(asof_ms, *, symbol, fetch=fetch_page):
     # End of trend history is the latest completed 15m candle. The last
     # zero, one or two extra 5m bars include the anchor at non-quarter closes.
     count = 9 + (asof_ms // FIVE) % 3
+    request = count + (51 if symbol == SOXL else 0)
     errors = {}
     try:
-        raw = fetch('5m',asof_ms,count,symbol=symbol)
+        raw = fetch('5m',asof_ms,request,symbol=symbol)
         exact = [r for r in raw if str(r[0]) == str(asof_ms-FIVE)]
         anchor = _decode(exact,'5m',asof_ms,1,symbol)[0]
     except Exception as e:
         raise DataError('missing_anchor_5m_' + safe_error(e)) from e
     if anchor[5] == 0:
         raise DataError('no_anchor_trades')
+    bars = None
     try:
-        bars = _decode(raw,'5m',asof_ms,count,symbol)
+        recent = raw
+        if symbol == SOXL:
+            stamps = {str(t) for t in range(asof_ms-count*FIVE, asof_ms, FIVE)}
+            recent = [r for r in raw if str(r[0]) in stamps]
+        bars = _decode(recent,'5m',asof_ms,count,symbol)
         trend = aggregate(bars[:9],3)
     except Exception as e:
         errors['15m'] = safe_error(e)
@@ -158,6 +186,9 @@ def collect(asof_ms, *, symbol, fetch=fetch_page):
                       '1m':'1s' if seconds else 'native' if native else 'missing'}
     obs['source_errors'] = errors
     obs['inputs'] = {'anchor':anchor, 'trend':trend, 'native_1m_fallback':native}
+    if symbol == SOXL:
+        obs['inputs']['five'] = bars
+        obs['soxl_trend'] = _soxl_trend(raw, request, asof_ms, bars1, bars15)
     return obs, seconds
 
 

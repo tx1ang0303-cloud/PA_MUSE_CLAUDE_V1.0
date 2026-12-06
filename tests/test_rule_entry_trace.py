@@ -116,10 +116,14 @@ class TraceTest(unittest.TestCase):
             self.assertFalse(cycle._trigger_is_resolved(INST, st))
         rows = self.events_read()
         self.assertEqual([r["stage"] for r in rows],
-                         ["plan", "eligible", "attempt", "cli_dispatch", "submission_check", "triggered", "filled"])
+                         ["plan", "eligible", "registered", "attempt", "cli_dispatch",
+                          "submission_check", "triggered", "filled"])
         self.assertEqual(len({r["plan_key"] for r in rows}), 1)
-        self.assertLessEqual(rows[3]["submit_at"], rows[3]["reply_at"])
-        self.assertEqual(rows[3]["reason"], "accepted")
+        self.assertEqual(rows[2]["route"], "trigger")
+        self.assertIsNone(rows[2]["submit_at"])
+        self.assertIsNone(rows[2]["reply_at"])
+        self.assertLessEqual(rows[4]["submit_at"], rows[4]["reply_at"])
+        self.assertEqual(rows[4]["reason"], "accepted")
         self.assertEqual(rows[-2]["trigger_at"], OPEN / 1000)
         self.assertEqual(rows[-1]["last_fill_at"], (OPEN + 7) / 1000)
         self.assertIsNone(rows[-1]["first_fill_at"])
@@ -145,6 +149,40 @@ class TraceTest(unittest.TestCase):
             pending = cycle.register_rule_setups([self.res])
         self.assertEqual(pending[INST]["mode"], "poll")
         self.assertEqual(cycle._load_pending()[INST]["entry"], 70.5)
+
+    def test_registration_times_measure_local_save_and_preserve_unknown(self):
+        closed = OPEN / 1000 + 900
+        res = dict(self.res, bar_close_at=closed, decided_at=closed+1.25)
+        trace.prepare(res)
+        with patch.object(cycle, "RULES_USE_TRIGGER_ORDERS", False), patch.object(trace, "clock", return_value=closed+2.625):
+            cycle.register_rule_setups([res])
+        registered, = [r for r in self.events_read() if r["stage"] == "registered"]
+        self.assertEqual(registered["route"], "market")
+        self.assertEqual(registered["bar_to_decision_ms"], 1250)
+        self.assertEqual(registered["decision_to_registration_ms"], 1375)
+        self.assertEqual(registered["bar_to_registration_ms"], 2625)
+        self.assertIsNone(registered["submit_at"])
+        res = dict(self.res, bar_close_at=None, decided_at=closed+10)
+        trace.prepare(res)
+        with patch.object(trace, "clock", return_value=closed+5):
+            trace.event(res, "registered")
+        self.assertIsNone(self.events_read()[-1]["bar_to_registration_ms"])
+        self.assertIsNone(self.events_read()[-1]["decision_to_registration_ms"])
+
+    def test_trigger_save_failure_cannot_register_or_send(self):
+        self.assertTrue(cycle._save_pending({}))
+        with patch.object(cycle, "_save_pending", return_value=False), patch.object(cycle, "place_rule_trigger") as send:
+            self.assertEqual(cycle.register_rule_setups([self.res]), {})
+        self.assertNotIn("registered", [r["stage"] for r in self.events_read()])
+        send.assert_not_called()
+
+    def test_trigger_fallback_to_poll_records_local_registration_only_once(self):
+        with patch.object(cycle, "place_rule_trigger", return_value=(None, 0)):
+            pending = cycle.register_rule_setups([self.res])
+        self.assertEqual(pending[INST]["mode"], "poll")
+        registered, = [r for r in self.events_read() if r["stage"] == "registered"]
+        self.assertEqual(registered["route"], "trigger")
+        self.assertEqual(self.events_read()[-1]["stage"], "poll_armed")
 
     def test_first_fill_uses_complete_fills_not_position_creation_time(self):
         expected = {"child": (2.0, OPEN, OPEN + 500)}

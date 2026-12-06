@@ -296,6 +296,10 @@ def _entry_event(row, since, now):
     for k in _EVENT_TIMES:
         v = row.get(k)
         result[k] = v if type(v) in (int, float) and 0 < v < 1e10 else None
+    if result["stage"] == "registered":
+        for key in ("bar_to_decision_ms", "decision_to_registration_ms", "bar_to_registration_ms"):
+            value = row.get(key)
+            result[key] = value if type(value) is int and 0 <= value < 10**13 else None
     return result
 
 

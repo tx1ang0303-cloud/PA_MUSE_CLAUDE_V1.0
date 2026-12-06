@@ -99,7 +99,7 @@ def test_backstop_is_kept_when_it_cannot_be_recomputed_and_never_loosened(monkey
 
 def test_partial_user_stop_keeps_the_system_backstop(monkeypatch, tg):  # noqa: F811
     ex = FakeEx(positions=[MPOS], fills=[MFILL], price=100.5,
-                algos=[{"algoId": "u", "posSide": "long", "slTriggerPx": "95", "sz": "1", "state": "live", "tag": ""}])
+                algos=[{"instId": INST, "side":"sell", "ordType":"conditional", "slOrdPx":"-1", "slTriggerPxType":"last", "tdMode":"isolated", "algoId": "u", "posSide": "long", "slTriggerPx": "95", "sz": "1", "state": "live", "tag": ""}])
     _wire(monkeypatch, tg, ex)
     tg.protect_manual_positions(INST, lambda m: None, 0.01)
     assert sorted(ex.sls()) == [(92.5, 3.0), (95.0, 1.0)]                           # 用户只盖了 1 张：系统兜底照挂整笔

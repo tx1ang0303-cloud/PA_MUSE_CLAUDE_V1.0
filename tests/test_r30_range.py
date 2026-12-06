@@ -292,7 +292,12 @@ def test_guards_let_range_orders_reverse_but_keep_the_cap(monkeypatch, rsb):
     assert "对冲已关闭" in _log(rsb) and not calls
     # r3.14（用户 2026-11-30“两边同时挂单”）：区间单恢复 r3.0 反手豁免——拿着多单时上沿的空单照挂（反手），
     # 不按对冲拦、不市价、不重算保护单
-    r = cycle.guards_and_execute(soxl, dec, rsb / "d.json", 25.0, 12.5, "股-区间", range_entry=True)
+    # SOXL now vetoes all additional exposure while a position exists.
+    # Verify the earlier range reversal behavior on another stock as well.
+    assert cycle.guards_and_execute(soxl, dec, rsb / "d.json", 25.0, 12.5, "股-区间", range_entry=True) is None
+    assert not calls
+    r = cycle.guards_and_execute(cycle.POOL_BY_SYMBOL["NVDA"], dec, rsb / "d.json",
+                                 25.0, 12.5, "股-区间", range_entry=True)
     assert r is not None and r.stdout.startswith("RANGE_ORD_ID")
     assert "--range-entry" in calls[-1] and "--force-market" not in calls[-1] and "--recompute-protection" not in calls[-1]
     row = json.loads((rsb / "trade_journal.jsonl").read_text(encoding="utf-8").splitlines()[-1])

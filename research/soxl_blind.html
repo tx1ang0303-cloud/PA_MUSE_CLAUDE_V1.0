@@ -1,0 +1,59 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>SOXL · 区间盲标</title><style>
+*{box-sizing:border-box}body{background:#f2f1e9;color:#162f3c;margin:0;font:16px/1.55 system-ui,sans-serif}main{max-width:980px;margin:auto;padding:24px}
+header,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+header{border-bottom:1px solid #bbc4bd;padding-bottom:9px;font:bold 14px ui-monospace,monospace;letter-spacing:.06em}
+h1{font-size:clamp(22px,4vw,34px);margin:20px 0 2px}p{margin:4px 0 14px;color:#4a5c61}#grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+section{padding:11px 15px;border:1px solid #ccd3cb;background:#fffefa;border-radius:9px}svg{display:block;width:100%}small{font-size:13px;color:#506570}footer{margin:20px 0 10px}button{font:600 16px system-ui;color:#1b3d46;border:1px solid #728d93;border-radius:7px;padding:11px 19px;background:transparent;cursor:pointer}
+#yes{background:#125950;color:white}button:disabled{opacity:.42}button:focus-visible{outline:3px solid #d97616}#export{font-size:14px}@media(max-width:580px){main{padding:14px}section{padding:7px}#grid{gap:4px}section .row{gap:2px}small{font-size:11px}button{padding:9px 12px}}
+</style></head><body><main>
+<header><span>SOXL-USDT-SWAP　/　区间盲标</span><span id="count"></span></header>
+<h1 id="question" aria-live="polite"></h1><p id="context"></p><div id="grid"></div>
+<small>北京时间 · 青色上涨，红色下跌，灰点无成交。虚线为候选价，各图纵轴独立。</small>
+<footer><div class="row"><button id="yes">会挂　Y</button><button id="no">跳过　N</button></div><button id="export">导出标签 JSON</button></footer>
+<small>离线判断，只看候选产生时已收盘的行情。按时间顺序标记，提交后进入下一张，无回退。标签仅暂存在此页，关闭或刷新前请导出。导出文件保留本机标记时间，统一记为回放标签。</small>
+</main><script>
+const data=/*CARDS*/[], labels=[], el=id=>document.getElementById(id);
+const spans={'5m':300000,'15m':900000,'15s':15000,'1m':60000};
+const names={'5m':'5 分钟 · 结构','15m':'15 分钟 · 方向','15s':'15 秒 · 试探','1m':'1 分钟 · 试探'};
+const price=x=>(x/100).toFixed(2), clock=t=>new Date(t+28800000).toISOString().slice(11,19);
+function chart(key,bars,quote){
+ const panel=document.createElement('section'); const head=document.createElement('div');head.className='row';panel.append(head);
+ const title=document.createElement('b');title.textContent=names[key];head.append(title);
+ const note=document.createElement('small');head.append(note);el('grid').append(panel);
+ if(!bars){note.textContent='缺少完整秒线';return}
+ note.textContent=clock(bars[0][0])+' – '+clock(bars.at(-1)[0]+spans[key]);
+ const ns='http://www.w3.org/2000/svg';const svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 320 118');svg.setAttribute('role','img');svg.setAttribute('aria-label',names[key]);panel.append(svg);
+ function shape(name,attrs,label){const s=document.createElementNS(ns,name);for(const k in attrs)s.setAttribute(k,attrs[k]);if(label!==undefined)s.textContent=label;svg.append(s);return s}
+ const hi=Math.max(quote,...bars.map(b=>b[2])),lo=Math.min(quote,...bars.map(b=>b[3])), y=v=>17+(hi-v)*83/Math.max(1,hi-lo),step=265/bars.length;
+ for(const v of new Set([hi,lo])){shape('line',{x1:0,y1:y(v),x2:265,y2:y(v),stroke:'#dce1df'});shape('text',{x:273,y:y(v)+4,fill:'#526065','font-size':12},price(v))}
+ shape('line',{x1:0,y1:y(quote),x2:265,y2:y(quote),stroke:'#875613','stroke-dasharray':'4 3'});
+ bars.forEach(([t,o,h,l,c,traded],i)=>{const x=(i+.5)*step,color=c>=o?'#127968':'#bc4451',w=Math.min(17,step*.6);
+ if(!traded){shape('circle',{cx:x,cy:y(c),r:2,fill:'#818c94'});return}
+ shape('line',{x1:x,y1:y(h),x2:x,y2:y(l),stroke:color,'stroke-width':1.4});
+ const body=shape('rect',{x:x-w/2,y:Math.min(y(c),y(o)),width:w,height:Math.max(1.5,Math.abs(y(c)-y(o))),fill:color});
+ const tip=document.createElementNS(ns,'title');tip.textContent=clock(t)+' 开 '+price(o)+' 高 '+price(h)+' 低 '+price(l)+' 收 '+price(c);body.append(tip)});
+}
+function show(){
+ const i=labels.length, c=data[i];
+ el('count').textContent='已标 '+i+' / '+data.length;
+ el('export').disabled=i===0;el('yes').disabled=el('no').disabled=!c;el('grid').replaceChildren();
+ if(!c){el('question').textContent=i?'本批已完成':'请先生成候选卡片';el('context').textContent=i?'请导出标签留存。':'';return}
+ el('question').textContent='在 '+Number(c.quote).toFixed(2)+' 挂'+(c.side==='long'?'多':'空')+'单，你会做吗？';
+ el('context').textContent='图表截至 '+clock(c.asof_ms)+'。仅按当时形态判断。';
+ for(const k of ['5m','15m','15s','1m'])chart(k,c.charts[k],Math.round(c.quote*100));
+}
+let last=-Infinity;
+function mark(choice){
+ const c=data[labels.length],moment=performance.now();if(!c||moment-last<350)return;
+ const now=Date.now();if(now<c.generated_ms){el('context').textContent='本机时间早于观察生成时间，请检查时钟。';return}
+ const {charts,...meta}=c;last=moment;labels.push({...meta,label:choice,labeled_ms:now,label_origin:'offline_blind_replay',after_expiry:now>=c.asof_ms+300000});show()
+}
+el('yes').onclick=()=>mark('would_place');el('no').onclick=()=>mark('skip');
+document.addEventListener('keydown',e=>{if(e.repeat||e.altKey||e.ctrlKey||e.metaKey)return;const k=e.key.toLowerCase();if(k==='y'||k==='n')mark(k==='y'?'would_place':'skip')});
+el('export').onclick=()=>{const now=Date.now(), payload={schema:'soxl_blind_labels_v1',exported_ms:now,labels};
+ const url=URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}));
+ const a=document.createElement('a');a.href=url;a.download='soxl-labels-'+now+'.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),3000)};
+show();
+</script></body></html>

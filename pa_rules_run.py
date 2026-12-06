@@ -13,6 +13,7 @@ brooks_rules.decide → 写 JSON。周期脚本在宏观模式用 --paired-route
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import sys
@@ -88,31 +89,63 @@ def run(symbols, timeframe: str = "15m", bars: int = 100, fetch=None, early_time
     return out
 
 
+_PERIOD_MS = {"4h": 14_400_000, "1h": 3_600_000, "15m": 900_000, "1d": 86_400_000}
+
+
+def _closed_at(raw, tf, cutoff):
+    """只用本批开始前已结束且交易所确认收盘的 K 线，保持 OKX 原有的日线对齐。"""
+    step = _PERIOD_MS[tf]
+    rows = [b for b in raw if b.closed and b.ts_open + step <= cutoff]
+    if not rows or cutoff - (rows[0].ts_open + step) >= step:
+        raise ValueError(f"{tf} 最近一根已收盘行情尚未确认")
+    return rows
+
+
 def run_pair(symbols, first, second, bars=100):
-    """同标的两路宏观信号串行计算，共用原始行情，各自沿用 run 的收盘筛选和预热。"""
-    out_first, out_second = [], []
-    for spec in symbols:
-        cache = {}
+    """币种正式双路最多同时扫描两个标的。每个标的独享缓存，两路顺序与输出顺序固定。"""
+    import market_history
+
+    specs = list(symbols)
+    crypto = ([(r.get("timeframe"), r.get("early_timeframe")) for r in (first, second)]
+              == [("4h", "1h"), ("1h", "15m")]
+              and not (first.get("trend_timeframe") or second.get("trend_timeframe"))
+              and not any(str(s).partition(":")[0].upper() in market_history.STOCK_SYMBOLS for s in specs))
+    cutoff = int(time.time() * 1000) if crypto else None
+
+    def scan(spec):
+        cache, frames = {}, {}
 
         def load_raw(sym, tf, n, source):
-            # 如果取数跨过 15m 边界，后续请求重新获取。异常和短快照不缓存。
-            key = (sym, tf, source, int(time.time() // 900))
-            if len(cache.get(key, ())) >= n:
-                return cache[key][:n]
-            raw = pa_headless_run.fetch_raw(sym, tf, n, source)
-            if len(raw) >= n:
+            key = (tf, source, cutoff if crypto else int(time.time() // 900))
+            raw = cache.get(key, ())
+            if len(raw) < n:
+                raw = pa_headless_run.fetch_raw(sym, tf, n, source)
+            rows = _closed_at(raw[:n], tf, cutoff) if crypto else raw[:n]
+            if len(raw) >= n:  # 不缓存异常和短快照
                 cache[key] = raw
-            return raw
+            return rows
 
         def fetch(sym, tf):
-            return pa_headless_run.fetch_frame(sym, tf, bars, "okx", load_raw=load_raw)[0]
+            if tf in frames:
+                return frames[tf]
+            frame = pa_headless_run.fetch_frame(sym, tf, bars, "okx", load_raw=load_raw)[0]
+            if crypto and (tf, "okx", cutoff) in cache:  # 完整快照的不可变 1h 帧两路共用
+                frames[tf] = frame
+            return frame
 
         def closes(sym, tf):
+            if crypto:  # OKX 原生收盘价，不写股票历史或 CLOSES_SRC
+                return [b.close for b in load_raw(sym, tf, 40, "okx")]
             return fetch_closes(sym, tf, load_raw=load_raw)
 
-        out_first.extend(run([spec], fetch=fetch, closes=closes, **first))
-        out_second.extend(run([spec], fetch=fetch, closes=closes, **second))
-    return out_first, out_second
+        return [run([spec], fetch=fetch, closes=closes, **route)[0] for route in (first, second)]
+
+    if crypto and len(specs) > 1 and os.getenv("PA_TREND_READ_WORKERS", "2") == "2":
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(scan, specs))
+    else:
+        results = list(map(scan, specs))
+    return [a for a, _ in results], [b for _, b in results]
 
 
 def _range_mode(explicit):

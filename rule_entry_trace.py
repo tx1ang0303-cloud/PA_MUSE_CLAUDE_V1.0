@@ -59,6 +59,12 @@ def _key(parts):
     return hashlib.blake2s(json.dumps(parts).encode(), digest_size=8).hexdigest()
 
 
+def _elapsed_ms(begin, end):
+    if type(begin) in (int, float) and type(end) in (int, float) and 0 < begin <= end < 1e10:
+        return round((end - begin) * 1000)
+    return None
+
+
 def prepare(result):
     try:
         plan = result.get("plan")
@@ -104,6 +110,11 @@ def event(record, stage, reason=None, route=None, *, submit_at=None, reply_at=No
         row.update(stage=stage, reason=reason, route=route, epoch=clock(),
                    submit_at=submit_at, reply_at=reply_at, trigger_at=observation[1],
                    last_fill_at=observation[2], first_fill_at=observation[3])
+        if stage == "registered":
+            # epoch 标记本地计划首次成功写盘后的观测，与交易所受理和成交分开。
+            row["bar_to_decision_ms"] = _elapsed_ms(row["bar_close_at"], row["decided_at"])
+            row["decision_to_registration_ms"] = _elapsed_ms(row["decided_at"], row["epoch"])
+            row["bar_to_registration_ms"] = _elapsed_ms(row["bar_close_at"], row["epoch"])
         data = json.dumps(row, allow_nan=False, separators=(",", ":")) + "\n"
         with log_path().open("a", encoding="utf-8") as out:
             out.write(data)

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import re
+from collections import Counter
 from time import monotonic
 from pathlib import Path
 
@@ -15,6 +17,61 @@ MAX_WINDOW_MS = 24 * 3_600_000
 BUDGET_SECONDS = 30
 
 
+def _failure_code(value):
+    # The legacy batch log contains full observations and exception strings.
+    # Only known tokens or short public HTTP / OKX codes leave this process.
+    if not isinstance(value, str):
+        return "other"
+    value = value.removeprefix("missing_anchor_5m_")
+    if value in (
+        "bad_ohlcv", "invalid_price_grid", "unconfirmed", "incomplete_window",
+        "anchor_mismatch", "no_anchor_trades", "incomplete_bucket",
+        "expired_anchor", "unclosed_anchor", "invalid_generated_time",
+        "network_gaierror", "network_SSLCertVerificationError", "network_SSLError",
+        "network_ConnectionRefusedError", "network_ConnectionResetError",
+        "network_TimeoutError", "network_OSError", "TimeoutError",
+        "JSONDecodeError", "RemoteDisconnected", "PermissionError",
+        "OperationalError", "IntegrityError", "DatabaseError", "ValueError",
+        "TypeError", "KeyError", "IndexError", "ModuleNotFoundError", "ImportError",
+    ) or re.fullmatch(r"http_[1-5][0-9]{2}|okx_[0-9]{4,6}", value):
+        return value
+    return "other"
+
+
+def _last_batch(directory, start, finish):
+    """Parse only a bounded, completed batch belonging to this supervisor run."""
+    try:
+        limit = 256 * 1024
+        with (directory / "last_run.log").open("rb") as f:
+            raw = f.read(limit + 1)
+        if len(raw) > limit:
+            return None
+        obj = json.loads(raw)
+        end, requests, rows = (obj[k] for k in ("finished_ms", "requests", "results"))
+        if (obj["mode"] != "research_only" or type(end) is not int or not start <= end <= finish
+                or type(requests) is not int or not 0 <= requests <= 300
+                or not isinstance(rows, dict) or not rows or not set(rows).issubset(SYMBOLS)):
+            return None
+        states, errors = Counter(), Counter()
+        for row in rows.values():
+            status = row["status"]
+            if status not in ("complete", "partial", "failed"):
+                return None
+            states[status] += 1
+            if status == "failed":
+                err = row.get("error")
+                stage = "5m" if isinstance(err, str) and err.startswith("missing_anchor_5m_") else "symbol"
+                errors[stage+"/"+_failure_code(err)] += 1
+            else:
+                sources = row.get("observation", {}).get("source_errors", {})
+                for stage in ("15m", "1s", "1m"):
+                    if stage in sources:
+                        errors[stage+"/"+_failure_code(sources[stage])] += 1
+        return dict(public_requests=requests, symbols=dict(states), errors=dict(errors))
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        return None
+
+
 def _scheduler(directory, now_ms):
     try:
         with (directory / "scheduler_status.json").open(encoding="utf-8") as f:
@@ -24,7 +81,13 @@ def _scheduler(directory, now_ms):
                 and type(start) is int and 0 < start <= now_ms
                 and ((state == "running" and finish is None)
                      or (type(finish) is int and start <= finish <= now_ms))):
-            return dict(state=state, started_ms=start, finished_ms=finish)
+            summary = dict(state=state, started_ms=start, finished_ms=finish)
+            rc = data.get("returncode")
+            if type(rc) is int and -255 <= rc <= 255:
+                summary["returncode"] = rc
+            if state in ("ok", "partial", "error") and (batch := _last_batch(directory, start, finish)):
+                summary["batch"] = batch
+            return summary
     except FileNotFoundError:
         return {"state": "missing"}
     except (KeyError, OSError, TypeError, ValueError):

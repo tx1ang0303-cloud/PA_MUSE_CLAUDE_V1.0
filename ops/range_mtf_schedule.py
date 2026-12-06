@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -24,8 +25,17 @@ def enabled():
 
 def research_env():
     # The observation needs no broker profile, account, token or production paths.
-    return {k: os.environ[k] for k in ("PATH", "LANG", "LC_ALL", "TZ", "SSL_CERT_FILE",
+    env = {k: os.environ[k] for k in ("PATH", "LANG", "LC_ALL", "TZ", "SSL_CERT_FILE",
                                        "SSL_CERT_DIR", "PA_RANGE_MTF_SYMBOLS") if k in os.environ}
+    # Keep the VM's existing route for public HTTPS when it needs no credentials.
+    # A lowercase value (even an empty one) overrides uppercase as in urllib.
+    proxy = os.environ.get("https_proxy", os.environ.get("HTTPS_PROXY", ""))
+    if re.fullmatch(r"https?://(?:[A-Za-z0-9._-]+|\[[0-9A-Fa-f:]+\])(?::[0-9]{1,5})?/?", proxy):
+        env["https_proxy"] = proxy
+        skip = os.environ.get("no_proxy", os.environ.get("NO_PROXY", ""))
+        if re.fullmatch(r"[A-Za-z0-9._:\-\[\],*/ ]+", skip):
+            env["no_proxy"] = skip
+    return env
 
 
 def launch():

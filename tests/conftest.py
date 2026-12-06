@@ -38,6 +38,8 @@ def _not_stubbed(name):
 
 
 _trade_guard_stub = types.ModuleType("trade_guard")
+_trade_guard_stub.manual_protection_pending = lambda inst: False
+_trade_guard_stub.open_positions = lambda inst: []
 for _name in (
     "open_orders", "live_price", "close_position_market", "cancel_stale_orders",
     "reconcile_algos", "move_sl_to_breakeven", "protect_profits", "close_stale_positions", "protect_manual_positions", "extend_runner",

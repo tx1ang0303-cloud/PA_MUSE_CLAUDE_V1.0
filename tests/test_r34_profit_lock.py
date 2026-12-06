@@ -48,11 +48,11 @@ def test_user_stop_tighter_wins_looser_keeps_the_lock(monkeypatch, tg):  # noqa:
     ex = FakeEx(positions=[POS], fills=[MANUAL_FILL], price=103.0)
     _wire(monkeypatch, tg, ex)
     run = lambda: tg.protect_manual_positions(INST, lambda m: None, 0.01)  # noqa: E731
-    ex.algos.append({"algoId": "u", "posSide": "long", "slTriggerPx": "95", "sz": "3", "state": "live", "tag": ""})
+    ex.algos.append({"instId": INST, "side":"sell", "ordType":"conditional", "slOrdPx":"-1", "slTriggerPxType":"last", "tdMode":"isolated", "algoId": "u", "posSide": "long", "slTriggerPx": "95", "sz": "3", "state": "live", "tag": ""})
     run()
     assert sorted(ex.sls()) == [(95.0, 3.0), (101.5, 3.0)]                           # 用户的止损松：系统再加一张锁利
     ex.algos = [a for a in ex.algos if a["algoId"] != "u"] + [
-        {"algoId": "u2", "posSide": "long", "slTriggerPx": "102", "sz": "3", "state": "live", "tag": ""}]
+        {"instId": INST, "side":"sell", "ordType":"conditional", "slOrdPx":"-1", "slTriggerPxType":"last", "tdMode":"isolated", "algoId": "u2", "posSide": "long", "slTriggerPx": "102", "sz": "3", "state": "live", "tag": ""}]
     run()
     assert ex.sls() == [(102.0, 3.0)] and ex.algos[0]["algoId"] == "u2"              # 用户的更紧：系统撤掉自己的
     assert not [c for c in ex.calls if "u2" in c or "u" in c]                         # 用户的单从来不碰
@@ -66,7 +66,8 @@ def test_monitoring_frequency_depends_on_state():
     session = datetime(2026, 12, 1, 16, 1, tzinfo=timezone.utc)                        # 周二 11:01 美东（常规时段）
     opening = datetime(2026, 12, 1, 14, 36, tzinfo=timezone.utc)                       # 周二 09:36 美东（开盘后）
     assert mg.due(INST, sunday, cycle) and mg.due(INST, opening, cycle)               # 周末、开盘前后：每分钟
-    assert not mg.due(INST, session, cycle)                                           # 常规时段：交给 5 分钟的周期
+    assert mg.due(INST, session, cycle)
+    assert not mg.due("NVDA-USDT-SWAP", session, cycle)
     assert mg.due("BTC-USDT-SWAP", datetime(2026, 12, 1, 16, 2, tzinfo=timezone.utc), cycle)
     assert not mg.due("BTC-USDT-SWAP", session, cycle)                                # 币：每 2 分钟
 

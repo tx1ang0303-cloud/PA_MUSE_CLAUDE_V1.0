@@ -150,6 +150,16 @@ def test_entry_events_use_time_window_and_allowlisted_fields(tmp_path):
     assert (tmp_path / name).read_text() == data
 
 
+def test_local_registration_exports_only_nonnegative_latency_fields():
+    event = dict(plan_key="1234567890123456", epoch=100, stage="registered", bar_to_decision_ms=0,
+                 decision_to_registration_ms=-1, bar_to_registration_ms="private", unexpected="private")
+    row = ex._entry_event(event, 0, 100)
+    assert row["bar_to_decision_ms"] == 0
+    assert row["decision_to_registration_ms"] is None and row["bar_to_registration_ms"] is None
+    assert "unexpected" not in row
+    assert "bar_to_decision_ms" not in ex._entry_event(dict(event, stage="attempt"), 0, 100)
+
+
 def test_range_summary_export_includes_all_contracts_even_if_missing(tmp_path):
     from research import range_mtf_pool as pool
     out = ex.export(tmp_path, tmp_path / "out", hours=1, okx=lambda *a: None)
