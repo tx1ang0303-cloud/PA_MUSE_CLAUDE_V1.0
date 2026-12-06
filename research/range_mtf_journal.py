@@ -169,6 +169,37 @@ def _when(ts, generated):
     return "after_generation"
 
 
+def _protected_mark(obs, side, entry, window):
+    """Offline scenario using both known 5m edges. Prices here are integer ticks."""
+    own, other = ("long", "short") if side == 1 else ("short", "long")
+    def px(value):
+        return _price(value, obs["tick_size"])
+    try:
+        edge = px(obs["sides"][own]["edge"])
+        target = px(obs["sides"][other]["edge"]) - side
+    except (KeyError, TypeError, ValueError, ArithmeticError):
+        return {"exit_reason": "invalid_geometry"}
+    stop = edge - side
+    if (min(stop, target, entry) <= 0 or entry != edge + side
+            or side * (target - entry) <= 0):
+        return {"exit_reason": "invalid_geometry"}
+    exit_px, reason = px(window[-1][4]), "time"
+    for i, row in enumerate(window):
+        worst, best = (px(row[3]), px(row[2])) if side == 1 else (px(row[2]), px(row[3]))
+        # Adverse price of stop second covers gaps. Ignore favorable entry-second
+        # excursions as they may precede entry. Require a trade through the target.
+        if side * (worst - stop) <= 0:
+            exit_px, reason = worst, "stop"
+            break
+        if i and side * (best - target) >= 1:
+            exit_px, reason = target, "target"
+            break
+    gross = 10_000 * side * (exit_px - entry) / entry
+    return {"exit_reason": reason, "stop_ticks": stop, "target_ticks": target,
+            "exit_ticks": exit_px, "last_trade_second_ms": row[0],
+            "gross_bp": gross, "after_7bp": gross - 7, "after_10bp": gross - 10}
+
+
 def _forward(rec, nxt, later):
     """Observe each eligible base quote for 5m, then mark 300s from first crossing."""
     t, g = rec["asof_ms"], rec["generated_ms"]
@@ -229,6 +260,7 @@ def _forward(rec, nxt, later):
                        gross_ticks=change, adverse_ticks=adverse,
                        gross_bp=gross, after_7bp=gross-7, after_10bp=gross-10,
                        adverse_bp=10_000 * adverse / level)
+            row["protection_sim"] = _protected_mark(obs, side, level, window)
     return result
 
 
@@ -271,7 +303,10 @@ def summarize(items):
         s["latency_ms_sum"] += item["latency_ms"]
         for model in MODELS:
             m = s["models"].setdefault(model, {"unavailable_anchors": 0, "no_signal_anchors": 0,
-                                               "candidate_sides": 0, "statuses": Counter(), "gross_bp_sum": 0.0})
+                                               "candidate_sides": 0, "crossed_after_generation_sides": 0,
+                                               "statuses": Counter(), "gross_bp_sum": 0.0,
+                                               "protection_sim": {"exits": Counter(), "n": 0, "gross_bp_sum": 0.0,
+                                                                  "wins_after_7bp": 0, "wins_after_10bp": 0}})
             tf = model.split("_")[-1]
             if model != "base" and (item.get("micro_status") or {}).get(tf) != "ok":
                 m["unavailable_anchors"] += 1
@@ -281,15 +316,28 @@ def summarize(items):
             m["candidate_sides"] += len(sides)
             for r in sides:
                 m["statuses"][r["status"]] += 1
+                m["crossed_after_generation_sides"] += (
+                    r.get("touch_timing") == r.get("crossing_timing") == "after_generation")
                 if r["status"] == "price_mark":
                     m["gross_bp_sum"] += r["gross_bp"]
+                    sim = m["protection_sim"]
+                    mark = r.get("protection_sim", {})
+                    sim["exits"][mark.get("exit_reason", "unavailable")] += 1
+                    if "gross_bp" in mark:
+                        sim["n"] += 1
+                        sim["gross_bp_sum"] += mark["gross_bp"]
+                        for fee in (7, 10):
+                            sim[f"wins_after_{fee}bp"] += mark["gross_bp"] > fee
     for s in chain.from_iterable(sessions.values() for sessions in by_tick.values()):
         s["mean_latency_ms"] = s.pop("latency_ms_sum") / s["anchors"]
         for m in s["models"].values():
             n, total = m["statuses"]["price_mark"], m.pop("gross_bp_sum")
             m["marked_sides"] = n
+            sim = m["protection_sim"]
+            sim_total = sim.pop("gross_bp_sum")
             for fee in (0, 7, 10):
                 m[f"mean_after_{fee}bp"] = total / n - fee if n else None
+                sim[f"mean_after_{fee}bp"] = sim_total / sim["n"] - fee if sim["n"] else None
     return {"symbol": symbol, "first_asof_ms": first, "last_asof_ms": previous,
             "missing_anchors_between_first_and_last": gaps, "by_tick_and_session": by_tick}
 

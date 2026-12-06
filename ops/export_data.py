@@ -6,6 +6,8 @@
   trade_journal.jsonl      每次调用桥接下单的执行意图记录（去掉桥接原始输出）
   tier2b_shadow.jsonl      Tier 2b 影子单记录
   rules_shadow.jsonl       规则引擎影子记录（r2.6：每个 PA 轮次每个标的一行，含本来会下的单）
+  rule_entry_events.jsonl  最近 N 小时的入场阶段和时间戳，只保留诊断字段
+  range_mtf_summary.json   8 个股票合约和 8 个币的区间观察汇总，最多 24 小时，不导出原始秒线
   auto_trade.log.gz        周期日志最后 --log-lines 行（不按时间截：周期进程的时区在不同环境下不一致；
                            长串编号和可用余额已打码）
   positions_history.json   OKX 最近 100 条已平仓记录（只保留价格、方向、盈亏、手续费、时间等分析字段，
@@ -245,6 +247,80 @@ def _inst_of(symbol) -> str | None:
 
 # ── 导出 ──────────────────────────────────────────────────────────────────────
 
+def _export_range_summary(base, out, since, now, counts):
+    counts["range_mtf_observed_symbols"] = counts["range_mtf_unreadable_symbols"] = None
+    try:
+        # Resolve modules from the code checkout when run as python ops/export_data.py.
+        sys.path.insert(0, str(ROOT))
+        try:
+            from research.range_mtf_report import report
+        finally:
+            sys.path.pop(0)
+        data = report(base / "range_mtf_research", since_ms=int(since*1000), now_ms=int(now*1000))
+        payload = json.dumps(data, indent=1, allow_nan=False)
+        states = collections.Counter(row["status"] for row in data["instruments"].values())
+    except Exception:
+        states = None
+        payload = '{"mode":"research_only","status":"unavailable"}'
+    try:
+        (out / "range_mtf_summary.json").write_text(payload + "\n", encoding="utf-8")
+    except OSError:
+        return
+    if states is not None:
+        counts["range_mtf_observed_symbols"] = states["observed"]
+        counts["range_mtf_unreadable_symbols"] = states["read_error"] + states["time_limit"]
+
+
+_EVENT_LABELS = {
+    "signal_key": r"[a-f0-9]{16}", "plan_key": r"[a-f0-9]{16}",
+    "symbol": r"[A-Za-z][A-Za-z0-9_-]{0,31}", "system": r"[a-z][a-z0-9_]{0,31}",
+    "stage": r"[a-z][a-z_0-9]{0,47}", "reason": r"[a-z][a-z_0-9]{0,47}",
+    "route": r"trigger|market", "bar_period": r"[1-9][0-9]{0,2}[smhSMH]",
+}
+_EVENT_TIMES = ("bar_close_at", "decided_at", "submit_at", "reply_at", "trigger_at",
+                "last_fill_at", "first_fill_at")
+
+
+def _entry_event(row, since, now):
+    if not isinstance(row, dict):
+        return
+    epoch = row.get("epoch")
+    if type(epoch) not in (int, float) or not since <= epoch <= now:
+        return
+    result = {"epoch": epoch}
+    for k, pattern in _EVENT_LABELS.items():
+        v = row.get(k)
+        result[k] = v if isinstance(v, str) and re.fullmatch(pattern, v) else None
+    if not result["plan_key"] or not result["stage"]:
+        return
+    for k in _EVENT_TIMES:
+        v = row.get(k)
+        result[k] = v if type(v) in (int, float) and 0 < v < 1e10 else None
+    return result
+
+
+def _export_entry_events(base, out, since, now, counts):
+    name = "rule_entry_events.jsonl"
+    counts[name] = None
+    n = 0
+    try:
+        with (out / name).open("w", encoding="utf-8") as dst:
+            if not (base / name).is_file():
+                return
+            with (base / name).open(encoding="utf-8", errors="replace") as src:
+                for line in src:
+                    try:
+                        row = _entry_event(json.loads(line), since, now)
+                    except (ValueError, RecursionError):
+                        continue
+                    if row:
+                        dst.write(json.dumps(row, allow_nan=False) + "\n")
+                        n += 1
+        counts[name] = n
+    except OSError:
+        pass
+
+
 def export(base: Path, out_root: Path, hours: float, log_lines: int = 40000,
            now: float | None = None, okx=okx_json) -> Path:
     now = time.time() if now is None else now
@@ -323,6 +399,8 @@ def export(base: Path, out_root: Path, hours: float, log_lines: int = 40000,
             (out / "candles" / f"{inst}_5m.json").write_text(json.dumps(data), encoding="utf-8")
             n_candles += 1
     counts["candle_files"] = n_candles
+    _export_entry_events(base, out, since, now, counts)
+    _export_range_summary(base, out, since, now, counts)
 
     local = datetime.fromtimestamp(now).astimezone()
     manifest = {

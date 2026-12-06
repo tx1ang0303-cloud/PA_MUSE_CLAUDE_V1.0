@@ -63,6 +63,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+import rule_entry_trace as entry_trace
 
 BASE = Path("/home/hatch/workspace/okx-demo-setup")
 STATE_FILE = BASE / "trade_state.json"
@@ -802,13 +803,19 @@ def submit_rule_market_order(cmd, detail, dec):
                 f"--slTriggerPx={detail['stop_loss_price']}", "--slOrdPx=-1",
                 f"--slTriggerPxType={trigger_px_type(detail['instId'])}"]
     print("执行：", " ".join(json_cmd), flush=True)
+    submitted = entry_trace.clock()
     try:
         reply = subprocess.run(json_cmd, capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired) as exc:
+        entry_trace.event(dec, "cli_dispatch", "unknown", "market", submit_at=submitted)
         print(f"轮询市价单未取得提交回执：{exc}", flush=True)
         return False
+    replied = entry_trace.clock()
     order_id = intent.confirmed_order_id(reply.stdout, client_id) if reply.returncode == 0 else None
-    intent.settle(db, client_id, order_id, rejected=intent.definite_rejection(reply.stdout, client_id))
+    rejected = intent.definite_rejection(reply.stdout, client_id)
+    intent.settle(db, client_id, order_id, rejected=rejected)
+    entry_trace.event(dec, "cli_dispatch", "accepted" if order_id else "rejected" if rejected else "unknown",
+                      "market", submit_at=submitted, reply_at=replied)
     if not order_id:
         print(f"轮询市价单未取得有效 ordId：{(reply.stdout or '')[-500:]} {(reply.stderr or '')[-300:]}", flush=True)
         return False
@@ -845,17 +852,26 @@ def place_trigger_entry(inst_id: str, detail: dict, run=None):
             return None
         # The process can disappear after OKX accepts the request, before its reply.
         record_plan(detail)
+    submitted = entry_trace.clock()
     if run is None:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            entry_trace.event(detail, "cli_dispatch", "unknown", "trigger", submit_at=submitted)
+            raise
+        replied = entry_trace.clock()
         out = r.stdout or ""
         if r.stderr:
             print(r.stderr[-500:], file=sys.stderr)
     else:
         out = run(cmd)
+        replied = entry_trace.clock()
     if client_id:
         from rule_trigger_receipt import placement
         algo_id, rejected = placement(out, client_id, inst_id, detail["posSide"])
         intent.settle(detail["trigger_intent_db"], client_id, algo_id, rejected=rejected)
+        entry_trace.event(detail, "cli_dispatch", "accepted" if algo_id else "rejected" if rejected else "unknown",
+                          "trigger", submit_at=submitted, reply_at=replied)
     else:
         algo_id = parse_algo_id(out)
     if not algo_id:
@@ -1002,6 +1018,7 @@ def main():
           f"{dec.get('order_type')} 信心={dec.get('trade_confidence')} -> {reason}",
           flush=True)
     if not ok:
+        entry_trace.event(dec, "preflight_skip", "decision_invalid")
         return 0
 
     if args.allow_hedge:
@@ -1020,6 +1037,7 @@ def main():
         live_px = live_price(args.inst_id)
         if live_px is None:
             print("市价执行拿不到实时价，保守跳过，不下单。", flush=True)
+            entry_trace.event(dec, "preflight_skip", "missing_quote")
             return 0
         print(f"市价执行：实时价 {live_px}（计划入场 {dec.get('entry_price')}）", flush=True)
     def commands_at(price, max_lever):
@@ -1037,9 +1055,11 @@ def main():
             and too_close_to_stop(detail["entry_price"], detail["stop_loss_price"], args.min_risk_pct)):
         print(f"现价 {detail['entry_price']} 离止损 {detail['stop_loss_price']} 不到 {args.min_risk_pct:.2%}，"
               "不追（r3.7 审查修正：几乎必然打止损，只剩手续费）。", flush=True)
+        entry_trace.event(dec, "preflight_skip", "stop_too_near")
         return 0
     if detail["sz"] <= 0:
         print("算出的张数 <= 0（保证金相对价格太小），跳过，不下单。", flush=True)
+        entry_trace.event(dec, "preflight_skip", "size_zero")
         return 0
     if execute:
         if args.force_market and not args.recompute_protection:
@@ -1052,6 +1072,7 @@ def main():
             print(f"计划有效性：{why_v}", flush=True)
             if not ok_v:
                 print("计划已失效，跳过，不下单。", flush=True)
+                entry_trace.event(dec, "preflight_skip", "plan_invalid")
                 return 0
         elif not args.force_market and not args.range_entry:
             # 规则 6：拿 OKX 实时价核对，入场价偏离现价超过 1% 就跳过
@@ -1060,17 +1081,20 @@ def main():
             entry = detail["entry_price"]
             if px is None:
                 print("拿不到实时价，保守跳过，不下单。", flush=True)
+                entry_trace.event(dec, "preflight_skip", "missing_quote")
                 return 0
             dev = abs(entry - px) / px
             print(f"实时价 {px}，入场价 {entry}，偏离 {dev:.2%}", flush=True)
             if dev > 0.02:
                 print("偏离超过 2%，跳过，不下单。", flush=True)
+                entry_trace.event(dec, "preflight_skip", "price_deviation")
                 return 0
             if args.trigger_entry:
                 ok_side, mk = trigger_side_ok(args.inst_id, detail["posSide"] == "long", entry, px)
                 if not ok_side:
                     print(f"触发单不挂：现价 {px}、标记价格 {mk} 已在入场价 {entry} 另一侧（或查不到标记价格），"
                           "交易所会把突破单当成回落单。", flush=True)
+                    entry_trace.event(dec, "preflight_skip", "trigger_side")
                     return 0
     if args.range_entry:
         if args.range_client_id:
@@ -1095,6 +1119,8 @@ def main():
     if args.trigger_entry:
         if args.trigger_client_id:
             detail.update(trigger_client_id=args.trigger_client_id, trigger_intent_db=args.trigger_intent_db)
+            if dec.get("_entry_trace"):
+                detail["_entry_trace"] = dec["_entry_trace"]
         # r2.9：设杠杆 → 挂条件触发单（附带止损）→ 记下单计划（成交后防护按计划挂止盈）。不在这里挂保护单。
         print("OKX 命令：", " ".join(cmds[0]), flush=True)
         print("触发单（预览）：", " ".join(build_trigger_entry_cmd(args.inst_id, detail)), flush=True)
@@ -1103,6 +1129,7 @@ def main():
             return 0
         if not run_cmd(cmds[0]) or not leverage_ok(args.inst_id, detail["posSide"], detail["lever"]):
             print("杠杆设置失败，停止，不挂触发单。", flush=True)
+            entry_trace.event(dec, "preflight_skip", "leverage_unverified")
             return 0
         algo_id = place_trigger_entry(args.inst_id, detail)
         if not algo_id:
@@ -1132,11 +1159,13 @@ def main():
                     min_stop_pct=args.min_risk_pct if args.min_risk_pct is not None else MIN_STOP_PCT)
                 if reason:
                     print(f"规则轮询最终报价检查：{reason}", flush=True)
+                    entry_trace.event(dec, "preflight_skip", entry_trace.withdraw_reason(reason))
                     return 0
                 offset = px - entry if is_long else entry - px
                 triggered = offset <= 0 if dec.get("pullback") else offset >= 0
                 if not triggered:
                     print(f"可成交报价 {px} 已离开计划入场 {entry} 的触发一侧，跳过。", flush=True)
+                    entry_trace.event(dec, "preflight_skip", "trigger_side")
                     return 0
                 # Never assume a different account leverage after verification.
                 # A tighter risk cap can require lower leverage at the new price.
@@ -1144,9 +1173,11 @@ def main():
                 final_cmds, detail = commands_at(px, verified_lever)
                 if not math.isclose(detail["entry_price"], px, rel_tol=0, abs_tol=math.ulp(px)):
                     print("盘口报价与合约价格步长不一致，停止，不下主单。", flush=True)
+                    entry_trace.event(dec, "preflight_skip", "invalid_tick")
                     return 0
                 if int(detail["lever"]) != verified_lever or detail["sz"] <= 0:
                     print("最终报价需要更低杠杆或可开张数不足，停止，不下主单。", flush=True)
+                    entry_trace.event(dec, "preflight_skip", "sizing_failed")
                     return 0
                 c = final_cmds[1]
                 print("决策详情：", json.dumps(detail, ensure_ascii=False), flush=True)
@@ -1158,6 +1189,7 @@ def main():
                 # 设杠杆命令本身失败（ok_run=False）时短路跳过、循环继续下了主单。这里改成「命令失败 或 回读不符」
                 # 都停——所有入场路径共用此检查，设杠杆失败/超时/回读失败/回读不符时主单调用次数必须为零。
                 print("杠杆设置失败（命令失败或回读不符），停止，不下主单。", flush=True)
+                entry_trace.event(dec, "preflight_skip", "leverage_unverified")
                 return 0
             if i == 1:  # 主单刚下完
                 if not ok_run:

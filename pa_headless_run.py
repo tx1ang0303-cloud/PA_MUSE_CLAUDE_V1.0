@@ -170,11 +170,8 @@ def resolve_llm_key() -> str | None:
 # 2. Data: yfinance -> KlineFrame (100 closed bars)
 # ---------------------------------------------------------------------------
 
-def fetch_frame(symbol: str, timeframe: str, bars: int, source: str = "yfinance"):
-    """拉 K 线并建成分析用 KlineFrame；返回 (frame, stats)。
-    source=yfinance（默认，美股 SOXL，约 15 分钟延迟）或 okx
-    （OKX 永续 SOXL-USDT-SWAP 实时 K 线，与实盘标的完全一致）。"""
-    from pa_agent.data.snapshot import build_analysis_frame
+def fetch_raw(symbol: str, timeframe: str, n: int, source: str):
+    """保留交易所给的顺序和每根 K 线的收盘标志。"""
     if source == "okx":
         from pa_agent.data.okx_source import OKXSource
         src = OKXSource()
@@ -185,15 +182,18 @@ def fetch_frame(symbol: str, timeframe: str, bars: int, source: str = "yfinance"
     src.connect()
     try:
         src.subscribe(symbol, timeframe)
-        # build_analysis_frame 需要 n + 50 根预热，内部
-        # 还会多取 10 根；这里一次拉 bars+60 根就够。
-        raw = src.latest_snapshot(bars + 60)
+        return src.latest_snapshot(n)
     finally:
         try:
             src.disconnect()
         except Exception:
             pass
 
+
+def fetch_frame(symbol: str, timeframe: str, bars: int, source: str = "yfinance", *, load_raw=None):
+    """拉 K 线并建成分析用 KlineFrame，返回 (frame, stats)。"""
+    from pa_agent.data.snapshot import build_analysis_frame
+    raw = (load_raw or fetch_raw)(symbol, timeframe, bars + 60, source)
     log.info("%s 拉到 %d 根 K 线（newest-first，bars[0] 为未收盘）", source, len(raw))
     if raw:
         log.info(

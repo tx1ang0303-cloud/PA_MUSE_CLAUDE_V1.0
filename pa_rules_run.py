@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """规则引擎的运行入口（2026-11-29 r2.6；r2.7 加盯盘周期、档位、日线均线）：拉 OKX K 线 →
-brooks_rules.decide → 写 JSON。不调用模型、不花 token、不下单；周期脚本每个 PA 轮次按市场各调用一次。
+brooks_rules.decide → 写 JSON。周期脚本在宏观模式用 --paired-route 同轮计算币种 4H 和 1H 结论。
 
 用法：.venv-pa/bin/python pa_rules_run.py --timeframe 1h [--early-timeframe 15m] [--stance 均衡]
           [--trend-timeframe 1d] --out rules_out/crypto.json SYMBOL:TICK [SYMBOL:TICK ...]
@@ -27,12 +27,13 @@ os.environ.setdefault("PA_EQUATION_INCLUDE_COSTS", "1")
 
 import pa_headless_run  # noqa: E402  副作用：PyQt6 空壳 + PA_Agent 进 sys.path；fetch_frame 复用
 import brooks_rules  # noqa: E402
+import rule_entry_trace as entry_trace  # noqa: E402
 
 
 CLOSES_SRC: dict = {}   # r3.2：每个标的日线均线用的是哪份数据（yahoo / cache / okx-perp / okx）
 
 
-def fetch_closes(sym: str, timeframe: str, n: int = 40) -> list:
+def fetch_closes(sym: str, timeframe: str, n: int = 40, *, load_raw=None) -> list:
     """最近 n 根已收盘 K 线的收盘价（新到旧），用来算均线（股票日线 520 / 多头排列）。
     r3.2（用户“历史数据也要考虑的”“以日线为主要”）：股票的日线用正股三年的日线（按正股交易日，不含合约周末那几根），
     拉不到再用 OKX 合约自己的日线。"""
@@ -48,17 +49,7 @@ def fetch_closes(sym: str, timeframe: str, n: int = 40) -> list:
         except Exception:
             pass
     CLOSES_SRC[sym] = "okx"
-    from pa_agent.data.okx_source import OKXSource
-    src = OKXSource()
-    src.connect()
-    try:
-        src.subscribe(sym, timeframe)
-        raw = src.latest_snapshot(n)
-    finally:
-        try:
-            src.disconnect()
-        except Exception:
-            pass
+    raw = (load_raw or pa_headless_run.fetch_raw)(sym, timeframe, n, "okx")
     return [b.close for b in raw if getattr(b, "closed", True)]
 
 
@@ -83,6 +74,7 @@ def run(symbols, timeframe: str = "15m", bars: int = 100, fetch=None, early_time
             else:
                 res = brooks_rules.decide(frame, float(tick) if tick else None, early_frame=early,
                                           stance=stance, trend_ma=trend)
+            entry_trace.stamp(res, frame, early)
             res["k1_ts"] = frame.bars[0].ts_open
             res["k1_close"] = frame.bars[0].close
             if trend:
@@ -94,6 +86,33 @@ def run(symbols, timeframe: str = "15m", bars: int = 100, fetch=None, early_time
                     "elapsed_s": round(time.time() - t0, 2)})
         out.append(res)
     return out
+
+
+def run_pair(symbols, first, second, bars=100):
+    """同标的两路宏观信号串行计算，共用原始行情，各自沿用 run 的收盘筛选和预热。"""
+    out_first, out_second = [], []
+    for spec in symbols:
+        cache = {}
+
+        def load_raw(sym, tf, n, source):
+            # 如果取数跨过 15m 边界，后续请求重新获取。异常和短快照不缓存。
+            key = (sym, tf, source, int(time.time() // 900))
+            if len(cache.get(key, ())) >= n:
+                return cache[key][:n]
+            raw = pa_headless_run.fetch_raw(sym, tf, n, source)
+            if len(raw) >= n:
+                cache[key] = raw
+            return raw
+
+        def fetch(sym, tf):
+            return pa_headless_run.fetch_frame(sym, tf, bars, "okx", load_raw=load_raw)[0]
+
+        def closes(sym, tf):
+            return fetch_closes(sym, tf, load_raw=load_raw)
+
+        out_first.extend(run([spec], fetch=fetch, closes=closes, **first))
+        out_second.extend(run([spec], fetch=fetch, closes=closes, **second))
+    return out_first, out_second
 
 
 def _range_mode(explicit):
@@ -153,6 +172,14 @@ def run_range(symbols, timeframe: str = "5m", bars: int = 160, fetch=None, *,
     return out
 
 
+def _write_results(out, results):
+    p = Path(out)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(results, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(json.dumps([{k: r.get(k) for k in ("symbol", "outcome", "setup", "reason")} for r in results],
+                     ensure_ascii=False))
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Brooks 规则引擎（不调用模型、不下单）")
     ap.add_argument("symbols", nargs="+", help="SYMBOL:TICK，例如 BTC:0.1")
@@ -164,9 +191,13 @@ def main(argv=None) -> int:
     ap.add_argument("--range-mode", choices=("fixed60", "structure"),
                     help="区间识别方式；默认取 PA_RANGE_MODE，未设置时使用 structure")
     ap.add_argument("--out", required=True)
+    ap.add_argument("--paired-route", nargs=5, metavar=("OUT", "TF", "EARLY_TF", "STANCE", "TREND_TF"),
+                    help="同一次运行中分析第二路宏观趋势并独立输出")
     ap.add_argument("--range-observe-only", action="store_true",
                     help="仅更新结构状态，不计算订单（需要 --range 且模式为 structure）")
     args = ap.parse_args(argv)
+    if args.paired_route and (args.range or not brooks_rules.macro_trend_3r_profile_enabled()):
+        ap.error("--paired-route 仅支持宏观趋势模式")
     if args.range:
         mode = _range_mode(args.range_mode)
         if mode not in ("fixed60", "structure"):
@@ -177,13 +208,19 @@ def main(argv=None) -> int:
     else:
         if args.range_mode is not None or args.range_observe_only:
             ap.error("--range-mode 和 --range-observe-only 需要 --range")
-        results = run(args.symbols, args.timeframe, early_timeframe=args.early_timeframe or None,
-                      stance=args.stance, trend_timeframe=args.trend_timeframe or None)
-    p = Path(args.out)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(results, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(json.dumps([{k: r.get(k) for k in ("symbol", "outcome", "setup", "reason")} for r in results],
-                     ensure_ascii=False))
+        route = dict(timeframe=args.timeframe, early_timeframe=args.early_timeframe or None,
+                     stance=args.stance, trend_timeframe=args.trend_timeframe or None)
+        if args.paired_route:
+            out, tf, early, stance, trend = args.paired_route
+            if stance not in brooks_rules.STANCES or Path(out).resolve() == Path(args.out).resolve():
+                ap.error("第二路需要有效的档位和独立输出路径")
+            second = dict(timeframe=tf, early_timeframe=early or None, stance=stance, trend_timeframe=trend or None)
+            first_results, second_results = run_pair(args.symbols, route, second)
+            _write_results(args.out, first_results)
+            _write_results(out, second_results)
+            return 0
+        results = run(args.symbols, **route)
+    _write_results(args.out, results)
     return 0
 
 

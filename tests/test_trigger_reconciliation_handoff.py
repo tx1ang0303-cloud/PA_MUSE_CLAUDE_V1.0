@@ -15,6 +15,7 @@ import auto_trade_cycle as cycle
 
 INST = "SOL-USDT-SWAP"
 READ_DETAIL = cycle._trigger_algo_detail  # 仅下面假配置、假 HTTPS 的测试使用
+READ_PARENT = cycle._trigger_algo_row
 
 
 def fill(oid, qty, when, trade_id, side="buy"):
@@ -253,12 +254,13 @@ def test_confirmed_owner_protection_survives_pending_and_reduction(env, monkeypa
 
 
 def test_adapter_uses_profile_region_and_demo_without_sending_secrets(monkeypatch, tmp_path):
+    monkeypatch.setenv("PA_OKX_PROFILE", "paper")
     for key in ("OKX_API_KEY", "OKX_SECRET_KEY", "OKX_PASSPHRASE", "OKX_DEMO", "OKX_SITE", "OKX_API_BASE_URL"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     config = tmp_path / ".okx" / "config.toml"
     config.parent.mkdir()
-    config.write_text('[profiles.live]\napi_key="test-k"\nsecret_key="test-s"\npassphrase="test-p"\nsite="eea"\ndemo=true\n')
+    config.write_text('[profiles.paper]\napi_key="test-k"\nsecret_key="test-s"\npassphrase="test-p"\nsite="eea"\ndemo=true\n')
     conn = Mock()
     fake = Mock(return_value=conn)
     monkeypatch.setattr(http.client, "HTTPSConnection", fake)
@@ -272,7 +274,179 @@ def test_adapter_uses_profile_region_and_demo_without_sending_secrets(monkeypatc
     assert headers["x-simulated-trading"] == "1"
     expected = hmac.new(b"test-s", (headers["OK-ACCESS-TIMESTAMP"] + method + path).encode(), hashlib.sha256).digest()
     assert headers["OK-ACCESS-SIGN"] == base64.b64encode(expected).decode()
+    assert READ_DETAIL("123", history_inst=INST)["code"] == "0"
+    method, path = conn.request.call_args.args
+    assert method == "GET" and path == f"/api/v5/trade/orders-algo-history?ordType=trigger&instId={INST}&algoId=123"
+    assert conn.request.call_args.kwargs["headers"]["x-simulated-trading"] == "1"
     for bad in ["https://example.invalid", "http://www.okx.com", "https://www.okx.com/a"]:
         monkeypatch.setenv("OKX_API_BASE_URL", bad)
         assert READ_DETAIL("123") is None
-    assert fake.call_count == 1
+    assert fake.call_count == 2
+
+
+@pytest.fixture
+def history(env, monkeypatch):
+    monkeypatch.setattr(cycle, "_trigger_algo_row", READ_PARENT)
+    env.lookups = []
+    env.parent.update(state="canceled", ordId="", ordIdList=[], actualSz="0")
+    env.history = {"code": "0", "data": [env.parent]}
+    def fetch(oid, *, history_inst=None):
+        env.lookups.append((oid, history_inst))
+        if history_inst:
+            return env.history
+        return {"code": "0", "data": []}
+    monkeypatch.setattr(cycle, "_trigger_algo_detail", fetch)
+    read = cycle.okx_json
+    monkeypatch.setattr(cycle, "okx_json", lambda *a: [] if a[:2] == ("swap", "algo") else read(*a))
+    env.cancel = Mock(return_value=SimpleNamespace(returncode=0, stdout='[{"algoId":"A","sCode":"0"}]'))
+    monkeypatch.setattr(cycle, "run", env.cancel)
+    return env
+
+
+@pytest.mark.parametrize("status", ["canceled", "order_failed"])
+def test_history_resolves_expired_parent_without_touching_same_side_manual_position(history, status):
+    history.parent["state"] = status
+    history.st.update(expires=20, cancel_reason="旧计划", risk=3.25)
+    cycle._save_pending({INST: history.st})
+    cycle.process_rule_triggers(now=35)
+    assert history.lookups == [("A", None), ("A", INST)]
+    assert not cycle._load_pending() and cycle._trigger_reserved_margin() == 0
+    history.cancel.assert_not_called()
+    assert not history.guard.load_state().get("owned")
+    assert "来源 history" in cycle.LOG.read_text(encoding="utf8")
+
+
+@pytest.mark.parametrize("change", [
+    {"algoId": "B"}, {"instId": "foreign"}, {"ordType": "oco"}, {"posSide": "short"},
+    {"side": "sell"}, {"algoClOrdId": "foreign"}, {"ordIdList": {}}, {"ordIdList": [None]},
+    {"ordId": None}, {"subAlgoIdList": ["sub"]}, {"actualSz": "1"}, {"actualSz": "NaN"},
+    {"state": "effective"}, {"state": "partially_failed"},
+])
+def test_incompatible_history_keeps_risk_and_records_reason(history, change):
+    history.parent.update(change)
+    history.st.update(risk=3.25, trigger_client_id="request")
+    cycle._save_pending({INST: history.st})
+    cycle.process_rule_triggers(now=30)
+    pending = cycle._load_pending()[INST]
+    assert pending["reconcile_reason"] and pending["risk"] == 3.25 and pending["margin"] == 42
+    assert not history.guard.load_state().get("owned")
+
+
+@pytest.mark.parametrize("kind", ["duplicate", "missing_code", "error_code", "missing_links"])
+def test_incomplete_history_keeps_reservation(history, kind):
+    if kind == "duplicate":
+        history.history["data"].append(dict(history.parent, state="live"))
+    if kind == "missing_code":
+        del history.history["code"]
+    if kind == "error_code":
+        history.history["code"] = "1"
+    if kind == "missing_links":
+        del history.parent["ordId"]
+        del history.parent["ordIdList"]
+    cycle.process_rule_triggers(now=30)
+    assert cycle._trigger_reserved_margin() == 42 and cycle._load_pending()[INST]["reconcile_reason"]
+
+
+def test_canceled_history_with_filled_child_hands_off_after_ownership_check(history):
+    history.parent.update(ordIdList=["C"], actualSz="3")
+    history.orders[0]["state"] = "canceled"  # 先成交三张，余量撤掉
+    history.fills[0]["ordId"] = "manual"
+    cycle.process_rule_triggers(now=30)
+    assert cycle._load_pending()[INST]["reconcile_reason"] == "position_owner_unverified"
+    assert cycle._trigger_reserved_margin() == 42 and not history.guard.load_state().get("owned")
+    history.fills[0]["ordId"] = "C"
+    cycle.process_rule_triggers(now=35)
+    assert not cycle._load_pending() and history.guard.position_owner(INST, history.pos[0]) == "system"
+
+
+def test_later_history_cannot_erase_link_or_fills_seen_before_position_visible(history):
+    history.parent.update(state="effective", ordIdList=["C"])
+    history.pos = None
+    cycle.mark_trigger_fills()
+    from ops.export_data import sanitize_state
+    pending = cycle._load_pending()[INST]
+    assert pending["trigger_fill_by_order_id"] == {"C": 3}
+    assert sanitize_state(pending)["trigger_fill_by_order_id"] == "<id>"
+    history.parent.update(state="canceled", ordIdList=[])
+    history.orders[0].update(state="canceled", accFillSz="0")
+    cycle.process_rule_triggers(now=35)
+    assert cycle._load_pending()[INST]["reconcile_reason"] == "child_links_regressed"
+    history.parent.update(ordIdList=["C"])
+    cycle.process_rule_triggers(now=40)
+    assert cycle._load_pending()[INST]["reconcile_reason"] == "child_fill_regressed"
+
+
+def test_effective_without_visible_child_cannot_later_become_clean_cancel(history):
+    history.parent["state"] = "effective"
+    cycle.process_rule_triggers(now=30)
+    history.parent["state"] = "canceled"
+    cycle.process_rule_triggers(now=35)
+    assert cycle._load_pending()[INST]["reconcile_reason"] == "child_links_missing"
+
+
+def test_malformed_sub_algo_links_can_recover_but_real_links_are_retained(history):
+    history.parent["subAlgoIdList"] = [None]
+    cycle.process_rule_triggers(now=30)
+    assert cycle._trigger_reserved_margin() == 42
+    history.parent["subAlgoIdList"] = []
+    cycle.process_rule_triggers(now=35)
+    assert cycle._trigger_reserved_margin() == 0
+    cycle._save_pending({INST: history.st})
+    history.parent["subAlgoIdList"] = ["sub"]
+    cycle.process_rule_triggers(now=40)
+    history.parent["subAlgoIdList"] = []
+    cycle.process_rule_triggers(now=45)
+    assert cycle._load_pending()[INST]["reconcile_reason"] == "sub_algo_unverified"
+
+
+@pytest.mark.parametrize("consistent", [True, False])
+def test_history_can_fill_missing_child_links_only_for_compatible_detail(history, monkeypatch, consistent):
+    detail = dict(history.parent, state="effective")
+    read = cycle._trigger_algo_detail
+    def fetch(oid, **kwargs):
+        return read(oid, **kwargs) if kwargs else {"code": "0", "data": [detail]}
+    monkeypatch.setattr(cycle, "_trigger_algo_detail", fetch)
+    if consistent:
+        history.parent.update(state="effective", ordIdList=["C"])
+    cycle.process_rule_triggers(now=30)
+    if consistent:
+        assert not cycle._load_pending() and history.guard.position_owner(INST, history.pos[0]) == "system"
+    else:
+        assert cycle._trigger_reserved_margin() == 42
+        assert not history.guard.load_state().get("owned")
+
+
+def test_unavailable_history_diagnostic_is_sanitized_and_not_relogged(history, monkeypatch):
+    def unavailable(*args, **kwargs):
+        raise RuntimeError("DO NOT LOG EXCEPTION CONTENT")
+    monkeypatch.setattr(cycle, "_trigger_algo_detail", unavailable)
+    cycle.process_rule_triggers(now=30)
+    cycle.process_rule_triggers(now=35)
+    reason = cycle._load_pending()[INST]["reconcile_reason"]
+    assert reason == "parent_lookup/detail=unavailable,history=unavailable,cli=missing"
+    log = cycle.LOG.read_text(encoding="utf8")
+    assert "DO NOT LOG" not in log and log.count(reason) == 1 and "保证金 42 USDT" in log
+
+
+def test_cancel_once_per_cycle_with_fresh_reads_after_cancel_and_on_next_cycle(history):
+    history.history["data"] = []
+    pending = {INST: history.st}
+    with cycle._track_trigger_withdrawals():
+        assert not cycle._drop_pending(pending, INST, "换形态")
+        assert not cycle._drop_pending(pending, INST, "换形态")
+        assert history.cancel.call_count == 1
+    with cycle._track_trigger_withdrawals():
+        assert not cycle._drop_pending(pending, INST, "换形态")
+        history.history["data"] = [dict(history.parent, state="effective", ordId="C")]
+        assert cycle._drop_pending(pending, INST, "换形态")
+        assert history.cancel.call_count == 2
+    assert history.guard.position_owner(INST, history.pos[0]) == "system"
+
+
+def test_expired_trigger_still_requests_withdrawal_when_listing_unavailable(history, monkeypatch):
+    monkeypatch.setattr(cycle, "_pending_trigger_ids", lambda inst: None)
+    history.parent["state"] = "live"
+    cycle.process_rule_triggers(now=1e8 + 100)
+    history.cancel.assert_called_once()
+    assert cycle._load_pending()[INST]["reconcile_reason"] == "parent_active"
+    assert cycle._trigger_reserved_margin() == 42

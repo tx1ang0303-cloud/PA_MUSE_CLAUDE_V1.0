@@ -48,10 +48,10 @@ def test_market_schedule_and_final_gate_share_switch(monkeypatch, value, allowed
 def test_both_macro_routes_and_stocks_run_independently(paused, monkeypatch, enabled):
     monkeypatch.setenv("PA_CRYPTO_ENABLED", str(enabled))
     monkeypatch.setattr(cycle, "symbols_for_pa", lambda items, **kw: items)
-    def market(name, todo):
+    def market(name, todo, *, paired=None):
         assert todo
         assert all(x in (cycle.POOL_STOCKS if name == "stocks" else cycle.POOL_CRYPTO) for x in todo)
-        return [name]
+        return [name, paired] if paired else [name]
     monkeypatch.setattr(cycle, "_run_rules_market", market)
     # Also exercise stale explicit modes from callers outside active_modes().
     got = cycle.run_rules_shadow(cycle.POOL, ["stocks", "crypto"])

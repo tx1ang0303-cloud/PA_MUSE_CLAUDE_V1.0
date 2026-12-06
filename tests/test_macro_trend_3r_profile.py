@@ -143,7 +143,10 @@ def test_dispatch_preserves_protection(monkeypatch, tmp_path, source, shadow, ev
             monkeypatch.setattr(obj, n, lambda *a, key=n, **kw: events.append(key))
     monkeypatch.setattr(cycle.trade_guard, "breaker_status", lambda *a: events.append("breaker") or "ok")
     markets_called = []
-    monkeypatch.setattr(cycle, "_run_rules_market", lambda m, todo: markets_called.append(m) or [])
+    def capture_markets(m, todo, *, paired=None):
+        markets_called.extend([m, paired] if paired else [m])
+        return []
+    monkeypatch.setattr(cycle, "_run_rules_market", capture_markets)
     monkeypatch.setattr(cycle, "run_range_rules", lambda *a, **kw: pytest.fail("range must not run in macro_trend_3r"))
     monkeypatch.setattr(cycle, "run_closed_stock_trend", lambda *a, **kw: pytest.fail("closed stock trend must not run"))
 

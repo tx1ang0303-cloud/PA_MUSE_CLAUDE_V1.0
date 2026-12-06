@@ -68,6 +68,12 @@ def _isolate_crypto_switch(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _isolate_entry_events(monkeypatch, tmp_path):
+    import rule_entry_trace
+    monkeypatch.setattr(rule_entry_trace, "log_path", lambda: tmp_path / "rule_entry_events.jsonl")
+
+
+@pytest.fixture(autouse=True)
 def _no_history_network(monkeypatch, tmp_path):
     """r3.2：market_history（三年日线 / 周线）在测试里绝不联网、不写仓库目录：拉取一律失败，缓存放临时目录。"""
     import market_history

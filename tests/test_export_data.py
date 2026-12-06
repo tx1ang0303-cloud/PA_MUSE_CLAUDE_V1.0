@@ -131,6 +131,47 @@ def test_sanitize_helpers():
     assert ex.sanitize_log_line("可用 USDT 1000.5 ordId 1234567890123") == "可用 USDT <余额> ordId <id>"
 
 
+def test_entry_events_use_time_window_and_allowlisted_fields(tmp_path):
+    name = "rule_entry_events.jsonl"
+    end = 1_800_000_000
+    event = dict(signal_key="0123456789abcdef", plan_key="1234567890123456", epoch=end,
+                 symbol="ETH", system="crypto", stage="submitted", reason="approved", route="trigger",
+                 bar_period="15m", bar_close_at=end-20, decided_at=end-10, submit_at=end-5, reply_at=end-4,
+                 trigger_at=end-3, first_fill_at=None, last_fill_at=end-1)
+    events = [dict(event, acctId="private", ordId="private", unrecognized="private"),
+              dict(event, signal_key=None, reason="/private/file", last_fill_at={"path":"private"}),
+              dict(event, epoch=end-3601), dict(event, epoch=end+1), dict(event, plan_key="../private")]
+    data = "\n".join(json.dumps(v) for v in events) + "\n[1]\ninvalid"
+    (tmp_path / name).write_text(data, encoding="utf-8")
+    out = ex.export(tmp_path, tmp_path / "out", hours=1, now=end, okx=lambda *a: None)
+    rows = [json.loads(v) for v in (out / name).read_text().splitlines()]
+    assert rows == [event, dict(event, signal_key=None, reason=None, last_fill_at=None)]
+    assert json.loads((out / "manifest.json").read_text())["counts"][name] == 2
+    assert (tmp_path / name).read_text() == data
+
+
+def test_range_summary_export_includes_all_contracts_even_if_missing(tmp_path):
+    from research import range_mtf_pool as pool
+    out = ex.export(tmp_path, tmp_path / "out", hours=1, okx=lambda *a: None)
+    rows = json.loads((out / "range_mtf_summary.json").read_text())["instruments"]
+    assert rows.keys() == set(pool.SYMBOLS)
+    assert all(row["status"] == "no_database" for row in rows.values())
+    assert json.loads((out / "manifest.json").read_text())["counts"]["range_mtf_observed_symbols"] == 0
+    assert not (tmp_path / "range_mtf_research").exists()
+
+
+def test_range_export_failure_preserves_ordinary_export(tmp_path, monkeypatch):
+    from research import range_mtf_report
+    def broken(*args, **kw):
+        raise OSError("private account path")
+    monkeypatch.setattr(range_mtf_report, "report", broken)
+    out = ex.export(tmp_path, tmp_path / "out", hours=1, okx=lambda *a: None)
+    assert json.loads((out / "range_mtf_summary.json").read_text()) == {
+        "mode":"research_only", "status":"unavailable"}
+    counts = json.loads((out / "manifest.json").read_text())["counts"]
+    assert counts["decisions"] == 0 and counts["range_mtf_observed_symbols"] is None
+
+
 def test_upload_uses_bearer_and_contents_api(tmp_path):
     d = tmp_path / "2026-11-30_060000"
     (d / "candles").mkdir(parents=True)
