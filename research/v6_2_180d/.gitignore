@@ -1,0 +1,10 @@
+/raw/
+/npz/
+/signals_proxy/
+/summary.json
+/fills.json.gz
+/validation.json
+/alignment.json
+/review.json
+/fee_sensitivity.json
+/__pycache__/

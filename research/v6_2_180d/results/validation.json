@@ -1,0 +1,774 @@
+{
+  "ref": "8706b1f5ac9697b11c997fa801010294f3f1f75a",
+  "files": {
+    "SOXL-USDT-SWAP_4H": {
+      "n": 1080,
+      "first": 1780833600000,
+      "last": 1796371200000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "afceec1cde2828262c142bc63aae2f4055dc074ad676bb9890efd65324bdc750"
+    },
+    "SOXL-USDT-SWAP_1D": {
+      "n": 179,
+      "first": 1780848000000,
+      "last": 1796227200000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "432cef7e41443f0cb8c26ed5a23d93d513d4c685ffdb7a2b699f7ca33fe42755"
+    },
+    "SOXL-USDT-SWAP_5m": {
+      "n": 51849,
+      "first": 1780831200000,
+      "last": 1796385600000,
+      "missing": 0,
+      "zero_vol": 4,
+      "sha256": "ace484bbe2784490fafc7d468d761ff583a6e41a0a611897e667f50cc370e306"
+    },
+    "SOXL-USDT-SWAP_1H": {
+      "n": 4320,
+      "first": 1780833600000,
+      "last": 1796382000000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "94e6a4d9c8d41d93450ef5503a10723f935f0d5b50cf38cbf7e5ed3a31743d8c"
+    },
+    "SOXL-USDT-SWAP_15m": {
+      "n": 17285,
+      "first": 1780831800000,
+      "last": 1796387400000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "7f092ace09d7e8221e7291e132d992b1bda85167c6e42fc47c5b6fab8f577e5a"
+    },
+    "SOXL-USDT-SWAP_1m": {
+      "n": 259250,
+      "first": 1780830960000,
+      "last": 1796385900000,
+      "missing": 0,
+      "zero_vol": 1832,
+      "sha256": "52a4a29d20375be17a8632dfa6d343f7420abbb2b7cb734745da24ae3b4d1c22"
+    },
+    "TQQQ-USDT-SWAP_1D": {
+      "n": 155,
+      "first": 1782921600000,
+      "last": 1796227200000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "476c3e8c23c65eddf7754017d3cd7b6d2cf26ae17ccabda4c45936336a2245b2"
+    },
+    "TQQQ-USDT-SWAP_15m": {
+      "n": 14895,
+      "first": 1782982800000,
+      "last": 1796387400000,
+      "missing": 0,
+      "zero_vol": 107,
+      "sha256": "61e2216eaac5047ce58e817206de8ad4020adadf00cf983aa11790758283fd00"
+    },
+    "TQQQ-USDT-SWAP_4H": {
+      "n": 931,
+      "first": 1782979200000,
+      "last": 1796371200000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "7ffa6ef2fd4399111c2889b9995f9bde9a2e814f7d41c5f9f95027b80fefe76a"
+    },
+    "TQQQ-USDT-SWAP_1H": {
+      "n": 3727,
+      "first": 1782982800000,
+      "last": 1796396400000,
+      "missing": 0,
+      "zero_vol": 1,
+      "sha256": "08222a70d3b51aa9da4c1c3ec24f0bc0bca77f593fbe9401ce5d786df788a0fe"
+    },
+    "TQQQ-USDT-SWAP_5m": {
+      "n": 44685,
+      "first": 1782982800000,
+      "last": 1796388000000,
+      "missing": 0,
+      "zero_vol": 2217,
+      "sha256": "460b114ce20d91a448c472bbe1e2ba2095f2c306ade5241412dadabc18661e9b"
+    },
+    "NVDA-USDT-SWAP_4H": {
+      "n": 1081,
+      "first": 1780833600000,
+      "last": 1796385600000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "bf944d09eb58850898ccdd6cab2f94769a0b685e507f4fc61824676f6985727c"
+    },
+    "NVDA-USDT-SWAP_1H": {
+      "n": 4325,
+      "first": 1780833600000,
+      "last": 1796400000000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "4e93aa5682bf5aeeb84e105fdf8094470dad781a51690dfc6d4289f71b7d09b5"
+    },
+    "NVDA-USDT-SWAP_15m": {
+      "n": 17285,
+      "first": 1780831800000,
+      "last": 1796387400000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "e7b671fdfb70bb776833e600da33120b4c79b014e50f4800698b5425987d082d"
+    },
+    "NVDA-USDT-SWAP_5m": {
+      "n": 51855,
+      "first": 1780831200000,
+      "last": 1796387400000,
+      "missing": 0,
+      "zero_vol": 139,
+      "sha256": "eebbc299af58450d58a2f22399e6f024e19f21947dd330cd4d8a3241069edfef"
+    },
+    "NVDA-USDT-SWAP_1m": {
+      "n": 259517,
+      "first": 1780830960000,
+      "last": 1796401920000,
+      "missing": 0,
+      "zero_vol": 16918,
+      "sha256": "608a59c7a734b1e2c2070dfd4cc6dc6b5ba990e7f75a90eb1fbb7a4a8ed96168"
+    },
+    "NVDA-USDT-SWAP_1D": {
+      "n": 179,
+      "first": 1780848000000,
+      "last": 1796227200000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "fdcdb78d6e5b58d8297a39715caa8efb27889a46ad91b3606c13e809062edbf8"
+    },
+    "TSLA-USDT-SWAP_1H": {
+      "n": 4330,
+      "first": 1780833600000,
+      "last": 1796418000000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "29ce48771d80056fd125a7fe1f046776a28b22c952955fdd4ec927a77d61d8aa"
+    },
+    "TSLA-USDT-SWAP_15m": {
+      "n": 17285,
+      "first": 1780831800000,
+      "last": 1796387400000,
+      "missing": 0,
+      "zero_vol": 1,
+      "sha256": "3335a8290cb446fce2b7437902b4b8cd2b0225112942cc494f7080acf2472425"
+    },
+    "TSLA-USDT-SWAP_5m": {
+      "n": 51858,
+      "first": 1780831200000,
+      "last": 1796388300000,
+      "missing": 0,
+      "zero_vol": 240,
+      "sha256": "6cf359b80d1b069634d23969e24af4af5376a5da51c7dc21c8c3178fdea8f41d"
+    },
+    "TSLA-USDT-SWAP_1m": {
+      "n": 259578,
+      "first": 1780830960000,
+      "last": 1796405580000,
+      "missing": 0,
+      "zero_vol": 21431,
+      "sha256": "c443546c273ab5140ed4173f632ebb41f70681ae13b4e185d1e9fd4ca97e8e24"
+    },
+    "TSLA-USDT-SWAP_1D": {
+      "n": 179,
+      "first": 1780848000000,
+      "last": 1796227200000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "496ec8738921dfd194ebea501bb240c04d5373f9a14c022915bdf151c12471c1"
+    },
+    "TSLA-USDT-SWAP_4H": {
+      "n": 1082,
+      "first": 1780833600000,
+      "last": 1796400000000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "46c83fc6ac58a2cca3d75c8aa26157e5e8b66c82df5c91ca34014c6c09a2b9ea"
+    },
+    "PLTR-USDT-SWAP_15m": {
+      "n": 17286,
+      "first": 1780831800000,
+      "last": 1796388300000,
+      "missing": 0,
+      "zero_vol": 274,
+      "sha256": "2b1d5bf7773b273ff2672dc77d15ac524530017ea5b00fe3b0d3afaf2d464cdd"
+    },
+    "PLTR-USDT-SWAP_5m": {
+      "n": 51860,
+      "first": 1780831200000,
+      "last": 1796388900000,
+      "missing": 0,
+      "zero_vol": 4105,
+      "sha256": "053bf851d95d8ad8ee0722f68149ed03024342bedc969d00670144498c8a8c54"
+    },
+    "PLTR-USDT-SWAP_1m": {
+      "n": 259892,
+      "first": 1780830960000,
+      "last": 1796424420000,
+      "missing": 0,
+      "zero_vol": 82489,
+      "sha256": "27eb3d00badbee9a4326fc6687144cbd5d32eb609ba26510cdb309a4fb354a2b"
+    },
+    "PLTR-USDT-SWAP_1D": {
+      "n": 180,
+      "first": 1780848000000,
+      "last": 1796313600000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "107ee15b9658a58927bbcb7ab84fae36fb9719851e1bc24bab52210d57918cf5"
+    },
+    "PLTR-USDT-SWAP_4H": {
+      "n": 1083,
+      "first": 1780833600000,
+      "last": 1796414400000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "046e0ecc5b977f9f3f5770b5395ef2098d6d96f586743e7c6d114c9799669478"
+    },
+    "PLTR-USDT-SWAP_1H": {
+      "n": 4333,
+      "first": 1780833600000,
+      "last": 1796428800000,
+      "missing": 0,
+      "zero_vol": 2,
+      "sha256": "f7676cdaa3ce69aa6c3f002d3349cfad6b4ceb775479e4d1be7b8948946be6a3"
+    },
+    "MSTR-USDT-SWAP_5m": {
+      "n": 51860,
+      "first": 1780831200000,
+      "last": 1796388900000,
+      "missing": 0,
+      "zero_vol": 55,
+      "sha256": "330f7fe1eae8dd2c59e8ca871320a6c1cf241f910005a96b32c1edd08c41fcd8"
+    },
+    "MSTR-USDT-SWAP_1m": {
+      "n": 260090,
+      "first": 1780830960000,
+      "last": 1796436300000,
+      "missing": 0,
+      "zero_vol": 7375,
+      "sha256": "31b3e40862ea32a50c7c9deb3c85794763cd12fbb7002c8e0dc978a3a54b3eca"
+    },
+    "MSTR-USDT-SWAP_1D": {
+      "n": 179,
+      "first": 1780848000000,
+      "last": 1796227200000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "4eec82a77b79c5be7e2a05a99b81e78919e1e449ed6562f719bb2f3b37d54c49"
+    },
+    "MSTR-USDT-SWAP_4H": {
+      "n": 1085,
+      "first": 1780833600000,
+      "last": 1796443200000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "d15a8b11c9e71948d6401ab3edb999dcb0f9f017e446cf9c8b7a213949c82260"
+    },
+    "MSTR-USDT-SWAP_1H": {
+      "n": 4334,
+      "first": 1780833600000,
+      "last": 1796432400000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "ca154ec9f70d64c2ebc5b6cb78ae43ebf829cc037ae1f7364d38f12f4474f8c2"
+    },
+    "MSTR-USDT-SWAP_15m": {
+      "n": 17286,
+      "first": 1780831800000,
+      "last": 1796388300000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "190f516be7205c5b2df454c41757eef0cbdaa9e3a18075582c7f81767b22096e"
+    },
+    "COIN-USDT-SWAP_1m": {
+      "n": 260507,
+      "first": 1780830960000,
+      "last": 1796461320000,
+      "missing": 0,
+      "zero_vol": 41626,
+      "sha256": "32aac5049ebdc16c89016b6af6fcee9fb828300932f5eecdd55e83166dba7309"
+    },
+    "COIN-USDT-SWAP_1D": {
+      "n": 179,
+      "first": 1780848000000,
+      "last": 1796227200000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "dfa7a2d48257a3b531c0097b838dd77633e01a4cb44972bca75b8015b6607ffb"
+    },
+    "COIN-USDT-SWAP_4H": {
+      "n": 1086,
+      "first": 1780833600000,
+      "last": 1796457600000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "196bd7ca91cfeaf48ae09626ae9316a21d18d85da0378fb7b6edcd7f62e286a4"
+    },
+    "COIN-USDT-SWAP_1H": {
+      "n": 4343,
+      "first": 1780833600000,
+      "last": 1796464800000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "b18a7415eb84ef7dc6c941174b8e8592b9c0549ba4a84e59dc5a60feef652754"
+    },
+    "COIN-USDT-SWAP_15m": {
+      "n": 17286,
+      "first": 1780831800000,
+      "last": 1796388300000,
+      "missing": 0,
+      "zero_vol": 21,
+      "sha256": "b85b9714e192d890bdd34e2b3d4f50c73abc44453cc010429812be38f2cfc769"
+    },
+    "COIN-USDT-SWAP_5m": {
+      "n": 51861,
+      "first": 1780831200000,
+      "last": 1796389200000,
+      "missing": 0,
+      "zero_vol": 847,
+      "sha256": "cea15fe5bf0e27ce517ebfd08afebaeed6c442947a85d1004cf8554f651cca6e"
+    },
+    "QQQ-USDT-SWAP_4H": {
+      "n": 1086,
+      "first": 1780833600000,
+      "last": 1796457600000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "4007dacf885e059831c6a52393832f5ad7e5d38241cda51109bc4fdcf3f3c6bf"
+    },
+    "QQQ-USDT-SWAP_1H": {
+      "n": 4353,
+      "first": 1780833600000,
+      "last": 1796500800000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "790ed03fb449645e1988986be65410b8b1268932a261157c36896ca3689a9983"
+    },
+    "QQQ-USDT-SWAP_15m": {
+      "n": 17287,
+      "first": 1780831800000,
+      "last": 1796389200000,
+      "missing": 0,
+      "zero_vol": 7,
+      "sha256": "6f0c17bd5d793eae039eabcccc23ab36714b32b977ae4c77f045f88b56a54a26"
+    },
+    "QQQ-USDT-SWAP_5m": {
+      "n": 51863,
+      "first": 1780831200000,
+      "last": 1796389800000,
+      "missing": 0,
+      "zero_vol": 323,
+      "sha256": "78cc66fa774251ca022dc7204690bf6d269ac37b94d2e1d944b4d6556f46f7f8"
+    },
+    "QQQ-USDT-SWAP_1m": {
+      "n": 260753,
+      "first": 1780830960000,
+      "last": 1796476080000,
+      "missing": 0,
+      "zero_vol": 22943,
+      "sha256": "12c41e1974cc7b0aaae2a3b89c3078364523a63759e84c6b33a798babe2e043b"
+    },
+    "QQQ-USDT-SWAP_1D": {
+      "n": 181,
+      "first": 1780848000000,
+      "last": 1796400000000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "fd8387215bc0f4e17fbfb6a303980fb3c09a9f2f9ccf1a3ec3648220aad0708b"
+    },
+    "ETH-USDT-SWAP_1H": {
+      "n": 4355,
+      "first": 1780833600000,
+      "last": 1796508000000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "bc171fba61f5e969ba73edead6eed0ed78aa9325382390abdbb9c0ac0e214a0d"
+    },
+    "ETH-USDT-SWAP_15m": {
+      "n": 17289,
+      "first": 1780831800000,
+      "last": 1796391000000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "efe62ad159d8d76a876b50a02c37336dd3cffa116e88b812a0528c29a24b412b"
+    },
+    "ETH-USDT-SWAP_5m": {
+      "n": 51863,
+      "first": 1780831200000,
+      "last": 1796389800000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "73c7c55e66ec6c196be357853e21c22cc836c1922dced1faa6044b7eaa3a8261"
+    },
+    "ETH-USDT-SWAP_1m": {
+      "n": 261271,
+      "first": 1780830960000,
+      "last": 1796507160000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "e951bf78c1c74e90936e25a0ada0f9e314aa2e4fee49dbcc7d3526b8fbb5a04c"
+    },
+    "ETH-USDT-SWAP_1D": {
+      "n": 179,
+      "first": 1780848000000,
+      "last": 1796227200000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "3181e3b05a3815fe3e8f2481d7bce502e5593a4419f884526739d701cfe700c6"
+    },
+    "ETH-USDT-SWAP_4H": {
+      "n": 1088,
+      "first": 1780833600000,
+      "last": 1796486400000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "42536e497d3a9e5f08d8f7d9dd0ab53db7802f565617195173cec7b8db687a80"
+    },
+    "LINK-USDT-SWAP_15m": {
+      "n": 17289,
+      "first": 1780831800000,
+      "last": 1796391000000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "e6dcea3129a0c2e68825f915ec7e5eef965a72a092c8e1669a7ae24f5ca8c96b"
+    },
+    "LINK-USDT-SWAP_5m": {
+      "n": 51869,
+      "first": 1780831200000,
+      "last": 1796391600000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "47f4826e77bbdc6612d0da1fb9c09a2cf39e237e68c1eca1ec430c9782ae8eb1"
+    },
+    "LINK-USDT-SWAP_1m": {
+      "n": 261395,
+      "first": 1780830960000,
+      "last": 1796514600000,
+      "missing": 0,
+      "zero_vol": 523,
+      "sha256": "c336753afce7b05f6000d671e878b43050ac67ba0f46f5ba5c2029555670a14c"
+    },
+    "LINK-USDT-SWAP_4H": {
+      "n": 1089,
+      "first": 1780833600000,
+      "last": 1796500800000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "f4455aa42feda0952795210e01cfca6e168916dcb5f146823c54cd9ebf10cf6c"
+    },
+    "LINK-USDT-SWAP_1H": {
+      "n": 4359,
+      "first": 1780833600000,
+      "last": 1796522400000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "37051fa5755b0554182c1eb679a652db32fd6df2f07973ae1f114d91bc279841"
+    },
+    "BTC-USDT-SWAP_5m": {
+      "n": 51870,
+      "first": 1780831200000,
+      "last": 1796391900000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "f9300abf88ce9c7d06e6f65ae122514e17827d4fe344c9c830fda83f38fb24a9"
+    },
+    "TQQQ-USDT-SWAP_1m": {
+      "n": 223406,
+      "first": 1782982800000,
+      "last": 1796387100000,
+      "missing": 0,
+      "zero_vol": 48314,
+      "sha256": "edcd66d93ff6be69960983bb3a22fb0dd684b0b2203de47a64218692d3bbb9ec"
+    },
+    "BTC-USDT-SWAP_1m": {
+      "n": 261805,
+      "first": 1780830960000,
+      "last": 1796539200000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "67e9d6ee9f44c1195f763e4998d2f51d29f6756bdcf81eeb9f0c8aca5805c631"
+    },
+    "BTC-USDT-SWAP_4H": {
+      "n": 1090,
+      "first": 1780833600000,
+      "last": 1796515200000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "533e7b83c5b5d761aecdd6f6cbba7fa57fb4d9504ff28a9432d63245c8be3c7a"
+    },
+    "BTC-USDT-SWAP_15m": {
+      "n": 17289,
+      "first": 1780831800000,
+      "last": 1796391000000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "566e13451b81ad3211cd3cc5557a682349dde9cc972d941bbef0fc3f4f2c4b1c"
+    },
+    "BTC-USDT-SWAP_1H": {
+      "n": 4364,
+      "first": 1780833600000,
+      "last": 1796540400000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "b3a3e10d81f7d6198ab110954c02ecfdb4afb7396e2825ba2d5120a5efeccc86"
+    },
+    "SOL-USDT-SWAP_1m": {
+      "n": 262067,
+      "first": 1780830960000,
+      "last": 1796554980000,
+      "missing": 1,
+      "zero_vol": 0,
+      "sha256": "86370f5db1e79a49cfac06a8b0cb42b496631300ee531e8b72f971a5132af6b4"
+    },
+    "LINK-USDT-SWAP_1D": {
+      "n": 179,
+      "first": 1780848000000,
+      "last": 1796227200000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "f93285188ea5dcba51c9efcfeddaf88acc39b5c4c422fe8c826a2fbda6e853a7"
+    },
+    "SOL-USDT-SWAP_4H": {
+      "n": 1079,
+      "first": 1780833600000,
+      "last": 1796356800000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "069cf53abf3074777f20d85d68b10cdea7cf499696d2b66c816b4e1d97e42ff7"
+    },
+    "SOL-USDT-SWAP_1H": {
+      "n": 4367,
+      "first": 1780833600000,
+      "last": 1796551200000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "a0821253cb0b6bf61f21184f5d040f020a991d4433c1f881d402860804cd2421"
+    },
+    "SOL-USDT-SWAP_15m": {
+      "n": 17290,
+      "first": 1780831800000,
+      "last": 1796391900000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "4b93513e8cfc60a8886dd23b4427bb69a147e5e23d0f8b99c48bbce1898819ed"
+    },
+    "SOL-USDT-SWAP_5m": {
+      "n": 51871,
+      "first": 1780831200000,
+      "last": 1796392200000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "7d49d344ef57a9b16e9531e827085d15b3ab700deea7a735cc9c3371da74a565"
+    },
+    "SOL-USDT-SWAP_1D": {
+      "n": 181,
+      "first": 1780848000000,
+      "last": 1796400000000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "4723cf79f1aeedc7fff77086192fd2a2db158c61a7d9759b71f3f464078715bf"
+    },
+    "XRP-USDT-SWAP_1H": {
+      "n": 4370,
+      "first": 1780833600000,
+      "last": 1796562000000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "84100196edd886a0e242a920d40b0fad5ec4d9d543d908df00f8e9d1ff2d7e26"
+    },
+    "XRP-USDT-SWAP_15m": {
+      "n": 17290,
+      "first": 1780831800000,
+      "last": 1796391900000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "247cc631b84869469d791589cb7a6780b7576bd68a3ceeb890c3d06c122e9694"
+    },
+    "XRP-USDT-SWAP_5m": {
+      "n": 51871,
+      "first": 1780831200000,
+      "last": 1796392200000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "42ffebdd4cc7c833e9c655975933a5038138d8c62a97a6fa684be24ce691f035"
+    },
+    "XRP-USDT-SWAP_4H": {
+      "n": 1093,
+      "first": 1780833600000,
+      "last": 1796558400000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "2ecd27b2afc2f5b3059bc07d862b71707fa9b2c182e45e2050afe4118eebf50e"
+    },
+    "XRP-USDT-SWAP_1m": {
+      "n": 262221,
+      "first": 1780830960000,
+      "last": 1796564160000,
+      "missing": 0,
+      "zero_vol": 3,
+      "sha256": "6d14561e28cd4a77650f987a7366178457d5f469eeaa08ff91b338df340fc52c"
+    },
+    "XRP-USDT-SWAP_1D": {
+      "n": 179,
+      "first": 1780848000000,
+      "last": 1796227200000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "54074be7a0f3234ef6b6605eae3c42c522b14f8b8e6bf51b50d2212ea057e15c"
+    },
+    "BTC-USDT-SWAP_1D": {
+      "n": 181,
+      "first": 1780848000000,
+      "last": 1796400000000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "065b388560a1aa92e4a2f6e69f0dc0a28ff644832802ec25d38a9e5269c4f45c"
+    },
+    "AVAX-USDT-SWAP_5m": {
+      "n": 51873,
+      "first": 1780831200000,
+      "last": 1796392800000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "39cb1b78ff13f663338ca77a211b72a2186f65de6454c983a261190a0ff88558"
+    },
+    "AVAX-USDT-SWAP_1D": {
+      "n": 182,
+      "first": 1780848000000,
+      "last": 1796486400000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "42419f27b807007e5779bd461abdc4ccf9c6ba4f32a01a1f43c11569e3a9325c"
+    },
+    "AVAX-USDT-SWAP_1H": {
+      "n": 4375,
+      "first": 1780833600000,
+      "last": 1796580000000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "a5fccd59b8afe5ea12dc7ef94e5a62ce57f34368e67689ac4998886ea8aaac30"
+    },
+    "AVAX-USDT-SWAP_15m": {
+      "n": 17290,
+      "first": 1780831800000,
+      "last": 1796391900000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "4b6010c47024137d0504cf748b0e2fc7cbc78189a67bc422a5334d97ab04cf66"
+    },
+    "AVAX-USDT-SWAP_4H": {
+      "n": 1093,
+      "first": 1780833600000,
+      "last": 1796558400000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "4810a3c2487b79533a9e306a4d9b3c753afb073914fd5c7f47b9678b37a6496d"
+    },
+    "DOGE-USDT-SWAP_1m": {
+      "n": 262810,
+      "first": 1780830960000,
+      "last": 1796599500000,
+      "missing": 0,
+      "zero_vol": 4,
+      "sha256": "e67970370625d129337d3a05413944f58baf33d39658335da50a803a3bf7c762"
+    },
+    "AVAX-USDT-SWAP_1m": {
+      "n": 262573,
+      "first": 1780830960000,
+      "last": 1796585280000,
+      "missing": 0,
+      "zero_vol": 522,
+      "sha256": "4d7e048830df56290600f5ecf26beb9944b8fdd4e356ce090d74bb3833d93c5e"
+    },
+    "DOGE-USDT-SWAP_4H": {
+      "n": 1095,
+      "first": 1780833600000,
+      "last": 1796587200000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "0e280aab40675c2b61b7f6c5d9c6f3c7befe72c2f74f91b076112a193e6389da"
+    },
+    "DOGE-USDT-SWAP_1D": {
+      "n": 182,
+      "first": 1780848000000,
+      "last": 1796486400000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "acc71b69d21dd6500e3cefe1a1c0372b52b31e765f9d2a25946ede21f5f47035"
+    },
+    "DOGE-USDT-SWAP_1H": {
+      "n": 4382,
+      "first": 1780833600000,
+      "last": 1796605200000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "8acf6ffa8148574cf7327d6524622459cd15afea54d60b2a925a3f9d77b3952b"
+    },
+    "DOGE-USDT-SWAP_15m": {
+      "n": 17294,
+      "first": 1780831800000,
+      "last": 1796395500000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "40475ccc8aa54c850ca292d9ce87c5c5413670ed09718436d92ec1c9cfe49798"
+    },
+    "BNB-USDT-SWAP_1m": {
+      "n": 263020,
+      "first": 1780830960000,
+      "last": 1796612100000,
+      "missing": 0,
+      "zero_vol": 842,
+      "sha256": "c5052ba1cd7e19254f8ac011b192b0aa6463b7c0428f69ae8fdc3ae5d98a857f"
+    },
+    "DOGE-USDT-SWAP_5m": {
+      "n": 51874,
+      "first": 1780831200000,
+      "last": 1796393100000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "52c9646cb129955a3e54813fd085bd07f704220bfd7cd7bb9e61ec1c783d9c7d"
+    },
+    "BNB-USDT-SWAP_1H": {
+      "n": 4385,
+      "first": 1780833600000,
+      "last": 1796616000000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "0f15b8c81ab16da4abf80f6a52535929ad81e5375fdb38535ffec9f8efa68ced"
+    },
+    "BNB-USDT-SWAP_5m": {
+      "n": 51874,
+      "first": 1780831200000,
+      "last": 1796393100000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "e31cc85a559e06bd291f26649ce6fa0078a127c914a251db96e5e181d29163df"
+    },
+    "BNB-USDT-SWAP_4H": {
+      "n": 1097,
+      "first": 1780833600000,
+      "last": 1796616000000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "92b3d0dca47ef7bebcfb4c82961210f7461a132c10dd6037ea3126e26fd563f8"
+    },
+    "BNB-USDT-SWAP_1D": {
+      "n": 182,
+      "first": 1780848000000,
+      "last": 1796486400000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "0befb1051a3a6bcd7ca80545613a4bf299f14b0be2dba2f2e850616c9c4d8a01"
+    },
+    "BNB-USDT-SWAP_15m": {
+      "n": 17295,
+      "first": 1780831800000,
+      "last": 1796396400000,
+      "missing": 0,
+      "zero_vol": 0,
+      "sha256": "31fa4da84dfb1c1736381365c419ef9ff06714deb4f4a79e566eb920d97c7416"
+    }
+  },
+  "errors": {}
+}

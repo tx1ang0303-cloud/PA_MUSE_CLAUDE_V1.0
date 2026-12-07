@@ -1,0 +1,22 @@
+{
+  "summary.json": "825a59ceeb6f72d95327327a38f74e20efe5cd91cfc5825ed3c1765efafcc560",
+  "fills.json.gz": "e8fbeef1f79f6ae0b1479425687b701fa78e0879fa4ff7f8fcd69918f50619ef",
+  "signals": {
+    "AVAX.json.gz": "203090059a492a6635f1ddd078dae00475e44b122cab2cb0bb34122bbef21378",
+    "BNB.json.gz": "d7daf5ae47ba44c28bec8c4e56a6ac357cf1da74d2f9afff18929b6dff189c98",
+    "BTC.json.gz": "091fb84caca673e6ee6bfa120606534bd7913408b5f5f6147f6465cc08ad2fd7",
+    "COIN.json.gz": "8a059c55e876410803abe85952ff78da203e6cb00895bead95e0ddefc3fb6acb",
+    "DOGE.json.gz": "a93fde75e70daa51a8fbd4be712f30ce54bead45e50702d18e0381881243d7ef",
+    "ETH.json.gz": "7deb41a120a54c54ea029500532e4aae651dd3c66111b50c05c3567f7dc1a540",
+    "LINK.json.gz": "bd555902d160986c9fd85c9188dc993d93f3f9b01632e41eb26e707c2108efe3",
+    "MSTR.json.gz": "0c8de016db9b752ecff306b31b264059447f855844aa1a7a0dca346a7216ea65",
+    "NVDA.json.gz": "3a1ada48b6395f76f85c584f1d57bf0d301bf3fc0899502261f936d234a83919",
+    "PLTR.json.gz": "b3258ad6659f433fdee0b6a809a0ca9afffeb7a56c57464d7a1c89d104c3ea73",
+    "QQQ.json.gz": "0c0dfe5ca7e8b1efa7c6ff0dff5420fcacc960b390db0762357ff81d986045dc",
+    "SOL.json.gz": "25e9a591cd545b4f8ee03feec3f1cb94684659c83dbe0d4afcc52f1de25b31f5",
+    "SOXL.json.gz": "d2fada99e3009e584a19133bd1097422103925e6c407e8c30e029c1fa71f1c88",
+    "TQQQ.json.gz": "786d825f6872763b71c50b584c18e41256e0d104ad1c2c10f779ee12b7f9e53e",
+    "TSLA.json.gz": "eb76d94d7a248267888c34acef6afbd94cada7f75d360ecefd967e988742d3f8",
+    "XRP.json.gz": "76b78ef5fc864e6daaadb332af83ecf4bdcf9b0881c8ec5f2205bdff753e4422"
+  }
+}

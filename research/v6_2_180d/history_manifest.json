@@ -1,0 +1,1954 @@
+{
+ "exported_at": "2026-12-04T11:15:15+00:00",
+ "days": 180,
+ "bars": [
+  "1m",
+  "3m",
+  "5m",
+  "15m",
+  "30m",
+  "1H",
+  "2H",
+  "4H",
+  "6H",
+  "12H",
+  "1D",
+  "2D",
+  "3D",
+  "1W",
+  "1M",
+  "3M",
+  "6Hutc",
+  "12Hutc",
+  "1Dutc",
+  "2Dutc",
+  "3Dutc",
+  "1Wutc",
+  "1Mutc",
+  "3Mutc"
+ ],
+ "source": "https://www.okx.com/api/v5/market/history-candles",
+ "row_format": "[ts_ms, open, high, low, close, vol]",
+ "files": {
+  "SOXL-USDT-SWAP_1m": {
+   "n": 259250,
+   "first": 1780830960000,
+   "last": 1796385900000
+  },
+  "SOXL-USDT-SWAP_3m": {
+   "n": 86416,
+   "first": 1780831080000,
+   "last": 1796385780000
+  },
+  "SOXL-USDT-SWAP_5m": {
+   "n": 51849,
+   "first": 1780831200000,
+   "last": 1796385600000
+  },
+  "SOXL-USDT-SWAP_15m": {
+   "n": 17285,
+   "first": 1780831800000,
+   "last": 1796387400000
+  },
+  "SOXL-USDT-SWAP_30m": {
+   "n": 8641,
+   "first": 1780831800000,
+   "last": 1796383800000
+  },
+  "SOXL-USDT-SWAP_1H": {
+   "n": 4320,
+   "first": 1780833600000,
+   "last": 1796382000000
+  },
+  "SOXL-USDT-SWAP_2H": {
+   "n": 2161,
+   "first": 1780833600000,
+   "last": 1796385600000
+  },
+  "SOXL-USDT-SWAP_4H": {
+   "n": 1080,
+   "first": 1780833600000,
+   "last": 1796371200000
+  },
+  "SOXL-USDT-SWAP_6H": {
+   "n": 719,
+   "first": 1780848000000,
+   "last": 1796356800000
+  },
+  "SOXL-USDT-SWAP_12H": {
+   "n": 359,
+   "first": 1780848000000,
+   "last": 1796313600000
+  },
+  "SOXL-USDT-SWAP_1D": {
+   "n": 179,
+   "first": 1780848000000,
+   "last": 1796227200000
+  },
+  "SOXL-USDT-SWAP_2D": {
+   "n": 89,
+   "first": 1780848000000,
+   "last": 1796054400000
+  },
+  "SOXL-USDT-SWAP_3D": {
+   "n": 59,
+   "first": 1780934400000,
+   "last": 1795968000000
+  },
+  "SOXL-USDT-SWAP_1W": {
+   "n": 25,
+   "first": 1780848000000,
+   "last": 1795363200000
+  },
+  "SOXL-USDT-SWAP_1M": {
+   "n": 5,
+   "first": 1782835200000,
+   "last": 1793462400000
+  },
+  "SOXL-USDT-SWAP_3M": {
+   "n": 1,
+   "first": 1782835200000,
+   "last": 1782835200000
+  },
+  "SOXL-USDT-SWAP_6Hutc": {
+   "n": 720,
+   "first": 1780833600000,
+   "last": 1796364000000
+  },
+  "SOXL-USDT-SWAP_12Hutc": {
+   "n": 359,
+   "first": 1780833600000,
+   "last": 1796299200000
+  },
+  "SOXL-USDT-SWAP_1Dutc": {
+   "n": 179,
+   "first": 1780876800000,
+   "last": 1796256000000
+  },
+  "SOXL-USDT-SWAP_2Dutc": {
+   "n": 89,
+   "first": 1780876800000,
+   "last": 1796083200000
+  },
+  "SOXL-USDT-SWAP_3Dutc": {
+   "n": 59,
+   "first": 1780963200000,
+   "last": 1795996800000
+  },
+  "SOXL-USDT-SWAP_1Wutc": {
+   "n": 25,
+   "first": 1780876800000,
+   "last": 1795392000000
+  },
+  "SOXL-USDT-SWAP_1Mutc": {
+   "n": 5,
+   "first": 1782864000000,
+   "last": 1793491200000
+  },
+  "SOXL-USDT-SWAP_3Mutc": {
+   "n": 1,
+   "first": 1782864000000,
+   "last": 1782864000000
+  },
+  "TQQQ-USDT-SWAP_1m": {
+   "n": 223406,
+   "first": 1782982800000,
+   "last": 1796387100000
+  },
+  "TQQQ-USDT-SWAP_3m": {
+   "n": 74466,
+   "first": 1782982800000,
+   "last": 1796386500000
+  },
+  "TQQQ-USDT-SWAP_5m": {
+   "n": 44685,
+   "first": 1782982800000,
+   "last": 1796388000000
+  },
+  "TQQQ-USDT-SWAP_15m": {
+   "n": 14895,
+   "first": 1782982800000,
+   "last": 1796387400000
+  },
+  "TQQQ-USDT-SWAP_30m": {
+   "n": 7447,
+   "first": 1782982800000,
+   "last": 1796385600000
+  },
+  "TQQQ-USDT-SWAP_1H": {
+   "n": 3727,
+   "first": 1782982800000,
+   "last": 1796396400000
+  },
+  "TQQQ-USDT-SWAP_2H": {
+   "n": 1865,
+   "first": 1782979200000,
+   "last": 1796400000000
+  },
+  "TQQQ-USDT-SWAP_4H": {
+   "n": 931,
+   "first": 1782979200000,
+   "last": 1796371200000
+  },
+  "TQQQ-USDT-SWAP_6H": {
+   "n": 621,
+   "first": 1782964800000,
+   "last": 1796356800000
+  },
+  "TQQQ-USDT-SWAP_12H": {
+   "n": 310,
+   "first": 1782964800000,
+   "last": 1796313600000
+  },
+  "TQQQ-USDT-SWAP_1D": {
+   "n": 155,
+   "first": 1782921600000,
+   "last": 1796227200000
+  },
+  "TQQQ-USDT-SWAP_2D": {
+   "n": 77,
+   "first": 1782921600000,
+   "last": 1796054400000
+  },
+  "TQQQ-USDT-SWAP_3D": {
+   "n": 52,
+   "first": 1782748800000,
+   "last": 1795968000000
+  },
+  "TQQQ-USDT-SWAP_1W": {
+   "n": 22,
+   "first": 1782662400000,
+   "last": 1795363200000
+  },
+  "TQQQ-USDT-SWAP_1M": {
+   "n": 5,
+   "first": 1782835200000,
+   "last": 1793462400000
+  },
+  "TQQQ-USDT-SWAP_3M": {
+   "n": 1,
+   "first": 1782835200000,
+   "last": 1782835200000
+  },
+  "TQQQ-USDT-SWAP_6Hutc": {
+   "n": 620,
+   "first": 1782972000000,
+   "last": 1796342400000
+  },
+  "TQQQ-USDT-SWAP_12Hutc": {
+   "n": 310,
+   "first": 1782950400000,
+   "last": 1796299200000
+  },
+  "TQQQ-USDT-SWAP_1Dutc": {
+   "n": 155,
+   "first": 1782950400000,
+   "last": 1796256000000
+  },
+  "TQQQ-USDT-SWAP_2Dutc": {
+   "n": 77,
+   "first": 1782950400000,
+   "last": 1796083200000
+  },
+  "TQQQ-USDT-SWAP_3Dutc": {
+   "n": 52,
+   "first": 1782777600000,
+   "last": 1795996800000
+  },
+  "TQQQ-USDT-SWAP_1Wutc": {
+   "n": 22,
+   "first": 1782691200000,
+   "last": 1795392000000
+  },
+  "TQQQ-USDT-SWAP_1Mutc": {
+   "n": 5,
+   "first": 1782864000000,
+   "last": 1793491200000
+  },
+  "TQQQ-USDT-SWAP_3Mutc": {
+   "n": 1,
+   "first": 1782864000000,
+   "last": 1782864000000
+  },
+  "NVDA-USDT-SWAP_1m": {
+   "n": 259517,
+   "first": 1780830960000,
+   "last": 1796401920000
+  },
+  "NVDA-USDT-SWAP_3m": {
+   "n": 86508,
+   "first": 1780831080000,
+   "last": 1796402340000
+  },
+  "NVDA-USDT-SWAP_5m": {
+   "n": 51855,
+   "first": 1780831200000,
+   "last": 1796387400000
+  },
+  "NVDA-USDT-SWAP_15m": {
+   "n": 17285,
+   "first": 1780831800000,
+   "last": 1796387400000
+  },
+  "NVDA-USDT-SWAP_30m": {
+   "n": 8650,
+   "first": 1780831800000,
+   "last": 1796400000000
+  },
+  "NVDA-USDT-SWAP_1H": {
+   "n": 4325,
+   "first": 1780833600000,
+   "last": 1796400000000
+  },
+  "NVDA-USDT-SWAP_2H": {
+   "n": 2162,
+   "first": 1780833600000,
+   "last": 1796392800000
+  },
+  "NVDA-USDT-SWAP_4H": {
+   "n": 1081,
+   "first": 1780833600000,
+   "last": 1796385600000
+  },
+  "NVDA-USDT-SWAP_6H": {
+   "n": 720,
+   "first": 1780848000000,
+   "last": 1796378400000
+  },
+  "NVDA-USDT-SWAP_12H": {
+   "n": 360,
+   "first": 1780848000000,
+   "last": 1796356800000
+  },
+  "NVDA-USDT-SWAP_1D": {
+   "n": 179,
+   "first": 1780848000000,
+   "last": 1796227200000
+  },
+  "NVDA-USDT-SWAP_2D": {
+   "n": 89,
+   "first": 1780848000000,
+   "last": 1796054400000
+  },
+  "NVDA-USDT-SWAP_3D": {
+   "n": 59,
+   "first": 1780934400000,
+   "last": 1795968000000
+  },
+  "NVDA-USDT-SWAP_1W": {
+   "n": 25,
+   "first": 1780848000000,
+   "last": 1795363200000
+  },
+  "NVDA-USDT-SWAP_1M": {
+   "n": 5,
+   "first": 1782835200000,
+   "last": 1793462400000
+  },
+  "NVDA-USDT-SWAP_3M": {
+   "n": 1,
+   "first": 1782835200000,
+   "last": 1782835200000
+  },
+  "NVDA-USDT-SWAP_6Hutc": {
+   "n": 720,
+   "first": 1780833600000,
+   "last": 1796364000000
+  },
+  "NVDA-USDT-SWAP_12Hutc": {
+   "n": 359,
+   "first": 1780833600000,
+   "last": 1796299200000
+  },
+  "NVDA-USDT-SWAP_1Dutc": {
+   "n": 179,
+   "first": 1780876800000,
+   "last": 1796256000000
+  },
+  "NVDA-USDT-SWAP_2Dutc": {
+   "n": 89,
+   "first": 1780876800000,
+   "last": 1796083200000
+  },
+  "NVDA-USDT-SWAP_3Dutc": {
+   "n": 59,
+   "first": 1780963200000,
+   "last": 1795996800000
+  },
+  "NVDA-USDT-SWAP_1Wutc": {
+   "n": 25,
+   "first": 1780876800000,
+   "last": 1795392000000
+  },
+  "NVDA-USDT-SWAP_1Mutc": {
+   "n": 5,
+   "first": 1782864000000,
+   "last": 1793491200000
+  },
+  "NVDA-USDT-SWAP_3Mutc": {
+   "n": 1,
+   "first": 1782864000000,
+   "last": 1782864000000
+  },
+  "TSLA-USDT-SWAP_1m": {
+   "n": 259578,
+   "first": 1780830960000,
+   "last": 1796405580000
+  },
+  "TSLA-USDT-SWAP_3m": {
+   "n": 86565,
+   "first": 1780831080000,
+   "last": 1796412600000
+  },
+  "TSLA-USDT-SWAP_5m": {
+   "n": 51858,
+   "first": 1780831200000,
+   "last": 1796388300000
+  },
+  "TSLA-USDT-SWAP_15m": {
+   "n": 17285,
+   "first": 1780831800000,
+   "last": 1796387400000
+  },
+  "TSLA-USDT-SWAP_30m": {
+   "n": 8656,
+   "first": 1780831800000,
+   "last": 1796410800000
+  },
+  "TSLA-USDT-SWAP_1H": {
+   "n": 4330,
+   "first": 1780833600000,
+   "last": 1796418000000
+  },
+  "TSLA-USDT-SWAP_2H": {
+   "n": 2165,
+   "first": 1780833600000,
+   "last": 1796414400000
+  },
+  "TSLA-USDT-SWAP_4H": {
+   "n": 1082,
+   "first": 1780833600000,
+   "last": 1796400000000
+  },
+  "TSLA-USDT-SWAP_6H": {
+   "n": 721,
+   "first": 1780848000000,
+   "last": 1796400000000
+  },
+  "TSLA-USDT-SWAP_12H": {
+   "n": 360,
+   "first": 1780848000000,
+   "last": 1796356800000
+  },
+  "TSLA-USDT-SWAP_1D": {
+   "n": 179,
+   "first": 1780848000000,
+   "last": 1796227200000
+  },
+  "TSLA-USDT-SWAP_2D": {
+   "n": 90,
+   "first": 1780848000000,
+   "last": 1796227200000
+  },
+  "TSLA-USDT-SWAP_3D": {
+   "n": 59,
+   "first": 1780934400000,
+   "last": 1795968000000
+  },
+  "TSLA-USDT-SWAP_1W": {
+   "n": 25,
+   "first": 1780848000000,
+   "last": 1795363200000
+  },
+  "TSLA-USDT-SWAP_1M": {
+   "n": 5,
+   "first": 1782835200000,
+   "last": 1793462400000
+  },
+  "TSLA-USDT-SWAP_3M": {
+   "n": 1,
+   "first": 1782835200000,
+   "last": 1782835200000
+  },
+  "TSLA-USDT-SWAP_6Hutc": {
+   "n": 721,
+   "first": 1780833600000,
+   "last": 1796385600000
+  },
+  "TSLA-USDT-SWAP_12Hutc": {
+   "n": 360,
+   "first": 1780833600000,
+   "last": 1796342400000
+  },
+  "TSLA-USDT-SWAP_1Dutc": {
+   "n": 179,
+   "first": 1780876800000,
+   "last": 1796256000000
+  },
+  "TSLA-USDT-SWAP_2Dutc": {
+   "n": 89,
+   "first": 1780876800000,
+   "last": 1796083200000
+  },
+  "TSLA-USDT-SWAP_3Dutc": {
+   "n": 59,
+   "first": 1780963200000,
+   "last": 1795996800000
+  },
+  "TSLA-USDT-SWAP_1Wutc": {
+   "n": 25,
+   "first": 1780876800000,
+   "last": 1795392000000
+  },
+  "TSLA-USDT-SWAP_1Mutc": {
+   "n": 5,
+   "first": 1782864000000,
+   "last": 1793491200000
+  },
+  "TSLA-USDT-SWAP_3Mutc": {
+   "n": 1,
+   "first": 1782864000000,
+   "last": 1782864000000
+  },
+  "PLTR-USDT-SWAP_1m": {
+   "n": 259892,
+   "first": 1780830960000,
+   "last": 1796424420000
+  },
+  "PLTR-USDT-SWAP_3m": {
+   "n": 86680,
+   "first": 1780831080000,
+   "last": 1796433300000
+  },
+  "PLTR-USDT-SWAP_5m": {
+   "n": 51860,
+   "first": 1780831200000,
+   "last": 1796388900000
+  },
+  "PLTR-USDT-SWAP_15m": {
+   "n": 17286,
+   "first": 1780831800000,
+   "last": 1796388300000
+  },
+  "PLTR-USDT-SWAP_30m": {
+   "n": 8667,
+   "first": 1780831800000,
+   "last": 1796430600000
+  },
+  "PLTR-USDT-SWAP_1H": {
+   "n": 4333,
+   "first": 1780833600000,
+   "last": 1796428800000
+  },
+  "PLTR-USDT-SWAP_2H": {
+   "n": 2166,
+   "first": 1780833600000,
+   "last": 1796421600000
+  },
+  "PLTR-USDT-SWAP_4H": {
+   "n": 1083,
+   "first": 1780833600000,
+   "last": 1796414400000
+  },
+  "PLTR-USDT-SWAP_6H": {
+   "n": 721,
+   "first": 1780848000000,
+   "last": 1796400000000
+  },
+  "PLTR-USDT-SWAP_12H": {
+   "n": 360,
+   "first": 1780848000000,
+   "last": 1796356800000
+  },
+  "PLTR-USDT-SWAP_1D": {
+   "n": 180,
+   "first": 1780848000000,
+   "last": 1796313600000
+  },
+  "PLTR-USDT-SWAP_2D": {
+   "n": 90,
+   "first": 1780848000000,
+   "last": 1796227200000
+  },
+  "PLTR-USDT-SWAP_3D": {
+   "n": 59,
+   "first": 1780934400000,
+   "last": 1795968000000
+  },
+  "PLTR-USDT-SWAP_1W": {
+   "n": 25,
+   "first": 1780848000000,
+   "last": 1795363200000
+  },
+  "PLTR-USDT-SWAP_1M": {
+   "n": 5,
+   "first": 1782835200000,
+   "last": 1793462400000
+  },
+  "PLTR-USDT-SWAP_3M": {
+   "n": 1,
+   "first": 1782835200000,
+   "last": 1782835200000
+  },
+  "PLTR-USDT-SWAP_6Hutc": {
+   "n": 722,
+   "first": 1780833600000,
+   "last": 1796407200000
+  },
+  "PLTR-USDT-SWAP_12Hutc": {
+   "n": 359,
+   "first": 1780833600000,
+   "last": 1796299200000
+  },
+  "PLTR-USDT-SWAP_1Dutc": {
+   "n": 179,
+   "first": 1780876800000,
+   "last": 1796256000000
+  },
+  "PLTR-USDT-SWAP_2Dutc": {
+   "n": 89,
+   "first": 1780876800000,
+   "last": 1796083200000
+  },
+  "PLTR-USDT-SWAP_3Dutc": {
+   "n": 59,
+   "first": 1780963200000,
+   "last": 1795996800000
+  },
+  "PLTR-USDT-SWAP_1Wutc": {
+   "n": 25,
+   "first": 1780876800000,
+   "last": 1795392000000
+  },
+  "PLTR-USDT-SWAP_1Mutc": {
+   "n": 5,
+   "first": 1782864000000,
+   "last": 1793491200000
+  },
+  "PLTR-USDT-SWAP_3Mutc": {
+   "n": 1,
+   "first": 1782864000000,
+   "last": 1782864000000
+  },
+  "MSTR-USDT-SWAP_1m": {
+   "n": 260090,
+   "first": 1780830960000,
+   "last": 1796436300000
+  },
+  "MSTR-USDT-SWAP_3m": {
+   "n": 86700,
+   "first": 1780831080000,
+   "last": 1796436900000
+  },
+  "MSTR-USDT-SWAP_5m": {
+   "n": 51860,
+   "first": 1780831200000,
+   "last": 1796388900000
+  },
+  "MSTR-USDT-SWAP_15m": {
+   "n": 17286,
+   "first": 1780831800000,
+   "last": 1796388300000
+  },
+  "MSTR-USDT-SWAP_30m": {
+   "n": 8670,
+   "first": 1780831800000,
+   "last": 1796436000000
+  },
+  "MSTR-USDT-SWAP_1H": {
+   "n": 4334,
+   "first": 1780833600000,
+   "last": 1796432400000
+  },
+  "MSTR-USDT-SWAP_2H": {
+   "n": 2170,
+   "first": 1780833600000,
+   "last": 1796450400000
+  },
+  "MSTR-USDT-SWAP_4H": {
+   "n": 1085,
+   "first": 1780833600000,
+   "last": 1796443200000
+  },
+  "MSTR-USDT-SWAP_6H": {
+   "n": 722,
+   "first": 1780848000000,
+   "last": 1796421600000
+  },
+  "MSTR-USDT-SWAP_12H": {
+   "n": 361,
+   "first": 1780848000000,
+   "last": 1796400000000
+  },
+  "MSTR-USDT-SWAP_1D": {
+   "n": 179,
+   "first": 1780848000000,
+   "last": 1796227200000
+  },
+  "MSTR-USDT-SWAP_2D": {
+   "n": 90,
+   "first": 1780848000000,
+   "last": 1796227200000
+  },
+  "MSTR-USDT-SWAP_3D": {
+   "n": 59,
+   "first": 1780934400000,
+   "last": 1795968000000
+  },
+  "MSTR-USDT-SWAP_1W": {
+   "n": 25,
+   "first": 1780848000000,
+   "last": 1795363200000
+  },
+  "MSTR-USDT-SWAP_1M": {
+   "n": 5,
+   "first": 1782835200000,
+   "last": 1793462400000
+  },
+  "MSTR-USDT-SWAP_3M": {
+   "n": 1,
+   "first": 1782835200000,
+   "last": 1782835200000
+  },
+  "MSTR-USDT-SWAP_6Hutc": {
+   "n": 723,
+   "first": 1780833600000,
+   "last": 1796428800000
+  },
+  "MSTR-USDT-SWAP_12Hutc": {
+   "n": 361,
+   "first": 1780833600000,
+   "last": 1796385600000
+  },
+  "MSTR-USDT-SWAP_1Dutc": {
+   "n": 179,
+   "first": 1780876800000,
+   "last": 1796256000000
+  },
+  "MSTR-USDT-SWAP_2Dutc": {
+   "n": 89,
+   "first": 1780876800000,
+   "last": 1796083200000
+  },
+  "MSTR-USDT-SWAP_3Dutc": {
+   "n": 59,
+   "first": 1780963200000,
+   "last": 1795996800000
+  },
+  "MSTR-USDT-SWAP_1Wutc": {
+   "n": 25,
+   "first": 1780876800000,
+   "last": 1795392000000
+  },
+  "MSTR-USDT-SWAP_1Mutc": {
+   "n": 5,
+   "first": 1782864000000,
+   "last": 1793491200000
+  },
+  "MSTR-USDT-SWAP_3Mutc": {
+   "n": 1,
+   "first": 1782864000000,
+   "last": 1782864000000
+  },
+  "COIN-USDT-SWAP_1m": {
+   "n": 260507,
+   "first": 1780830960000,
+   "last": 1796461320000
+  },
+  "COIN-USDT-SWAP_3m": {
+   "n": 86871,
+   "first": 1780831080000,
+   "last": 1796467680000
+  },
+  "COIN-USDT-SWAP_5m": {
+   "n": 51861,
+   "first": 1780831200000,
+   "last": 1796389200000
+  },
+  "COIN-USDT-SWAP_15m": {
+   "n": 17286,
+   "first": 1780831800000,
+   "last": 1796388300000
+  },
+  "COIN-USDT-SWAP_30m": {
+   "n": 8687,
+   "first": 1780831800000,
+   "last": 1796466600000
+  },
+  "COIN-USDT-SWAP_1H": {
+   "n": 4343,
+   "first": 1780833600000,
+   "last": 1796464800000
+  },
+  "COIN-USDT-SWAP_2H": {
+   "n": 2172,
+   "first": 1780833600000,
+   "last": 1796464800000
+  },
+  "COIN-USDT-SWAP_4H": {
+   "n": 1086,
+   "first": 1780833600000,
+   "last": 1796457600000
+  },
+  "COIN-USDT-SWAP_6H": {
+   "n": 719,
+   "first": 1780848000000,
+   "last": 1796356800000
+  },
+  "COIN-USDT-SWAP_12H": {
+   "n": 361,
+   "first": 1780848000000,
+   "last": 1796400000000
+  },
+  "COIN-USDT-SWAP_1D": {
+   "n": 179,
+   "first": 1780848000000,
+   "last": 1796227200000
+  },
+  "COIN-USDT-SWAP_2D": {
+   "n": 89,
+   "first": 1780848000000,
+   "last": 1796054400000
+  },
+  "COIN-USDT-SWAP_3D": {
+   "n": 59,
+   "first": 1780934400000,
+   "last": 1795968000000
+  },
+  "COIN-USDT-SWAP_1W": {
+   "n": 25,
+   "first": 1780848000000,
+   "last": 1795363200000
+  },
+  "COIN-USDT-SWAP_1M": {
+   "n": 5,
+   "first": 1782835200000,
+   "last": 1793462400000
+  },
+  "COIN-USDT-SWAP_3M": {
+   "n": 1,
+   "first": 1782835200000,
+   "last": 1782835200000
+  },
+  "COIN-USDT-SWAP_6Hutc": {
+   "n": 724,
+   "first": 1780833600000,
+   "last": 1796450400000
+  },
+  "COIN-USDT-SWAP_12Hutc": {
+   "n": 362,
+   "first": 1780833600000,
+   "last": 1796428800000
+  },
+  "COIN-USDT-SWAP_1Dutc": {
+   "n": 179,
+   "first": 1780876800000,
+   "last": 1796256000000
+  },
+  "COIN-USDT-SWAP_2Dutc": {
+   "n": 89,
+   "first": 1780876800000,
+   "last": 1796083200000
+  },
+  "COIN-USDT-SWAP_3Dutc": {
+   "n": 59,
+   "first": 1780963200000,
+   "last": 1795996800000
+  },
+  "COIN-USDT-SWAP_1Wutc": {
+   "n": 25,
+   "first": 1780876800000,
+   "last": 1795392000000
+  },
+  "COIN-USDT-SWAP_1Mutc": {
+   "n": 5,
+   "first": 1782864000000,
+   "last": 1793491200000
+  },
+  "COIN-USDT-SWAP_3Mutc": {
+   "n": 1,
+   "first": 1782864000000,
+   "last": 1782864000000
+  },
+  "QQQ-USDT-SWAP_1m": {
+   "n": 260753,
+   "first": 1780830960000,
+   "last": 1796476080000
+  },
+  "QQQ-USDT-SWAP_3m": {
+   "n": 86998,
+   "first": 1780831080000,
+   "last": 1796490540000
+  },
+  "QQQ-USDT-SWAP_5m": {
+   "n": 51863,
+   "first": 1780831200000,
+   "last": 1796389800000
+  },
+  "QQQ-USDT-SWAP_15m": {
+   "n": 17287,
+   "first": 1780831800000,
+   "last": 1796389200000
+  },
+  "QQQ-USDT-SWAP_30m": {
+   "n": 8706,
+   "first": 1780831800000,
+   "last": 1796500800000
+  },
+  "QQQ-USDT-SWAP_1H": {
+   "n": 4353,
+   "first": 1780833600000,
+   "last": 1796500800000
+  },
+  "QQQ-USDT-SWAP_2H": {
+   "n": 2173,
+   "first": 1780833600000,
+   "last": 1796472000000
+  },
+  "QQQ-USDT-SWAP_4H": {
+   "n": 1086,
+   "first": 1780833600000,
+   "last": 1796457600000
+  },
+  "QQQ-USDT-SWAP_6H": {
+   "n": 723,
+   "first": 1780848000000,
+   "last": 1796443200000
+  },
+  "QQQ-USDT-SWAP_12H": {
+   "n": 361,
+   "first": 1780848000000,
+   "last": 1796400000000
+  },
+  "QQQ-USDT-SWAP_1D": {
+   "n": 181,
+   "first": 1780848000000,
+   "last": 1796400000000
+  },
+  "QQQ-USDT-SWAP_2D": {
+   "n": 90,
+   "first": 1780848000000,
+   "last": 1796227200000
+  },
+  "QQQ-USDT-SWAP_3D": {
+   "n": 60,
+   "first": 1780934400000,
+   "last": 1796227200000
+  },
+  "QQQ-USDT-SWAP_1W": {
+   "n": 25,
+   "first": 1780848000000,
+   "last": 1795363200000
+  },
+  "QQQ-USDT-SWAP_1M": {
+   "n": 5,
+   "first": 1782835200000,
+   "last": 1793462400000
+  },
+  "QQQ-USDT-SWAP_3M": {
+   "n": 1,
+   "first": 1782835200000,
+   "last": 1782835200000
+  },
+  "QQQ-USDT-SWAP_6Hutc": {
+   "n": 724,
+   "first": 1780833600000,
+   "last": 1796450400000
+  },
+  "QQQ-USDT-SWAP_12Hutc": {
+   "n": 362,
+   "first": 1780833600000,
+   "last": 1796428800000
+  },
+  "QQQ-USDT-SWAP_1Dutc": {
+   "n": 179,
+   "first": 1780876800000,
+   "last": 1796256000000
+  },
+  "QQQ-USDT-SWAP_2Dutc": {
+   "n": 89,
+   "first": 1780876800000,
+   "last": 1796083200000
+  },
+  "QQQ-USDT-SWAP_3Dutc": {
+   "n": 59,
+   "first": 1780963200000,
+   "last": 1795996800000
+  },
+  "QQQ-USDT-SWAP_1Wutc": {
+   "n": 25,
+   "first": 1780876800000,
+   "last": 1795392000000
+  },
+  "QQQ-USDT-SWAP_1Mutc": {
+   "n": 5,
+   "first": 1782864000000,
+   "last": 1793491200000
+  },
+  "QQQ-USDT-SWAP_3Mutc": {
+   "n": 1,
+   "first": 1782864000000,
+   "last": 1782864000000
+  },
+  "ETH-USDT-SWAP_1m": {
+   "n": 261271,
+   "first": 1780830960000,
+   "last": 1796507160000
+  },
+  "ETH-USDT-SWAP_3m": {
+   "n": 87118,
+   "first": 1780831080000,
+   "last": 1796512140000
+  },
+  "ETH-USDT-SWAP_5m": {
+   "n": 51863,
+   "first": 1780831200000,
+   "last": 1796389800000
+  },
+  "ETH-USDT-SWAP_15m": {
+   "n": 17289,
+   "first": 1780831800000,
+   "last": 1796391000000
+  },
+  "ETH-USDT-SWAP_30m": {
+   "n": 8711,
+   "first": 1780831800000,
+   "last": 1796509800000
+  },
+  "ETH-USDT-SWAP_1H": {
+   "n": 4355,
+   "first": 1780833600000,
+   "last": 1796508000000
+  },
+  "ETH-USDT-SWAP_2H": {
+   "n": 2177,
+   "first": 1780833600000,
+   "last": 1796500800000
+  },
+  "ETH-USDT-SWAP_4H": {
+   "n": 1088,
+   "first": 1780833600000,
+   "last": 1796486400000
+  },
+  "ETH-USDT-SWAP_6H": {
+   "n": 725,
+   "first": 1780848000000,
+   "last": 1796486400000
+  },
+  "ETH-USDT-SWAP_12H": {
+   "n": 362,
+   "first": 1780848000000,
+   "last": 1796443200000
+  },
+  "ETH-USDT-SWAP_1D": {
+   "n": 179,
+   "first": 1780848000000,
+   "last": 1796227200000
+  },
+  "ETH-USDT-SWAP_2D": {
+   "n": 90,
+   "first": 1780848000000,
+   "last": 1796227200000
+  },
+  "ETH-USDT-SWAP_3D": {
+   "n": 59,
+   "first": 1780934400000,
+   "last": 1795968000000
+  },
+  "ETH-USDT-SWAP_1W": {
+   "n": 25,
+   "first": 1780848000000,
+   "last": 1795363200000
+  },
+  "ETH-USDT-SWAP_1M": {
+   "n": 5,
+   "first": 1782835200000,
+   "last": 1793462400000
+  },
+  "ETH-USDT-SWAP_3M": {
+   "n": 1,
+   "first": 1782835200000,
+   "last": 1782835200000
+  },
+  "ETH-USDT-SWAP_6Hutc": {
+   "n": 719,
+   "first": 1780833600000,
+   "last": 1796342400000
+  },
+  "ETH-USDT-SWAP_12Hutc": {
+   "n": 362,
+   "first": 1780833600000,
+   "last": 1796428800000
+  },
+  "ETH-USDT-SWAP_1Dutc": {
+   "n": 180,
+   "first": 1780876800000,
+   "last": 1796342400000
+  },
+  "ETH-USDT-SWAP_2Dutc": {
+   "n": 90,
+   "first": 1780876800000,
+   "last": 1796256000000
+  },
+  "ETH-USDT-SWAP_3Dutc": {
+   "n": 59,
+   "first": 1780963200000,
+   "last": 1795996800000
+  },
+  "ETH-USDT-SWAP_1Wutc": {
+   "n": 25,
+   "first": 1780876800000,
+   "last": 1795392000000
+  },
+  "ETH-USDT-SWAP_1Mutc": {
+   "n": 5,
+   "first": 1782864000000,
+   "last": 1793491200000
+  },
+  "ETH-USDT-SWAP_3Mutc": {
+   "n": 1,
+   "first": 1782864000000,
+   "last": 1782864000000
+  },
+  "LINK-USDT-SWAP_1m": {
+   "n": 261395,
+   "first": 1780830960000,
+   "last": 1796514600000
+  },
+  "LINK-USDT-SWAP_3m": {
+   "n": 87188,
+   "first": 1780831080000,
+   "last": 1796524740000
+  },
+  "LINK-USDT-SWAP_5m": {
+   "n": 51869,
+   "first": 1780831200000,
+   "last": 1796391600000
+  },
+  "LINK-USDT-SWAP_15m": {
+   "n": 17289,
+   "first": 1780831800000,
+   "last": 1796391000000
+  },
+  "LINK-USDT-SWAP_30m": {
+   "n": 8725,
+   "first": 1780831800000,
+   "last": 1796535000000
+  },
+  "LINK-USDT-SWAP_1H": {
+   "n": 4359,
+   "first": 1780833600000,
+   "last": 1796522400000
+  },
+  "LINK-USDT-SWAP_2H": {
+   "n": 2179,
+   "first": 1780833600000,
+   "last": 1796515200000
+  },
+  "LINK-USDT-SWAP_4H": {
+   "n": 1089,
+   "first": 1780833600000,
+   "last": 1796500800000
+  },
+  "LINK-USDT-SWAP_6H": {
+   "n": 725,
+   "first": 1780848000000,
+   "last": 1796486400000
+  },
+  "LINK-USDT-SWAP_12H": {
+   "n": 359,
+   "first": 1780848000000,
+   "last": 1796313600000
+  },
+  "LINK-USDT-SWAP_1D": {
+   "n": 179,
+   "first": 1780848000000,
+   "last": 1796227200000
+  },
+  "LINK-USDT-SWAP_2D": {
+   "n": 89,
+   "first": 1780848000000,
+   "last": 1796054400000
+  },
+  "LINK-USDT-SWAP_3D": {
+   "n": 59,
+   "first": 1780934400000,
+   "last": 1795968000000
+  },
+  "LINK-USDT-SWAP_1W": {
+   "n": 25,
+   "first": 1780848000000,
+   "last": 1795363200000
+  },
+  "LINK-USDT-SWAP_1M": {
+   "n": 5,
+   "first": 1782835200000,
+   "last": 1793462400000
+  },
+  "LINK-USDT-SWAP_3M": {
+   "n": 1,
+   "first": 1782835200000,
+   "last": 1782835200000
+  },
+  "LINK-USDT-SWAP_6Hutc": {
+   "n": 726,
+   "first": 1780833600000,
+   "last": 1796493600000
+  },
+  "LINK-USDT-SWAP_12Hutc": {
+   "n": 363,
+   "first": 1780833600000,
+   "last": 1796472000000
+  },
+  "LINK-USDT-SWAP_1Dutc": {
+   "n": 181,
+   "first": 1780876800000,
+   "last": 1796428800000
+  },
+  "LINK-USDT-SWAP_2Dutc": {
+   "n": 89,
+   "first": 1780876800000,
+   "last": 1796083200000
+  },
+  "LINK-USDT-SWAP_3Dutc": {
+   "n": 60,
+   "first": 1780963200000,
+   "last": 1796256000000
+  },
+  "LINK-USDT-SWAP_1Wutc": {
+   "n": 25,
+   "first": 1780876800000,
+   "last": 1795392000000
+  },
+  "LINK-USDT-SWAP_1Mutc": {
+   "n": 5,
+   "first": 1782864000000,
+   "last": 1793491200000
+  },
+  "LINK-USDT-SWAP_3Mutc": {
+   "n": 1,
+   "first": 1782864000000,
+   "last": 1782864000000
+  },
+  "BTC-USDT-SWAP_1m": {
+   "n": 261805,
+   "first": 1780830960000,
+   "last": 1796539200000
+  },
+  "BTC-USDT-SWAP_3m": {
+   "n": 87270,
+   "first": 1780831080000,
+   "last": 1796539500000
+  },
+  "BTC-USDT-SWAP_5m": {
+   "n": 51870,
+   "first": 1780831200000,
+   "last": 1796391900000
+  },
+  "BTC-USDT-SWAP_15m": {
+   "n": 17289,
+   "first": 1780831800000,
+   "last": 1796391000000
+  },
+  "BTC-USDT-SWAP_30m": {
+   "n": 8727,
+   "first": 1780831800000,
+   "last": 1796538600000
+  },
+  "BTC-USDT-SWAP_1H": {
+   "n": 4364,
+   "first": 1780833600000,
+   "last": 1796540400000
+  },
+  "BTC-USDT-SWAP_2H": {
+   "n": 2182,
+   "first": 1780833600000,
+   "last": 1796536800000
+  },
+  "BTC-USDT-SWAP_4H": {
+   "n": 1090,
+   "first": 1780833600000,
+   "last": 1796515200000
+  },
+  "BTC-USDT-SWAP_6H": {
+   "n": 726,
+   "first": 1780848000000,
+   "last": 1796508000000
+  },
+  "BTC-USDT-SWAP_12H": {
+   "n": 363,
+   "first": 1780848000000,
+   "last": 1796486400000
+  },
+  "BTC-USDT-SWAP_1D": {
+   "n": 181,
+   "first": 1780848000000,
+   "last": 1796400000000
+  },
+  "BTC-USDT-SWAP_2D": {
+   "n": 90,
+   "first": 1780848000000,
+   "last": 1796227200000
+  },
+  "BTC-USDT-SWAP_3D": {
+   "n": 59,
+   "first": 1780934400000,
+   "last": 1795968000000
+  },
+  "BTC-USDT-SWAP_1W": {
+   "n": 25,
+   "first": 1780848000000,
+   "last": 1795363200000
+  },
+  "BTC-USDT-SWAP_1M": {
+   "n": 5,
+   "first": 1782835200000,
+   "last": 1793462400000
+  },
+  "BTC-USDT-SWAP_3M": {
+   "n": 1,
+   "first": 1782835200000,
+   "last": 1782835200000
+  },
+  "BTC-USDT-SWAP_6Hutc": {
+   "n": 727,
+   "first": 1780833600000,
+   "last": 1796515200000
+  },
+  "BTC-USDT-SWAP_12Hutc": {
+   "n": 363,
+   "first": 1780833600000,
+   "last": 1796472000000
+  },
+  "BTC-USDT-SWAP_1Dutc": {
+   "n": 179,
+   "first": 1780876800000,
+   "last": 1796256000000
+  },
+  "BTC-USDT-SWAP_2Dutc": {
+   "n": 90,
+   "first": 1780876800000,
+   "last": 1796256000000
+  },
+  "BTC-USDT-SWAP_3Dutc": {
+   "n": 59,
+   "first": 1780963200000,
+   "last": 1795996800000
+  },
+  "BTC-USDT-SWAP_1Wutc": {
+   "n": 25,
+   "first": 1780876800000,
+   "last": 1795392000000
+  },
+  "BTC-USDT-SWAP_1Mutc": {
+   "n": 5,
+   "first": 1782864000000,
+   "last": 1793491200000
+  },
+  "BTC-USDT-SWAP_3Mutc": {
+   "n": 1,
+   "first": 1782864000000,
+   "last": 1782864000000
+  },
+  "SOL-USDT-SWAP_1m": {
+   "n": 262067,
+   "first": 1780830960000,
+   "last": 1796554980000
+  },
+  "SOL-USDT-SWAP_3m": {
+   "n": 87319,
+   "first": 1780831080000,
+   "last": 1796548320000
+  },
+  "SOL-USDT-SWAP_5m": {
+   "n": 51871,
+   "first": 1780831200000,
+   "last": 1796392200000
+  },
+  "SOL-USDT-SWAP_15m": {
+   "n": 17290,
+   "first": 1780831800000,
+   "last": 1796391900000
+  },
+  "SOL-USDT-SWAP_30m": {
+   "n": 8731,
+   "first": 1780831800000,
+   "last": 1796545800000
+  },
+  "SOL-USDT-SWAP_1H": {
+   "n": 4367,
+   "first": 1780833600000,
+   "last": 1796551200000
+  },
+  "SOL-USDT-SWAP_2H": {
+   "n": 2183,
+   "first": 1780833600000,
+   "last": 1796544000000
+  },
+  "SOL-USDT-SWAP_4H": {
+   "n": 1079,
+   "first": 1780833600000,
+   "last": 1796356800000
+  },
+  "SOL-USDT-SWAP_6H": {
+   "n": 726,
+   "first": 1780848000000,
+   "last": 1796508000000
+  },
+  "SOL-USDT-SWAP_12H": {
+   "n": 363,
+   "first": 1780848000000,
+   "last": 1796486400000
+  },
+  "SOL-USDT-SWAP_1D": {
+   "n": 181,
+   "first": 1780848000000,
+   "last": 1796400000000
+  },
+  "SOL-USDT-SWAP_2D": {
+   "n": 89,
+   "first": 1780848000000,
+   "last": 1796054400000
+  },
+  "SOL-USDT-SWAP_3D": {
+   "n": 59,
+   "first": 1780934400000,
+   "last": 1795968000000
+  },
+  "SOL-USDT-SWAP_1W": {
+   "n": 25,
+   "first": 1780848000000,
+   "last": 1795363200000
+  },
+  "SOL-USDT-SWAP_1M": {
+   "n": 5,
+   "first": 1782835200000,
+   "last": 1793462400000
+  },
+  "SOL-USDT-SWAP_3M": {
+   "n": 1,
+   "first": 1782835200000,
+   "last": 1782835200000
+  },
+  "SOL-USDT-SWAP_6Hutc": {
+   "n": 728,
+   "first": 1780833600000,
+   "last": 1796536800000
+  },
+  "SOL-USDT-SWAP_12Hutc": {
+   "n": 359,
+   "first": 1780833600000,
+   "last": 1796299200000
+  },
+  "SOL-USDT-SWAP_1Dutc": {
+   "n": 181,
+   "first": 1780876800000,
+   "last": 1796428800000
+  },
+  "SOL-USDT-SWAP_2Dutc": {
+   "n": 89,
+   "first": 1780876800000,
+   "last": 1796083200000
+  },
+  "SOL-USDT-SWAP_3Dutc": {
+   "n": 59,
+   "first": 1780963200000,
+   "last": 1795996800000
+  },
+  "SOL-USDT-SWAP_1Wutc": {
+   "n": 25,
+   "first": 1780876800000,
+   "last": 1795392000000
+  },
+  "SOL-USDT-SWAP_1Mutc": {
+   "n": 5,
+   "first": 1782864000000,
+   "last": 1793491200000
+  },
+  "SOL-USDT-SWAP_3Mutc": {
+   "n": 1,
+   "first": 1782864000000,
+   "last": 1782864000000
+  },
+  "XRP-USDT-SWAP_1m": {
+   "n": 262221,
+   "first": 1780830960000,
+   "last": 1796564160000
+  },
+  "XRP-USDT-SWAP_3m": {
+   "n": 87446,
+   "first": 1780831080000,
+   "last": 1796571180000
+  },
+  "XRP-USDT-SWAP_5m": {
+   "n": 51871,
+   "first": 1780831200000,
+   "last": 1796392200000
+  },
+  "XRP-USDT-SWAP_15m": {
+   "n": 17290,
+   "first": 1780831800000,
+   "last": 1796391900000
+  },
+  "XRP-USDT-SWAP_30m": {
+   "n": 8740,
+   "first": 1780831800000,
+   "last": 1796562000000
+  },
+  "XRP-USDT-SWAP_1H": {
+   "n": 4370,
+   "first": 1780833600000,
+   "last": 1796562000000
+  },
+  "XRP-USDT-SWAP_2H": {
+   "n": 2185,
+   "first": 1780833600000,
+   "last": 1796558400000
+  },
+  "XRP-USDT-SWAP_4H": {
+   "n": 1093,
+   "first": 1780833600000,
+   "last": 1796558400000
+  },
+  "XRP-USDT-SWAP_6H": {
+   "n": 728,
+   "first": 1780848000000,
+   "last": 1796551200000
+  },
+  "XRP-USDT-SWAP_12H": {
+   "n": 364,
+   "first": 1780848000000,
+   "last": 1796529600000
+  },
+  "XRP-USDT-SWAP_1D": {
+   "n": 179,
+   "first": 1780848000000,
+   "last": 1796227200000
+  },
+  "XRP-USDT-SWAP_2D": {
+   "n": 89,
+   "first": 1780848000000,
+   "last": 1796054400000
+  },
+  "XRP-USDT-SWAP_3D": {
+   "n": 60,
+   "first": 1780934400000,
+   "last": 1796227200000
+  },
+  "XRP-USDT-SWAP_1W": {
+   "n": 25,
+   "first": 1780848000000,
+   "last": 1795363200000
+  },
+  "XRP-USDT-SWAP_1M": {
+   "n": 5,
+   "first": 1782835200000,
+   "last": 1793462400000
+  },
+  "XRP-USDT-SWAP_3M": {
+   "n": 1,
+   "first": 1782835200000,
+   "last": 1782835200000
+  },
+  "XRP-USDT-SWAP_6Hutc": {
+   "n": 729,
+   "first": 1780833600000,
+   "last": 1796558400000
+  },
+  "XRP-USDT-SWAP_12Hutc": {
+   "n": 364,
+   "first": 1780833600000,
+   "last": 1796515200000
+  },
+  "XRP-USDT-SWAP_1Dutc": {
+   "n": 181,
+   "first": 1780876800000,
+   "last": 1796428800000
+  },
+  "XRP-USDT-SWAP_2Dutc": {
+   "n": 90,
+   "first": 1780876800000,
+   "last": 1796256000000
+  },
+  "XRP-USDT-SWAP_3Dutc": {
+   "n": 59,
+   "first": 1780963200000,
+   "last": 1795996800000
+  },
+  "XRP-USDT-SWAP_1Wutc": {
+   "n": 25,
+   "first": 1780876800000,
+   "last": 1795392000000
+  },
+  "XRP-USDT-SWAP_1Mutc": {
+   "n": 5,
+   "first": 1782864000000,
+   "last": 1793491200000
+  },
+  "XRP-USDT-SWAP_3Mutc": {
+   "n": 1,
+   "first": 1782864000000,
+   "last": 1782864000000
+  },
+  "AVAX-USDT-SWAP_1m": {
+   "n": 262573,
+   "first": 1780830960000,
+   "last": 1796585280000
+  },
+  "AVAX-USDT-SWAP_3m": {
+   "n": 87525,
+   "first": 1780831080000,
+   "last": 1796585400000
+  },
+  "AVAX-USDT-SWAP_5m": {
+   "n": 51873,
+   "first": 1780831200000,
+   "last": 1796392800000
+  },
+  "AVAX-USDT-SWAP_15m": {
+   "n": 17290,
+   "first": 1780831800000,
+   "last": 1796391900000
+  },
+  "AVAX-USDT-SWAP_30m": {
+   "n": 8752,
+   "first": 1780831800000,
+   "last": 1796583600000
+  },
+  "AVAX-USDT-SWAP_1H": {
+   "n": 4375,
+   "first": 1780833600000,
+   "last": 1796580000000
+  },
+  "AVAX-USDT-SWAP_2H": {
+   "n": 2187,
+   "first": 1780833600000,
+   "last": 1796572800000
+  },
+  "AVAX-USDT-SWAP_4H": {
+   "n": 1093,
+   "first": 1780833600000,
+   "last": 1796558400000
+  },
+  "AVAX-USDT-SWAP_6H": {
+   "n": 728,
+   "first": 1780848000000,
+   "last": 1796551200000
+  },
+  "AVAX-USDT-SWAP_12H": {
+   "n": 359,
+   "first": 1780848000000,
+   "last": 1796313600000
+  },
+  "AVAX-USDT-SWAP_1D": {
+   "n": 182,
+   "first": 1780848000000,
+   "last": 1796486400000
+  },
+  "AVAX-USDT-SWAP_2D": {
+   "n": 89,
+   "first": 1780848000000,
+   "last": 1796054400000
+  },
+  "AVAX-USDT-SWAP_3D": {
+   "n": 59,
+   "first": 1780934400000,
+   "last": 1795968000000
+  },
+  "AVAX-USDT-SWAP_1W": {
+   "n": 26,
+   "first": 1780848000000,
+   "last": 1795968000000
+  },
+  "AVAX-USDT-SWAP_1M": {
+   "n": 5,
+   "first": 1782835200000,
+   "last": 1793462400000
+  },
+  "AVAX-USDT-SWAP_3M": {
+   "n": 1,
+   "first": 1782835200000,
+   "last": 1782835200000
+  },
+  "AVAX-USDT-SWAP_6Hutc": {
+   "n": 729,
+   "first": 1780833600000,
+   "last": 1796558400000
+  },
+  "AVAX-USDT-SWAP_12Hutc": {
+   "n": 364,
+   "first": 1780833600000,
+   "last": 1796515200000
+  },
+  "AVAX-USDT-SWAP_1Dutc": {
+   "n": 179,
+   "first": 1780876800000,
+   "last": 1796256000000
+  },
+  "AVAX-USDT-SWAP_2Dutc": {
+   "n": 90,
+   "first": 1780876800000,
+   "last": 1796256000000
+  },
+  "AVAX-USDT-SWAP_3Dutc": {
+   "n": 59,
+   "first": 1780963200000,
+   "last": 1795996800000
+  },
+  "AVAX-USDT-SWAP_1Wutc": {
+   "n": 25,
+   "first": 1780876800000,
+   "last": 1795392000000
+  },
+  "AVAX-USDT-SWAP_1Mutc": {
+   "n": 5,
+   "first": 1782864000000,
+   "last": 1793491200000
+  },
+  "AVAX-USDT-SWAP_3Mutc": {
+   "n": 1,
+   "first": 1782864000000,
+   "last": 1782864000000
+  },
+  "DOGE-USDT-SWAP_1m": {
+   "n": 262810,
+   "first": 1780830960000,
+   "last": 1796599500000
+  },
+  "DOGE-USDT-SWAP_3m": {
+   "n": 87613,
+   "first": 1780831080000,
+   "last": 1796601240000
+  },
+  "DOGE-USDT-SWAP_5m": {
+   "n": 51874,
+   "first": 1780831200000,
+   "last": 1796393100000
+  },
+  "DOGE-USDT-SWAP_15m": {
+   "n": 17294,
+   "first": 1780831800000,
+   "last": 1796395500000
+  },
+  "DOGE-USDT-SWAP_30m": {
+   "n": 8761,
+   "first": 1780831800000,
+   "last": 1796599800000
+  },
+  "DOGE-USDT-SWAP_1H": {
+   "n": 4382,
+   "first": 1780833600000,
+   "last": 1796605200000
+  },
+  "DOGE-USDT-SWAP_2H": {
+   "n": 2191,
+   "first": 1780833600000,
+   "last": 1796601600000
+  },
+  "DOGE-USDT-SWAP_4H": {
+   "n": 1095,
+   "first": 1780833600000,
+   "last": 1796587200000
+  },
+  "DOGE-USDT-SWAP_6H": {
+   "n": 729,
+   "first": 1780848000000,
+   "last": 1796572800000
+  },
+  "DOGE-USDT-SWAP_12H": {
+   "n": 364,
+   "first": 1780848000000,
+   "last": 1796529600000
+  },
+  "DOGE-USDT-SWAP_1D": {
+   "n": 182,
+   "first": 1780848000000,
+   "last": 1796486400000
+  },
+  "DOGE-USDT-SWAP_2D": {
+   "n": 89,
+   "first": 1780848000000,
+   "last": 1796054400000
+  },
+  "DOGE-USDT-SWAP_3D": {
+   "n": 59,
+   "first": 1780934400000,
+   "last": 1795968000000
+  },
+  "DOGE-USDT-SWAP_1W": {
+   "n": 25,
+   "first": 1780848000000,
+   "last": 1795363200000
+  },
+  "DOGE-USDT-SWAP_1M": {
+   "n": 5,
+   "first": 1782835200000,
+   "last": 1793462400000
+  },
+  "DOGE-USDT-SWAP_3M": {
+   "n": 1,
+   "first": 1782835200000,
+   "last": 1782835200000
+  },
+  "DOGE-USDT-SWAP_6Hutc": {
+   "n": 730,
+   "first": 1780833600000,
+   "last": 1796580000000
+  },
+  "DOGE-USDT-SWAP_12Hutc": {
+   "n": 365,
+   "first": 1780833600000,
+   "last": 1796558400000
+  },
+  "DOGE-USDT-SWAP_1Dutc": {
+   "n": 182,
+   "first": 1780876800000,
+   "last": 1796515200000
+  },
+  "DOGE-USDT-SWAP_2Dutc": {
+   "n": 91,
+   "first": 1780876800000,
+   "last": 1796428800000
+  },
+  "DOGE-USDT-SWAP_3Dutc": {
+   "n": 59,
+   "first": 1780963200000,
+   "last": 1795996800000
+  },
+  "DOGE-USDT-SWAP_1Wutc": {
+   "n": 26,
+   "first": 1780876800000,
+   "last": 1795996800000
+  },
+  "DOGE-USDT-SWAP_1Mutc": {
+   "n": 5,
+   "first": 1782864000000,
+   "last": 1793491200000
+  },
+  "DOGE-USDT-SWAP_3Mutc": {
+   "n": 1,
+   "first": 1782864000000,
+   "last": 1782864000000
+  },
+  "BNB-USDT-SWAP_1m": {
+   "n": 263020,
+   "first": 1780830960000,
+   "last": 1796612100000
+  },
+  "BNB-USDT-SWAP_3m": {
+   "n": 87720,
+   "first": 1780831080000,
+   "last": 1796620500000
+  },
+  "BNB-USDT-SWAP_5m": {
+   "n": 51874,
+   "first": 1780831200000,
+   "last": 1796393100000
+  },
+  "BNB-USDT-SWAP_15m": {
+   "n": 17295,
+   "first": 1780831800000,
+   "last": 1796396400000
+  },
+  "BNB-USDT-SWAP_30m": {
+   "n": 8771,
+   "first": 1780831800000,
+   "last": 1796617800000
+  },
+  "BNB-USDT-SWAP_1H": {
+   "n": 4385,
+   "first": 1780833600000,
+   "last": 1796616000000
+  },
+  "BNB-USDT-SWAP_2H": {
+   "n": 2194,
+   "first": 1780833600000,
+   "last": 1796623200000
+  },
+  "BNB-USDT-SWAP_4H": {
+   "n": 1097,
+   "first": 1780833600000,
+   "last": 1796616000000
+  },
+  "BNB-USDT-SWAP_6H": {
+   "n": 730,
+   "first": 1780848000000,
+   "last": 1796594400000
+  },
+  "BNB-USDT-SWAP_12H": {
+   "n": 359,
+   "first": 1780848000000,
+   "last": 1796313600000
+  },
+  "BNB-USDT-SWAP_1D": {
+   "n": 182,
+   "first": 1780848000000,
+   "last": 1796486400000
+  },
+  "BNB-USDT-SWAP_2D": {
+   "n": 91,
+   "first": 1780848000000,
+   "last": 1796400000000
+  },
+  "BNB-USDT-SWAP_3D": {
+   "n": 59,
+   "first": 1780934400000,
+   "last": 1795968000000
+  },
+  "BNB-USDT-SWAP_1W": {
+   "n": 25,
+   "first": 1780848000000,
+   "last": 1795363200000
+  },
+  "BNB-USDT-SWAP_1M": {
+   "n": 5,
+   "first": 1782835200000,
+   "last": 1793462400000
+  },
+  "BNB-USDT-SWAP_3M": {
+   "n": 1,
+   "first": 1782835200000,
+   "last": 1782835200000
+  },
+  "BNB-USDT-SWAP_6Hutc": {
+   "n": 731,
+   "first": 1780833600000,
+   "last": 1796601600000
+  },
+  "BNB-USDT-SWAP_12Hutc": {
+   "n": 365,
+   "first": 1780833600000,
+   "last": 1796558400000
+  },
+  "BNB-USDT-SWAP_1Dutc": {
+   "n": 182,
+   "first": 1780876800000,
+   "last": 1796515200000
+  },
+  "BNB-USDT-SWAP_2Dutc": {
+   "n": 89,
+   "first": 1780876800000,
+   "last": 1796083200000
+  },
+  "BNB-USDT-SWAP_3Dutc": {
+   "n": 59,
+   "first": 1780963200000,
+   "last": 1795996800000
+  },
+  "BNB-USDT-SWAP_1Wutc": {
+   "n": 25,
+   "first": 1780876800000,
+   "last": 1795392000000
+  },
+  "BNB-USDT-SWAP_1Mutc": {
+   "n": 5,
+   "first": 1782864000000,
+   "last": 1793491200000
+  },
+  "BNB-USDT-SWAP_3Mutc": {
+   "n": 1,
+   "first": 1782864000000,
+   "last": 1782864000000
+  }
+ }
+}

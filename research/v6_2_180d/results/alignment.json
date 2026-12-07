@@ -1,0 +1,514 @@
+{
+  "AVAX-USDT-SWAP": {
+    "5m": {
+      "compared": 51873,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "15m": {
+      "compared": 17290,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "1H": {
+      "compared": 4375,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "4H": {
+      "compared": 1093,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "1D": {
+      "compared": 182,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    }
+  },
+  "BNB-USDT-SWAP": {
+    "5m": {
+      "compared": 51874,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "15m": {
+      "compared": 17295,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "1H": {
+      "compared": 4382,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "4H": {
+      "compared": 1095,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "1D": {
+      "compared": 182,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    }
+  },
+  "BTC-USDT-SWAP": {
+    "5m": {
+      "compared": 51870,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "15m": {
+      "compared": 17289,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "1H": {
+      "compared": 4362,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "4H": {
+      "compared": 1090,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "1D": {
+      "compared": 181,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    }
+  },
+  "COIN-USDT-SWAP": {
+    "5m": {
+      "compared": 51861,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "15m": {
+      "compared": 17286,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "1H": {
+      "compared": 4341,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "4H": {
+      "compared": 1085,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "1D": {
+      "compared": 179,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    }
+  },
+  "DOGE-USDT-SWAP": {
+    "5m": {
+      "compared": 51874,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "15m": {
+      "compared": 17294,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "1H": {
+      "compared": 4379,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "4H": {
+      "compared": 1094,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "1D": {
+      "compared": 182,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    }
+  },
+  "ETH-USDT-SWAP": {
+    "5m": {
+      "compared": 51863,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "15m": {
+      "compared": 17289,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "1H": {
+      "compared": 4353,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "4H": {
+      "compared": 1088,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "1D": {
+      "compared": 179,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    }
+  },
+  "LINK-USDT-SWAP": {
+    "5m": {
+      "compared": 51869,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "15m": {
+      "compared": 17289,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "1H": {
+      "compared": 4355,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "4H": {
+      "compared": 1088,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "1D": {
+      "compared": 179,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    }
+  },
+  "MSTR-USDT-SWAP": {
+    "5m": {
+      "compared": 51860,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "15m": {
+      "compared": 17286,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "1H": {
+      "compared": 4334,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "4H": {
+      "compared": 1083,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "1D": {
+      "compared": 179,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    }
+  },
+  "NVDA-USDT-SWAP": {
+    "5m": {
+      "compared": 51855,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "15m": {
+      "compared": 17285,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "1H": {
+      "compared": 4324,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "4H": {
+      "compared": 1081,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "1D": {
+      "compared": 179,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    }
+  },
+  "PLTR-USDT-SWAP": {
+    "5m": {
+      "compared": 51860,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "15m": {
+      "compared": 17286,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "1H": {
+      "compared": 4330,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "4H": {
+      "compared": 1082,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "1D": {
+      "compared": 180,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    }
+  },
+  "QQQ-USDT-SWAP": {
+    "5m": {
+      "compared": 51863,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "15m": {
+      "compared": 17287,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "1H": {
+      "compared": 4345,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "4H": {
+      "compared": 1086,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "1D": {
+      "compared": 180,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    }
+  },
+  "SOL-USDT-SWAP": {
+    "5m": {
+      "compared": 51870,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "15m": {
+      "compared": 17289,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "1H": {
+      "compared": 4366,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "4H": {
+      "compared": 1078,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "1D": {
+      "compared": 180,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    }
+  },
+  "SOXL-USDT-SWAP": {
+    "5m": {
+      "compared": 51849,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "15m": {
+      "compared": 17282,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "1H": {
+      "compared": 4320,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "4H": {
+      "compared": 1080,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "1D": {
+      "compared": 179,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    }
+  },
+  "TQQQ-USDT-SWAP": {
+    "5m": {
+      "compared": 44681,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "15m": {
+      "compared": 14893,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "1H": {
+      "compared": 3723,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "4H": {
+      "compared": 930,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "1D": {
+      "compared": 154,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    }
+  },
+  "TSLA-USDT-SWAP": {
+    "5m": {
+      "compared": 51858,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "15m": {
+      "compared": 17285,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "1H": {
+      "compared": 4325,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "4H": {
+      "compared": 1081,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "1D": {
+      "compared": 179,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    }
+  },
+  "XRP-USDT-SWAP": {
+    "5m": {
+      "compared": 51871,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "15m": {
+      "compared": 17290,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "1H": {
+      "compared": 4369,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "4H": {
+      "compared": 1092,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    },
+    "1D": {
+      "compared": 179,
+      "mismatch": 0,
+      "over_50bp": 0,
+      "worst": 0.0
+    }
+  }
+}
