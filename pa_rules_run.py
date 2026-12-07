@@ -54,6 +54,31 @@ def fetch_closes(sym: str, timeframe: str, n: int = 40, *, load_raw=None) -> lis
     return [b.close for b in raw if getattr(b, "closed", True)]
 
 
+def _attach_macro_probe(result, frame, tick, early, stance, trend, htf_4h, htf_1d):
+    """Observe alternative gates on the same closed frames, with zero extra public queries.
+
+    Only blocked macro decisions are examined. No candidate is copied into
+    the executable plan, and a failure cannot invalidate the original result.
+    """
+    ctx = result.get("macro_context")
+    if not isinstance(ctx, dict):
+        return
+    gates = [ctx.get(tf) or {} for tf in ("4h", "1d")]
+    if not all(x.get("available") is True for x in gates):
+        result["macro_probe"] = {"status": "missing_context"}
+        return
+    if all(x.get("aligned") is True for x in gates):
+        return
+    try:
+        probe = brooks_rules.decide(frame, tick, early_frame=early, stance=stance, trend_ma=trend,
+                                   htf_4h_ma=htf_4h, htf_1d_ma=htf_1d, _macro_probe=True)
+        if probe.get("outcome") != "observe" or probe.get("research_only") is not True or probe.get("plan") is not None:
+            raise ValueError("unexpected probe output")
+        result["macro_probe"] = probe["probe"]
+    except Exception:
+        result["macro_probe"] = {"status": "error"}
+
+
 def run(symbols, timeframe: str = "15m", bars: int = 100, fetch=None, early_timeframe: str | None = None,
         stance: str = brooks_rules.DEFAULT_STANCE, trend_timeframe: str | None = None, closes=None) -> list:
     fetch = fetch or (lambda sym, tf: pa_headless_run.fetch_frame(sym, tf, bars, "okx")[0])
@@ -66,7 +91,8 @@ def run(symbols, timeframe: str = "15m", bars: int = 100, fetch=None, early_time
             frame = fetch(sym, timeframe)
             early = fetch(sym, early_timeframe) if early_timeframe else None
             trend = brooks_rules.ma_state(closes(sym, trend_timeframe)) if trend_timeframe else None
-            if brooks_rules.macro_trend_3r_profile_enabled():
+            macro = brooks_rules.macro_trend_3r_profile_enabled()
+            if macro:
                 c4 = [b.close for b in frame.bars] if timeframe.lower() == "4h" else closes(sym, "4h")
                 htf_4h = brooks_rules.ma_state(c4)
                 htf_1d = trend if trend_timeframe == "1d" else brooks_rules.ma_state(closes(sym, "1d"))
@@ -76,6 +102,8 @@ def run(symbols, timeframe: str = "15m", bars: int = 100, fetch=None, early_time
                 res = brooks_rules.decide(frame, float(tick) if tick else None, early_frame=early,
                                           stance=stance, trend_ma=trend)
             entry_trace.stamp(res, frame, early)
+            if macro and res.get("outcome") == "wait":
+                _attach_macro_probe(res, frame, float(tick) if tick else None, early, stance, trend, htf_4h, htf_1d)
             res["k1_ts"] = frame.bars[0].ts_open
             res["k1_close"] = frame.bars[0].close
             if trend:

@@ -63,6 +63,21 @@ def test_macro_trend_3r_decide_emits_3r_trade_end_to_end(monkeypatch):
                                    htf_4h_ma={"above": False, "below": True, "align_bull": False, "align_bear": True},
                                    htf_1d_ma=htf_1d)
     assert res_wait["outcome"] == "wait"
+    assert res_wait["plan"] is None
+    assert res_wait["macro_context"]["4h"] == {"available": True, "aligned": False}
+    assert res_wait["macro_context"]["1d"] == {"available": True, "aligned": True}
+    import pa_rules_run as runner
+    bearish_4h = {"align_bull": False, "align_bear": True}
+    runner._attach_macro_probe(res_wait, f, .01, None, "均衡", None, bearish_4h, htf_1d)
+    assert res_wait["outcome"] == "wait" and res_wait["plan"] is None
+    probe = res_wait["macro_probe"]
+    assert probe["status"] == "evaluated" and probe["downstream_outcome"] == "trade"
+    assert probe["reference"]["entry_price"] == plan["entry_price"]
+    assert probe["reference"]["stop_loss_price"] == plan["stop_loss_price"]
+    observer = brooks_rules.decide(f, tick=.01, stance="均衡", htf_4h_ma=bearish_4h,
+                                 htf_1d_ma=htf_1d, _macro_probe=True)
+    assert observer["outcome"] == "observe" and observer["research_only"] is True
+    assert observer["plan"] is None
 
 
 def test_okx_profile_env_routes_all_layers_to_demo(monkeypatch):

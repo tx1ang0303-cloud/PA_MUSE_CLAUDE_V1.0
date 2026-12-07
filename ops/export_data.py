@@ -7,6 +7,7 @@
   tier2b_shadow.jsonl      Tier 2b 影子单记录
   rules_shadow.jsonl       规则引擎影子记录（r2.6：每个 PA 轮次每个标的一行，含本来会下的单）
   rule_entry_events.jsonl  最近 N 小时的入场阶段和时间戳，只保留诊断字段
+  trend_gate_summary.json  趋势门槛、数据缺失和只读替代方案评估计数
   range_mtf_summary.json   8 个股票合约和 8 个币的区间观察汇总，最多 24 小时，不导出原始秒线
   auto_trade.log.gz        周期日志最后 --log-lines 行（不按时间截：周期进程的时区在不同环境下不一致；
                            长串编号和可用余额已打码）
@@ -362,6 +363,22 @@ def export(base: Path, out_root: Path, hours: float, log_lines: int = 40000,
             rows_out.append(json.dumps(sanitize_journal_row(row), ensure_ascii=False))
         (out / fname).write_text("\n".join(rows_out) + ("\n" if rows_out else ""), encoding="utf-8")
         counts[fname] = len(rows_out)
+        if fname == "rules_shadow.jsonl":
+            counts["trend_gate_evaluations"] = None
+            try:
+                sys.path.insert(0, str(ROOT))
+                try:
+                    from research.trend_gate_report import summarize
+                finally:
+                    sys.path.pop(0)
+                diagnostic = summarize(rows_out, since, now)
+                diagnostic["source_status"] = "ok" if src.is_file() else "missing"
+                (out / "trend_gate_summary.json").write_text(
+                    json.dumps(diagnostic, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
+                if diagnostic["source_status"] == "ok":
+                    counts["trend_gate_evaluations"] = diagnostic["totals"].get("evaluations", 0)
+            except Exception:
+                pass  # Distinguish missing summary by null count; do not abort the export.
 
     log = [sanitize_log_line(line) for line in tail_lines(base / "auto_trade.log", log_lines)]
     with gzip.open(out / "auto_trade.log.gz", "wt", encoding="utf-8") as f:

@@ -265,7 +265,8 @@ def _tick_of(frame: Any, tick: float | None) -> float:
 
 def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
            stance: str = DEFAULT_STANCE, trend_ma: dict | None = None, *,
-           htf_4h_ma: dict | None = None, htf_1d_ma: dict | None = None) -> dict:
+           htf_4h_ma: dict | None = None, htf_1d_ma: dict | None = None,
+           _macro_probe: bool = False) -> dict:
     """对主周期的已收盘 K 线快照（bars[0] = K1）给出决定：trade / wait / reject。
     early_frame：盯盘周期（币用 15m）快照，给了就允许提前单；trend_ma：均线确认的来源（股票传日线的
     ma_state，不传就用主周期自己的收盘价）。"""
@@ -285,9 +286,22 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
     ctx: dict = {}
 
     def done(outcome: str, reason: str, **extra) -> dict:
-        return {"engine": ENGINE_VERSION, "stance": stance, "outcome": outcome, "reason": reason,
-                "checks": checks, "setup": extra.pop("setup", None), "plan": extra.pop("plan", None),
-                "volume": ctx.get("volume"), **extra}
+        result = {"engine": ENGINE_VERSION, "stance": stance, "outcome": outcome, "reason": reason,
+                  "checks": checks, "setup": extra.pop("setup", None), "plan": extra.pop("plan", None),
+                  "volume": ctx.get("volume"), **extra}
+        if "macro_context" in ctx:
+            result["macro_context"] = ctx["macro_context"]
+        if _macro_probe:
+            # Never return an executable plan from the observation path, even
+            # if the original downstream rules would otherwise emit trade.
+            plan = result["plan"] if outcome == "trade" else None
+            keys = ("order_direction", "entry_price", "stop_loss_price",
+                    "take_profit_price", "signal_tf", "tier")
+            return {"outcome": "observe", "plan": None, "research_only": True,
+                    "probe": {"status": "evaluated", "downstream_outcome": outcome,
+                              "setup": result["setup"], "reason": reason,
+                              "reference": {k: plan.get(k) for k in keys} if plan else None}}
+        return result
 
     pre = check_preflight_data(frame)
     if not pre.ok:
@@ -331,8 +345,16 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
             eff_4h_ma = ma_state([b.close for b in bars])
         ok_4h = bool(eff_4h_ma and (eff_4h_ma.get("align_bull") if long else eff_4h_ma.get("align_bear")))
         ok_1d = bool(htf_1d_ma and (htf_1d_ma.get("above") if long else htf_1d_ma.get("below")))
+        def context(ma, key, aligned):
+            available = isinstance(ma, dict) and type(ma.get(key)) is bool
+            return {"available": available, "aligned": aligned if available else None}
+        ctx["macro_context"] = {
+            "side": "long" if long else "short",
+            "4h": context(eff_4h_ma, "align_bull" if long else "align_bear", ok_4h),
+            "1d": context(htf_1d_ma, "above" if long else "below", ok_1d),
+        }
         note("HTF", "是" if (ok_4h and ok_1d) else "否", f"4H排列={ok_4h} 日线520={ok_1d}")
-        if not (ok_4h and ok_1d):
+        if not (ok_4h and ok_1d) and not _macro_probe:
             return done("wait", f"macro_trend_3r：4H 均线排列（{ok_4h}）或日线 520（{ok_1d}）未同向共振，观望")
     # ── 1b. 均线确认（按档位）─────────────────────────────────────────────────
     if stance in ("均衡", "保守"):

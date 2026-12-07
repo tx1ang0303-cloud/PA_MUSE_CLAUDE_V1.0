@@ -2127,6 +2127,9 @@ def register_rule_setups(results, now=None):
         return ({k for k in pend if k in pool} | {k for k in range_busy if k in pool}
                 | {k for k in SYSTEM_POS_INSTS if k in pool})
     for res in results or []:
+        # A research observation must never register or cancel a live plan.
+        if res.get("research_only") is True or res.get("outcome") == "observe":
+            continue
         plan = res.get("plan") or {}
         sym = POOL_BY_SYMBOL.get(res.get("symbol"))
         if not sym:
@@ -2699,6 +2702,8 @@ def _record_rules_market(market, out):
             "signal_key": (res.get("_entry_trace") or {}).get("signal_key"),
             "plan_key": (res.get("_entry_trace") or {}).get("plan_key"),
             "checks": res.get("checks"),
+            "macro_context": res.get("macro_context"),
+            "macro_probe": res.get("macro_probe"),
             "volume": res.get("volume"),   # r3.1：只记录
         })
     return results
