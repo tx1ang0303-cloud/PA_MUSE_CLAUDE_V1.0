@@ -35,8 +35,11 @@ from typing import Any
 FIRST_ENTRY_STRENGTH_MODE = os.environ.get("PA_FIRST_ENTRY_STRENGTH_MODE", "structural")
 
 MACRO_MIN_STOP_PCT = 0.01       # macro_trend_3r：最小结构止损距离 1.0%（压低手续费占 R 比例至 <10%）
-MACRO_TARGET_RR = 3.0           # macro_trend_3r：顺大级别趋势吃肥尾，单一 3.0R 止盈目标
-MACRO_ASSUMED_WIN_RATE = 0.31   # 计划与轮询报价共用的模型假设，未经实盘校准
+MACRO_MAX_STOP_PCT = 0.02       # macro_trend_3r（r6.2）：结构止损上限 2.0%（3年IS+OOS实证 >2% 宽止损衰竭单净亏）
+MACRO_MAX_TRIGGERS = 3          # macro_trend_3r（r6.2）：最多做到 H3/L3，剔除 H4/L4、H5/L5 末端衰竭回撤
+MACRO_TP1_RR = 2.0              # macro_trend_3r（r6.2）：不推保本双止盈第一档 50% @ 2.0R（Maker 限价）
+MACRO_TARGET_RR = 3.0           # macro_trend_3r（r6.2）：不推保本双止盈第二档 50% @ 3.0R（保留原结构止损不推保本）
+MACRO_ASSUMED_WIN_RATE = 0.39   # r6.2：双止盈 50%@2R+50%@3R 口径下 3 年实证胜率约 39%~43%（IS 39.2% / OOS 42.2%）
 DEFAULT_ENTRY_PROFILE = "macro_trend_3r"   # r5.0 默认启用正期望宏观顺势 3R 组合（设 PA_ENTRY_PROFILE=legacy 回 r4.0.1）
 
 
@@ -113,12 +116,13 @@ def rule_market_quote_rejection(is_long, entry, stop, tp1, quote, max_chase_r, *
         return f"按现价 {quote} 重算盈亏比 {rr:.2f} 不足 {MIN_RR:g}，不追"
     stop_pct = risk / quote
     macro = entry_profile == "macro_trend_3r"
+    max_stop_pct = MACRO_MAX_STOP_PCT if macro else MAX_STOP_PCT
     if macro:
         min_stop_pct = max(min_stop_pct, MACRO_MIN_STOP_PCT)
     if stop_pct < min_stop_pct - 1e-9:
         return f"现价 {quote} 距止损不足 {min_stop_pct:.2%}，不追"
-    if stop_pct > MAX_STOP_PCT + 1e-9:
-        return f"现价 {quote} 距止损超过 {MAX_STOP_PCT:.2%}，不追"
+    if stop_pct > max_stop_pct + 1e-9:
+        return f"现价 {quote} 距止损超过 {max_stop_pct:.2%}，不追"
     probability = MACRO_ASSUMED_WIN_RATE if macro else win_prob(rr)
     ev = expectancy_r(probability, rr, stop_pct, cw, cl)
     if ev <= 0 or not math.isfinite(ev):
@@ -386,7 +390,8 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
         return done("wait", f"{letter}{count} 已在 K1 触发，入场已错过，不追")
     nxt = count + 1
     tag = f"{letter}{nxt}"
-    if nxt > MAX_TRIGGERS:
+    max_trig = MACRO_MAX_TRIGGERS if macro_3r else MAX_TRIGGERS
+    if nxt > max_trig:
         return done("wait", f"{'回撤' if long else '反弹'}里已触发 {count} 次，趋势可能转弱，观望")
     if nxt == 1:
         if stance == "保守":
@@ -475,6 +480,8 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
         stop_pct = risk / entry
         if macro_3r and stop_pct < MACRO_MIN_STOP_PCT - 1e-12:
             return done("reject", f"macro_trend_3r：结构止损 {stop_pct:.2%} 不足 {MACRO_MIN_STOP_PCT:.1%}（手续费占比偏高）", setup=tag)
+        if macro_3r and stop_pct > MACRO_MAX_STOP_PCT + 1e-12:
+            return done("reject", f"macro_trend_3r：结构止损 {stop_pct:.2%} 超过 {MACRO_MAX_STOP_PCT:.1%}（宽止损衰竭区间，不做）", setup=tag)
         if stop_pct > MAX_STOP_PCT:
             return done("reject", f"结构止损 {stop_pct:.2%} 超过 {MAX_STOP_PCT:.0%}，日内不做", setup=tag)
         if target is None or ((target - entry) if long else (entry - target)) <= 0:
@@ -485,9 +492,9 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
                         setup=tag)
         if macro_3r:
             runner_atr = None
-            tp1 = round_to_tick(entry + MACRO_TARGET_RR * risk if long else entry - MACRO_TARGET_RR * risk, tick, up=long)
+            tp1 = round_to_tick(entry + MACRO_TP1_RR * risk if long else entry - MACRO_TP1_RR * risk, tick, up=not long)
             rr = abs(tp1 - entry) / risk
-            tp2 = None
+            tp2 = round_to_tick(entry + MACRO_TARGET_RR * risk if long else entry - MACRO_TARGET_RR * risk, tick, up=long)
             tp3 = None
             stages = []
         else:
@@ -542,7 +549,7 @@ def decide(frame: Any, tick: float | None = None, early_frame: Any = None,
         from pa_agent.util import trade_metrics as tm
         if macro_3r:
             errs = tm.validate_order_trade_metrics(
-                dict(plan), apply_rr_cap_adjustment=False, tp1_rr_cap_override=MACRO_TARGET_RR
+                dict(plan), apply_rr_cap_adjustment=False
             )
         else:
             # Legacy pricing already checked expectancy with its own unrounded probability.

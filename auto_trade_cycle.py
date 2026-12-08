@@ -44,11 +44,13 @@ TIER2_MARGIN_FACTOR = 0.5
 TIER2B_SYNTH_CONFIDENCE = 50
 TIER2B_MAX_DIST = 0.005
 TIER2B_MODE = "shadow"
-MACRO_BREAKER_LOSS_PCT = 0.06   # macro_trend_3r 已实现亏损硬熔断占动态额度比例（500U 对应 30U；可用 PA_DAILY_LOSS_LIMIT_USDT 覆盖）
-OWNERSHIP_CTIME_SLOP_MS = 5000  # OKX 实盘持仓 cTime 可晚于首笔成交 fillTime 1ms~数秒，认仓对账允许 5000ms 正向容差
+MACRO_RISK_PER_TRADE_PCT = 0.0125  # r6.2：不推保本双止盈将回撤压低约1/3后，单笔风险由1.0%提至1.25%（500U下6.25U）
+MACRO_DAY_RISK_PCT = 0.0375        # r6.2：当日新增风险预算 3.75%（= 3 笔 1.25% 满仓风险，500U 下 18.75U）
+MACRO_BREAKER_LOSS_PCT = 0.06      # macro_trend_3r 已实现亏损硬熔断占动态额度比例（500U 对应 30U；可用 PA_DAILY_LOSS_LIMIT_USDT 覆盖）
+OWNERSHIP_CTIME_SLOP_MS = 5000     # OKX 实盘持仓 cTime 可晚于首笔成交 fillTime 1ms~数秒，认仓对账允许 5000ms 正向容差
 ALLOW_HEDGE = False
 
-CONFIG_VERSION = "2026-12-08-r6.1.5"
+CONFIG_VERSION = "2026-12-09-r6.2"
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 
 # 兼容旧周期参数。规则实际使用的周期由 MARKET_RULES 决定。
@@ -277,6 +279,13 @@ def crypto_entries_enabled():
     return os.environ.get("PA_CRYPTO_ENABLED", "true").strip().lower() in ("true", "1", "yes", "on")
 
 
+def stocks_entries_enabled():
+    """美股 15m 系统入场开关：macro_trend_3r 下默认暂停（避免日内收盘强平与大波段目标错配，
+    显式设 PA_STOCKS_ENABLED=true 可开启；绝不影响 SOXL 等手动仓保护）；legacy 档默认开启。"""
+    default = "false" if brooks_rules.macro_trend_3r_profile_enabled() else "true"
+    return os.environ.get("PA_STOCKS_ENABLED", default).strip().lower() in ("true", "1", "yes", "on")
+
+
 _SOXL_INST = "SOXL-USDT-SWAP"
 _soxl_guard_failed = False
 
@@ -331,6 +340,8 @@ def _entry_block_reason(inst, tier=None, *, range_entry=False):
         return blocked
     if not crypto_entries_enabled() and _range_market(inst) == "crypto":
         return "PA_CRYPTO_ENABLED 已暂停币种入场"
+    if not stocks_entries_enabled() and _range_market(inst) == "stocks":
+        return "PA_STOCKS_ENABLED 已暂停美股系统入场"
     if not range_entry and brooks_rules.range_net_rr_profile_enabled():
         return "净赔率区间模式仅允许区间入场"
     if range_entry and brooks_rules.macro_trend_3r_profile_enabled():
@@ -591,7 +602,7 @@ def active_modes(now_utc=None):
     'crypto'：仅币入场开启时生效，CRYPTO_ALL_DAY=True 时全天，否则沿用周末晚间时段。
     两个模式可以同时生效（美股时段里股票和币一起跑）；空列表表示只做防护。"""
     modes = []
-    if in_us_session(now_utc):
+    if stocks_entries_enabled() and in_us_session(now_utc):
         modes.append("stocks")
     if crypto_entries_enabled() and (CRYPTO_ALL_DAY or in_weekend_evening(now_utc)):
         modes.append("crypto")
@@ -933,9 +944,9 @@ def total_margin():
 
 
 def day_risk_limit():
-    """日内新单风险预算（USDT）。宏观策略按动态总额度的 3% 计算，其他策略沿用动态限额。"""
+    """日内新单风险预算（USDT）。宏观策略按动态总额度的 3.75%（3 笔×1.25%）计算，其他策略沿用动态限额。"""
     if brooks_rules.macro_trend_3r_profile_enabled():
-        return round(total_margin() * 0.03, 4)
+        return round(total_margin() * MACRO_DAY_RISK_PCT, 4)
     return _DYN_DAY_RISK
 
 
@@ -1026,7 +1037,7 @@ def risk_usdt_for(factor):
     """r3.7：这一档打到止损（含成本）最多亏多少 USDT = 总额度 × RISK_PER_TRADE_PCT × 档位系数 / RISK_REF_FACTOR。
     r3.13：总额度用动态的 total_margin()。"""
     if brooks_rules.macro_trend_3r_profile_enabled():
-        return total_margin() * 0.01   # macro_trend_3r：每单等权 1.0% 风险定仓（分散最多 5 仓）
+        return total_margin() * MACRO_RISK_PER_TRADE_PCT   # r6.2：每单等权 1.25% 风险定仓（不推保本双止盈下低回撤）
     return total_margin() * RISK_PER_TRADE_PCT * float(factor) / RISK_REF_FACTOR
 
 
@@ -2744,7 +2755,7 @@ def run_rules_shadow(selected, modes):
     """股票按当日选标。宏观币种从可开仓池预筛，4H 结论排在 1H 前。旧档保留原来的轮换规则。
     此函数只分析并记录结论。调用方在 rules 模式登记合格计划。"""
     results = []
-    if "stocks" in modes:
+    if "stocks" in modes and stocks_entries_enabled():
         results += _run_rules_market("stocks", symbols_for_pa([x for x in selected if x in POOL_STOCKS]))
     if "crypto" not in modes or not crypto_entries_enabled():
         return results

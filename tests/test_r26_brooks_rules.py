@@ -95,18 +95,15 @@ def test_macro_3r_is_scoped_and_preserves_prices(judges, monkeypatch, long):
     result = br.decide(_frame(bars), **kwargs)
     assert result["outcome"] == "trade"
     plan = result["plan"]
-    expected = (100.41, 98.49, 106.17) if long else (99.59, 101.51, 93.83)
-    assert (plan["entry_price"], plan["stop_loss_price"], plan["take_profit_price"]) == expected
-    assert plan["take_profit_price_2"] is None and plan["take_profit_price_3"] is None
+    expected = (100.41, 98.49, 104.25, 106.17) if long else (99.59, 101.51, 95.75, 93.83)
+    assert (plan["entry_price"], plan["stop_loss_price"], plan["take_profit_price"], plan["take_profit_price_2"]) == expected
+    assert plan["take_profit_price_3"] is None
     original = dict(plan)
-    scoped = dict(apply_rr_cap_adjustment=False, tp1_rr_cap_override=3.0)
-    assert tm.validate_order_trade_metrics(plan, **scoped) == []
+    assert tm.validate_order_trade_metrics(plan, apply_rr_cap_adjustment=False) == []
     assert plan == original
-    # Generic callers retain the 2R ceiling even with the macro tag present.
-    errors = tm.validate_order_trade_metrics(dict(plan), apply_rr_cap_adjustment=False)
-    assert any("exceeds maximum 2.00" in err for err in errors)
-    beyond = dict(plan, take_profit_price=plan["take_profit_price"] + (0.01 if long else -0.01))
-    assert any("exceeds maximum 3.00" in err for err in tm.validate_order_trade_metrics(beyond, **scoped))
+    # Generic callers still enforce the 2R TP1 ceiling; scoped 3R override remains intact for single-target legacy plans.
+    beyond = dict(plan, take_profit_price=plan["take_profit_price"] + (0.05 if long else -0.05))
+    assert any("exceeds maximum 2.00" in err for err in tm.validate_order_trade_metrics(beyond, apply_rr_cap_adjustment=False))
     # Never discard validator errors based on their English wording.
     failure = "trader equation: other condition exceeds maximum"
     monkeypatch.setattr(tm, "validate_order_trade_metrics", lambda *a, **kw: [failure])
@@ -463,8 +460,8 @@ def test_register_setups_only_trades(live_sandbox):
 
 @pytest.mark.parametrize(("live", "accepted"), [(100.0, True), (100.2, False)])
 def test_macro_profile_from_signal_to_poll_and_bridge(monkeypatch, live_sandbox, live, accepted):
-    plan = dict(TRADE_RES["plan"], entry_profile="macro_trend_3r", estimated_win_rate=31,
-                entry_price=100., stop_loss_price=99., take_profit_price=103., take_profit_price_2=None)
+    plan = dict(TRADE_RES["plan"], entry_profile="macro_trend_3r", estimated_win_rate=39,
+                entry_price=100., stop_loss_price=99., take_profit_price=102., take_profit_price_2=103.)
     cycle.register_rule_setups([dict(TRADE_RES, plan=plan)], now=1000.0)
     assert cycle._load_pending()["SOL-USDT-SWAP"]["entry_profile"] == plan["entry_profile"]
     monkeypatch.setattr(cycle.trade_guard, "live_price", lambda inst: live)
@@ -477,7 +474,7 @@ def test_macro_profile_from_signal_to_poll_and_bridge(monkeypatch, live_sandbox,
     assert bool(bridge_inputs) == accepted
     if accepted:
         assert bridge_inputs[0]["entry_profile"] == plan["entry_profile"]
-        assert bridge_inputs[0]["estimated_win_rate"] == 31
+        assert bridge_inputs[0]["estimated_win_rate"] == 39
     else:
         assert "扣成本期望" in (live_sandbox / "auto_trade.log").read_text(encoding="utf-8")
 

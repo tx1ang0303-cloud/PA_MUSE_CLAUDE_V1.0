@@ -35,6 +35,7 @@ def test_market_schedule_and_final_gate_share_switch(monkeypatch, value, allowed
     else:
         monkeypatch.setenv("PA_CRYPTO_ENABLED", value)
     monkeypatch.setenv("PA_ENTRY_PROFILE", "macro_trend_3r")
+    monkeypatch.setenv("PA_STOCKS_ENABLED", "true")
     monkeypatch.setattr(cycle, "in_us_session", lambda *a: True)
     assert cycle.crypto_entries_enabled() == allowed
     assert cycle.active_modes() == (["stocks", "crypto"] if allowed else ["stocks"])
@@ -47,6 +48,7 @@ def test_market_schedule_and_final_gate_share_switch(monkeypatch, value, allowed
 @pytest.mark.parametrize("enabled", [True, False])
 def test_both_macro_routes_and_stocks_run_independently(paused, monkeypatch, enabled):
     monkeypatch.setenv("PA_CRYPTO_ENABLED", str(enabled))
+    monkeypatch.setenv("PA_STOCKS_ENABLED", "true")
     monkeypatch.setattr(cycle, "symbols_for_pa", lambda items, **kw: items)
     def market(name, todo, *, paired=None):
         assert todo
@@ -77,6 +79,7 @@ def test_no_stale_plan_or_direct_scheduler_call_can_add_exposure(paused, monkeyp
 
 
 def test_pause_retires_only_coin_entries_and_holds_unknown_until_reconciled(paused, monkeypatch):
+    monkeypatch.setenv("PA_STOCKS_ENABLED", "true")
     valid = {"symbol": "NVDA", "algo_id": "stock"}
     coin = {"symbol": "BTC", "margin": 12, "algo_id": "old", "mode": "trigger"}
     cycle._save_pending({NVDA: valid, BTC: coin})

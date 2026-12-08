@@ -24,7 +24,7 @@ def _day(n=0):
 
 
 @pytest.mark.parametrize("profile,single,day,breaker", [
-    ("macro_trend_3r", 3.8685, 11.6055, 23.21),
+    ("macro_trend_3r", 4.835625, 14.5069, 23.21),
     ("legacy", 15.474, 69.63, 69.63),
 ])
 def test_dynamic_breaker_and_entry_budgets_are_distinct(profile, single, day, breaker, tg, monkeypatch, tmp_path):

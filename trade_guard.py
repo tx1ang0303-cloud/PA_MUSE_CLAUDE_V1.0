@@ -1222,11 +1222,14 @@ def protect_profits(inst_id: str, log, tick_sz: float | None = None):
         # r3.11：保本价加上往返手续费（原来正好是入场价，打回来实际还亏手续费）；按 tick 取整（多往上、空往下，不亏）
         be = entry * (1 + PROFIT_BE_FEE) if long else entry * (1 - PROFIT_BE_FEE)
         be = round_to_tick(be, tick_sz, up=long) if tick_sz else round(be, 10)
+        from brooks_rules import macro_trend_3r_profile_enabled
+        macro_3r = macro_trend_3r_profile_enabled()
         cands = []
-        if done >= 2 and tp1 and not rec.get("locked") \
+        # r6.2（不推保本双止盈）：macro_trend_3r 下 TP1(2R) 平半仓后保留原结构止损，绝不提早推保本被洗出
+        if not macro_3r and done >= 2 and tp1 and not rec.get("locked") \
                 and len([x for x in (rec.get("tp1"), rec.get("tp2"), rec.get("tp3")) if _f(x)]) >= 3:
             cands.append((tp1, "锁利"))           # TP2 也成交了（还剩第三段）：止损移到 TP1
-        if done >= 1 and not rec.get("breakeven"):
+        if not macro_3r and done >= 1 and not rec.get("breakeven"):
             cands.append((be, "保本"))            # r3.2 审查修正：锁利那一档现价不允许时退回保本
         # 新止损必须在有效一侧：做多时在现价下方，做空时在现价上方。价格已回到那一侧时 OKX 会拒单（51278，
         # 如 LINK 2026-11-28 11:50 入场 9.225、现价 9.241 时移止损被拒），这次不动、也不记，下轮价格回来再移。

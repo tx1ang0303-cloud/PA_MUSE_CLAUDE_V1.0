@@ -149,6 +149,7 @@ def test_forced_structure_reaches_subprocess_and_terminal_reconciliation(rsb,mon
         return SimpleNamespace(returncode=1,stdout="",stderr="")
     monkeypatch.setattr(cycle,"run",run)
     monkeypatch.delenv("PA_ENTRY_PROFILE",raising=False)
+    monkeypatch.setenv("PA_STOCKS_ENABLED","true")
     cycle.run_range_rules("crypto",record=False)
     assert not cycle._structure_range_enabled() and "--range-mode" not in calls[-1]
     assert cycle._entry_block_reason(INST) is None

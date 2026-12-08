@@ -20,9 +20,11 @@ from pa_agent.util import trade_metrics as tm
 def test_r60_default_profile_is_macro_trend_3r_when_env_unset(monkeypatch):
     monkeypatch.delenv("PA_ENTRY_PROFILE", raising=False)
     monkeypatch.delenv("PA_CRYPTO_ENABLED", raising=False)
+    monkeypatch.delenv("PA_STOCKS_ENABLED", raising=False)
     assert brooks_rules.macro_trend_3r_profile_enabled()
     assert cycle.crypto_entries_enabled() is True
-    assert cycle.CONFIG_VERSION == "2026-12-08-r6.1.5"
+    assert cycle.stocks_entries_enabled() is False
+    assert cycle.CONFIG_VERSION == "2026-12-09-r6.2"
 
 
 def test_macro_trend_3r_decide_emits_3r_trade_end_to_end(monkeypatch):
@@ -55,10 +57,31 @@ def test_macro_trend_3r_decide_emits_3r_trade_end_to_end(monkeypatch):
     assert plan["entry_profile"] == "macro_trend_3r"
     assert plan["pullback"] is False
     assert plan["stop_stages"] == []
-    assert plan["take_profit_price_2"] is None
+    assert plan["take_profit_price_2"] is not None
     assert plan["take_profit_price_3"] is None
-    assert plan["stop_pct"] >= 0.01
-    assert plan["rr"] == pytest.approx(3.0, abs=0.02)
+    assert 0.01 <= plan["stop_pct"] <= 0.02
+    assert plan["rr"] == pytest.approx(2.0, abs=0.02)
+    risk = abs(plan["entry_price"] - plan["stop_loss_price"])
+    assert abs(plan["take_profit_price_2"] - plan["entry_price"]) / risk == pytest.approx(3.0, abs=0.02)
+
+    # Verify r6.2 wide-stop upper cap (>2.0% rejected)
+    wide_bars = [
+        (100.0, 100.4, 99.9, 100.35),
+        (100.2, 100.3, 97.5, 99.5),
+        (100.5, 100.6, 98.2, 99.8),
+        (101.0, 104.5, 100.8, 102.0),
+    ] + [(98.0 - i * 0.1, 98.5 - i * 0.1, 97.5 - i * 0.1, 98.0 - i * 0.1) for i in range(30)]
+    res_wide = brooks_rules.decide(_frame(wide_bars, ema=99.5, atr=0.8), tick=0.01, stance="均衡",
+                                   htf_4h_ma=htf_4h, htf_1d_ma=htf_1d)
+    assert res_wide["outcome"] == "reject" and "2.0%" in res_wide["reason"]
+
+    # Verify r6.2 max 3 triggers (H4 blocked under macro_trend_3r)
+    from pa_agent.ai.market_features import HLCountState
+    monkeypatch.setattr(mf, "compute_simple_market_features",
+                        lambda fr: _feats(hl_count=HLCountState(3, 0, 2, None, "h3", "none", "K4-K1", 4, None)))
+    res_h4 = brooks_rules.decide(f, tick=0.01, stance="均衡", htf_4h_ma=htf_4h, htf_1d_ma=htf_1d)
+    assert res_h4["outcome"] == "wait" and "已触发 3 次" in res_h4["reason"]
+    monkeypatch.setattr(mf, "compute_simple_market_features", lambda fr: _feats())
 
     # Also verify HTF gate blocks when 4H or 1D does not align
     res_wait = brooks_rules.decide(f, tick=0.01, stance="均衡",
@@ -104,9 +127,9 @@ def test_launcher_blocks_live_without_explicit_flag():
 def test_macro_trend_3r_risk_leverage_and_range_block(monkeypatch):
     monkeypatch.setenv("PA_ENTRY_PROFILE", "macro_trend_3r")
     assert brooks_rules.macro_trend_3r_profile_enabled()
-    assert cycle.risk_usdt_for(0.5) == pytest.approx(5.0)
-    assert cycle.risk_usdt_for(0.25) == pytest.approx(5.0)
-    assert cycle.day_risk_limit() == pytest.approx(15.0)
+    assert cycle.risk_usdt_for(0.5) == pytest.approx(6.25)
+    assert cycle.risk_usdt_for(0.25) == pytest.approx(6.25)
+    assert cycle.day_risk_limit() == pytest.approx(18.75)
     monkeypatch.delenv("PA_DAILY_LOSS_LIMIT_USDT", raising=False)
     assert cycle.breaker_loss_limit() == pytest.approx(30.0)
     monkeypatch.setenv("PA_DAILY_LOSS_LIMIT_USDT", "25")
@@ -136,6 +159,7 @@ def test_dispatch_preserves_protection(monkeypatch, tmp_path, source, shadow, ev
     monkeypatch.setattr(cycle, "SIGNAL_SOURCE", source)
     monkeypatch.setattr(cycle, "RULES_SHADOW", shadow)
     monkeypatch.setenv("PA_CRYPTO_ENABLED", "true")
+    monkeypatch.setenv("PA_STOCKS_ENABLED", "true")
     monkeypatch.setattr(cycle, "ensure_okx_cli", lambda: True)
     monkeypatch.setattr(cycle, "active_modes", lambda: ["stocks", "crypto"])
     held = cycle.POOL_BY_SYMBOL["BTC"]
@@ -177,3 +201,32 @@ def test_dispatch_preserves_protection(monkeypatch, tmp_path, source, shadow, ev
     protection = ["_retire_ineligible_pending", "mark_trigger_fills", "manage_range_orders", "reconcile_algos",
                   "attach_missing_oco", "protect_manual_positions", "breaker"]
     assert events == protection + (["process_rule_triggers", "register_rule_setups", "process_rule_triggers"] if submit else [])
+
+
+def test_r62_no_choke_split_tp_skips_breakeven_after_tp1(monkeypatch, tmp_path):
+    """r6.2 不推保本双止盈回归：macro_trend_3r 下 TP1(2R) 平半仓后，protect_profits 绝不把剩余半仓止损推到保本。"""
+    import importlib.util
+    from pathlib import Path
+    monkeypatch.setenv("PA_ENTRY_PROFILE", "macro_trend_3r")
+    spec = importlib.util.spec_from_file_location("tg_r62_nochoke", Path(cycle.__file__).with_name("trade_guard.py"))
+    tg = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tg)
+    monkeypatch.setattr(tg, "BASE", tmp_path)
+    monkeypatch.setattr(tg, "STATE_FILE", tmp_path / "trade_state.json")
+    inst = "SOL-USDT-SWAP"
+    tg.save_state({"positions": {f"{inst}|long": {
+        "instId": inst, "posSide": "long", "entry": 100.0, "sl": 98.5, "tp1": 103.0, "tp2": 104.5,
+        "tp3": None, "ctime": 10000, "risk0": 1.5,
+    }}})
+    monkeypatch.setattr(tg, "open_positions", lambda i: [{"posSide": "long", "pos": 1.0, "avgPx": 100.0, "cTime": 10000}])
+    monkeypatch.setattr(tg, "position_owner", lambda i, p: "system")
+    monkeypatch.setattr(tg, "_tp_done", lambda i, s, p, r: 1)   # TP1 已成交
+    monkeypatch.setattr(tg, "live_price", lambda i: 103.2)
+    monkeypatch.setattr(tg, "_recent_1m_closes", lambda i, s: [103.2])
+    monkeypatch.setattr(tg, "_closes_since", lambda i, s, tf, n: [103.2])
+    amended = []
+    monkeypatch.setattr(tg, "_okx", lambda *a, **kw: amended.append(a) or (True, ""))
+    tg.protect_profits(inst, lambda m: None, 0.01)
+    assert amended == [], f"macro_trend_3r must NOT move SL to breakeven after TP1, got {amended}"
+    st = tg.load_state()["positions"][f"{inst}|long"]
+    assert st["tp_done"] == 1 and not st.get("breakeven") and st["sl"] == 98.5

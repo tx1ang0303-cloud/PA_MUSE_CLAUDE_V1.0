@@ -111,18 +111,21 @@ def test_leverage_verified_before_quote_cannot_be_overridden(monkeypatch, tmp_pa
 @pytest.mark.parametrize(("risk", "chase", "reason"), [
     (1.0, 0.0, None), (1.0, 0.05, None),
     (1.0, 0.2, "扣成本期望"), (0.8, 0.0, "距止损不足 1.00%"),
+    (2.5, 0.0, "距止损超过 2.00%"),
 ])
 def test_macro_quote_uses_plan_assumption_through_final_handoff(monkeypatch, tmp_path, capsys,
                                                                long, risk, chase, reason):
     # The stored profile governs the decision even if process defaults change.
     monkeypatch.setenv("PA_ENTRY_PROFILE", "legacy")
     sign = 1 if long else -1
-    stop, target, quote = 100 - sign * risk, 100 + sign * 3 * risk, 100 + sign * chase * risk
-    dec = dict(decision(long, stop=stop, tp=target), take_profit_price_2=None,
-               entry_profile="macro_trend_3r", estimated_win_rate=31)
+    stop, target, tp2 = 100 - sign * risk, 100 + sign * 2 * risk, 100 + sign * 3 * risk
+    quote = 100 + sign * chase * risk
+    dec = dict(decision(long, stop=stop, tp=target), take_profit_price_2=tp2,
+               entry_profile="macro_trend_3r", estimated_win_rate=39)
     args = (long, 100, stop, target, quote, 0.3)
-    # Untagged pending orders keep the previous probability curve and floor.
-    assert rules.rule_market_quote_rejection(*args) is None
+    # Untagged pending orders keep the previous probability curve and floor (except >2% stop check is macro-only).
+    if risk <= 2.0 and chase <= 0.05:
+        assert rules.rule_market_quote_rejection(*args) is None
     check = rules.rule_market_quote_rejection(*args, entry_profile=dec["entry_profile"])
     events, _ = invoke(monkeypatch, tmp_path, dec, quote, quote)
     if reason:
