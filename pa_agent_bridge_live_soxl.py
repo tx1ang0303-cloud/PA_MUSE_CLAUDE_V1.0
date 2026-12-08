@@ -135,7 +135,7 @@ def dynamic_leverage(is_long: bool, entry: float, sl: float, confidence, mult=1.
     try:   # r3.8：交易所这个合约的最大杠杆（候选池里有的合约上限低于 50x）
         from brooks_rules import macro_trend_3r_profile_enabled
         if macro_trend_3r_profile_enabled():
-            max_lever = min(int(max_lever or 20), 20)
+            max_lever = min(int(max_lever or 30), 30)
         if max_lever and int(max_lever) >= 1:
             cap, floor = min(cap, int(max_lever)), min(floor, int(max_lever))
     except (TypeError, ValueError):

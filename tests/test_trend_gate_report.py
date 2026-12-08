@@ -17,7 +17,7 @@ def _result(h4, day, probe="trade"):
 def test_counterfactual_report_keeps_missing_context_unknown():
     rows = [_result(True, True), _result(True, False), _result(False, True),
             _result(False, False), _result(None, True), _result(False, True, "reject"),
-            dict(_result(True, True), epoch=1), dict(_result(True, True), inst="LTC-USDT-SWAP")]
+            dict(_result(True, True), epoch=1), dict(_result(True, True), inst="ARB-USDT-SWAP")]
     r = summarize([json.dumps(v) for v in rows] + ["bad"], 10, 110)
     c = r["totals"]
     assert c["evaluations"] == 6

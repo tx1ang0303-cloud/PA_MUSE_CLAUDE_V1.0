@@ -47,10 +47,11 @@ TIER2B_MODE = "shadow"
 MACRO_RISK_PER_TRADE_PCT = 0.0125  # r6.2：不推保本双止盈将回撤压低约1/3后，单笔风险由1.0%提至1.25%（500U下6.25U）
 MACRO_DAY_RISK_PCT = 0.0375        # r6.2：当日新增风险预算 3.75%（= 3 笔 1.25% 满仓风险，500U 下 18.75U）
 MACRO_BREAKER_LOSS_PCT = 0.06      # macro_trend_3r 已实现亏损硬熔断占动态额度比例（500U 对应 30U；可用 PA_DAILY_LOSS_LIMIT_USDT 覆盖）
+MACRO_MAX_LEVER = 30               # r6.2.1：宏观档动态杠杆上限 30x（仍受止损距离、波动乘数与 3 倍强平距离动态约束）
 OWNERSHIP_CTIME_SLOP_MS = 5000     # OKX 实盘持仓 cTime 可晚于首笔成交 fillTime 1ms~数秒，认仓对账允许 5000ms 正向容差
 ALLOW_HEDGE = False
 
-CONFIG_VERSION = "2026-12-09-r6.2"
+CONFIG_VERSION = "2026-12-09-r6.2.1"
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 
 # 兼容旧周期参数。规则实际使用的周期由 MARKET_RULES 决定。
@@ -218,6 +219,31 @@ POOL_CRYPTO = [
     {"symbol": "BNB", "inst": "BNB-USDT-SWAP",
      "long_margin": 100.0, "short_margin": 50.0,
      "ct_val": 0.01, "lot_sz": 1.0, "tick_sz": 0.01},
+    # r6.2.1（用户批准「8 个扩到这 16 个高流动性主流币」）：133 天跨品种盲测 8 币单独 +26.9% / 16 币组合 +34.9%
+    {"symbol": "ADA", "inst": "ADA-USDT-SWAP",
+     "long_margin": 100.0, "short_margin": 50.0,
+     "ct_val": 100.0, "lot_sz": 0.1, "tick_sz": 0.0001},
+    {"symbol": "LTC", "inst": "LTC-USDT-SWAP",
+     "long_margin": 100.0, "short_margin": 50.0,
+     "ct_val": 1.0, "lot_sz": 0.1, "tick_sz": 0.01},
+    {"symbol": "SUI", "inst": "SUI-USDT-SWAP",
+     "long_margin": 100.0, "short_margin": 50.0,
+     "ct_val": 1.0, "lot_sz": 1.0, "tick_sz": 0.0001},
+    {"symbol": "BCH", "inst": "BCH-USDT-SWAP",
+     "long_margin": 100.0, "short_margin": 50.0,
+     "ct_val": 0.1, "lot_sz": 0.1, "tick_sz": 0.01},
+    {"symbol": "DOT", "inst": "DOT-USDT-SWAP",
+     "long_margin": 100.0, "short_margin": 50.0,
+     "ct_val": 1.0, "lot_sz": 1.0, "tick_sz": 0.0001},
+    {"symbol": "AAVE", "inst": "AAVE-USDT-SWAP",
+     "long_margin": 100.0, "short_margin": 50.0,
+     "ct_val": 0.1, "lot_sz": 0.1, "tick_sz": 0.01},
+    {"symbol": "UNI", "inst": "UNI-USDT-SWAP",
+     "long_margin": 100.0, "short_margin": 50.0,
+     "ct_val": 1.0, "lot_sz": 1.0, "tick_sz": 0.001},
+    {"symbol": "NEAR", "inst": "NEAR-USDT-SWAP",
+     "long_margin": 100.0, "short_margin": 50.0,
+     "ct_val": 10.0, "lot_sz": 0.1, "tick_sz": 0.001},
 ]
 POOL = POOL_STOCKS + POOL_CRYPTO
 POOL_BY_SYMBOL = {s["symbol"]: s for s in POOL}
@@ -232,8 +258,8 @@ EXTRA_STOCKS = ["AAPL", "MSFT", "AMZN", "GOOGL", "META", "AMD", "AVGO", "NFLX", 
                 "BABA", "UBER", "SHOP", "APP", "RDDT", "IONQ", "RKLB", "OKLO", "GME",
                 # r3.13 候选池扩大（用户“更大候选池”，稳妥档：再补一批流动性好的大盘）
                 "CRM", "ADBE", "QCOM", "TXN", "CSCO", "PYPL", "DIS", "BA", "PDD", "MRVL"]
-EXTRA_CRYPTO = ["ADA", "LTC", "TRX", "SUI", "TON", "DOT", "BCH", "HYPE", "APT", "NEAR", "ARB", "OP",
-                "UNI", "AAVE", "ENA", "ETC", "FIL", "WLD", "ONDO", "TRUMP", "WIF", "INJ", "TIA", "SEI",
+EXTRA_CRYPTO = ["TRX", "TON", "HYPE", "APT", "ARB", "OP",
+                "ENA", "ETC", "FIL", "WLD", "ONDO", "TRUMP", "WIF", "INJ", "TIA", "SEI",
                 "LDO", "CRV", "TAO", "ICP", "ATOM", "HBAR", "XLM", "ZEC", "PENGU", "FARTCOIN", "VIRTUAL", "PUMP",
                 # r3.13
                 "POL", "SHIB", "PEPE", "BONK", "JUP", "PYTH", "RENDER", "FET", "MKR", "STX"]
@@ -1055,7 +1081,7 @@ def risk_margin(dec, is_long, factor, lev_mult=1.0, max_lever=None):
     if (stop >= entry) if is_long else (stop <= entry):
         return None
     if brooks_rules.macro_trend_3r_profile_enabled():
-        max_lever = min(int(max_lever or 20), 20)   # macro_trend_3r：单仓最高 20 倍杠杆封顶（与用户手动单上限一致）
+        max_lever = min(int(max_lever or MACRO_MAX_LEVER), MACRO_MAX_LEVER)   # r6.2.1：单仓动态杠杆最高 30 倍封顶（仍受强平距离与波动动态约束）
     lev = int(dynamic_leverage(is_long, entry, stop, dec.get("trade_confidence"), mult=lev_mult, max_lever=max_lever))
     risk = risk_usdt_for(f)
     m = risk_sized_margin(is_long, entry, entry, stop, lev, risk, MAX_TRADE_MARGIN, cost_loss_of(dec))
@@ -1278,8 +1304,8 @@ def guards_and_execute(sym, dec, dec_path, long_margin, short_margin, tier,
            "--execute", "--confirm-live"]
     eff_max_lever = sym.get("max_lever")
     if brooks_rules.macro_trend_3r_profile_enabled():
-        eff_max_lever = min(int(eff_max_lever or 20), 20)
-    if eff_max_lever:   # r3.8：交易所这个合约的最大杠杆（或 macro_trend_3r 的 20x 封顶）
+        eff_max_lever = min(int(eff_max_lever or MACRO_MAX_LEVER), MACRO_MAX_LEVER)
+    if eff_max_lever:   # r3.8：交易所这个合约的最大杠杆（或 macro_trend_3r 的 30x 动态上限）
         cmd += ["--max-lever", str(int(eff_max_lever))]
     if rm:   # r3.7 审查修正：张数由桥接按它自己的价格和杠杆算
         cmd += ["--risk-usdt", str(round(risk_send, 6)), "--max-margin", str(max_margin),

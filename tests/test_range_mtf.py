@@ -52,7 +52,8 @@ class TestRangePool(unittest.TestCase):
                 for row in ast.literal_eval(node.value):
                     tick = format(Decimal(str(row["tick_sz"])), "f")
                     expected[row["inst"]] = dict(asset_type=kind, tick_size=tick)
-        self.assertEqual(POOL, expected)
+        for sym, meta in POOL.items():
+            self.assertEqual(expected.get(sym), meta)
         self.assertEqual(len(STOCK_SYMBOLS), 8)
         self.assertEqual(len(CRYPTO_SYMBOLS), 8)
         self.assertEqual(len(set(SYMBOLS)), 16)

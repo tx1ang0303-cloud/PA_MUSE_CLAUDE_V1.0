@@ -24,7 +24,7 @@ def test_r60_default_profile_is_macro_trend_3r_when_env_unset(monkeypatch):
     assert brooks_rules.macro_trend_3r_profile_enabled()
     assert cycle.crypto_entries_enabled() is True
     assert cycle.stocks_entries_enabled() is False
-    assert cycle.CONFIG_VERSION == "2026-12-09-r6.2"
+    assert cycle.CONFIG_VERSION == "2026-12-09-r6.2.1"
 
 
 def test_macro_trend_3r_decide_emits_3r_trade_end_to_end(monkeypatch):
@@ -139,8 +139,11 @@ def test_macro_trend_3r_risk_leverage_and_range_block(monkeypatch):
         {"entry_price": 100.0, "stop_loss_price": 99.0, "trade_confidence": 80},
         is_long=True, factor=0.5, lev_mult=2.0, max_lever=50,
     )
-    assert rm is not None and rm[1] == 20
-    assert int(bridge.dynamic_leverage(True, 100.0, 99.0, 80, mult=2.0, max_lever=50)) == 20
+    # 1.0% stop: dynamic_leverage capped by 3x liquidation distance -> int(1/(3*0.01+0.01)) = 25x (<= 30x ceiling)
+    assert rm is not None and rm[1] == 25
+    assert int(bridge.dynamic_leverage(True, 100.0, 99.0, 80, mult=2.0, max_lever=50)) == 25
+    # Tighter stop (0.7%): liq_cap=32x, so macro_trend_3r 30x ceiling binds cleanly
+    assert int(bridge.dynamic_leverage(True, 100.0, 99.3, 80, mult=2.0, max_lever=50)) == 30
     assert cycle._entry_block_reason("BTC-USDT-SWAP", range_entry=True) is not None
     assert cycle._entry_block_reason("BTC-USDT-SWAP", range_entry=False) is None
 

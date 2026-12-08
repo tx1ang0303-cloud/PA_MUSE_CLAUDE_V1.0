@@ -54,13 +54,13 @@ def test_same_core_decisions_fewer_reads_and_no_cross_round_cache(feed):
     core = [f"{s['symbol']}:{s['tick_sz']}" for s in cycle._CORE_CRYPTO]
     old_pool = core + [f"{sym}:0.001" for sym in cycle.EXTRA_CRYPTO[:15]]
     reference = [runner.run(old_pool, **route)[:len(core)] for route in ROUTES]
-    assert len(feed.calls) == 161  # 23 × (3 + 4) complete snapshots, prior to this change
+    assert len(feed.calls) == len(old_pool) * 7  # (3 + 4) complete snapshots per symbol, prior to this change
     assert all(row["outcome"] != "error" for route in reference for row in route)
     for _ in range(2):
         feed.calls.clear()
         paired = runner.run_pair(core, *ROUTES)
         assert decisions(reference) == decisions(paired)
-        assert len(feed.calls) == 32
+        assert len(feed.calls) == len(core) * 4
         assert {(s, tf) for s, tf, _ in feed.calls} == {
             (s.split(":")[0], tf) for s in core for tf in ("4h", "1h", "15m", "1d")}
 
@@ -145,7 +145,7 @@ def test_bounded_parallel_public_reads_preserve_order_and_count(feed, monkeypatc
 
 
 def test_scheduler_prescreens_only_active_but_keeps_inactive_in_protection_pool(feed, monkeypatch, tmp_path):
-    extra = dict(cycle._CORE_CRYPTO[0], symbol="ADA", inst="ADA-USDT-SWAP", active=False)
+    extra = dict(cycle._CORE_CRYPTO[0], symbol="ARB", inst="ARB-USDT-SWAP", active=False)
     pool = list(cycle._CORE_CRYPTO) + [extra]
     monkeypatch.setattr(cycle, "POOL_CRYPTO", pool)
     monkeypatch.setattr(cycle, "POOL", cycle.POOL_STOCKS + pool)
@@ -167,7 +167,7 @@ def test_scheduler_prescreens_only_active_but_keeps_inactive_in_protection_pool(
     monkeypatch.setattr(cycle, "run", invoke)
     got = cycle.run_rules_shadow([], ["crypto"])
     assert attempted == cycle._CORE_CRYPTO
-    assert cycle.POOL_BY_SYMBOL["ADA"] is extra and extra in cycle.POOL and extra in cycle.POOL_CRYPTO
+    assert cycle.POOL_BY_SYMBOL["ARB"] is extra and extra in cycle.POOL and extra in cycle.POOL_CRYPTO
     assert len(processes) == 1
     assert len(feed.calls) == 8
     assert [(r["system"], r["symbol"], r["timeframe"], r["early_timeframe"]) for r in got] == [
