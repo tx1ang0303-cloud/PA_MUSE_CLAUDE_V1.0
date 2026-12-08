@@ -44,14 +44,14 @@ TIER2_MARGIN_FACTOR = 0.5
 TIER2B_SYNTH_CONFIDENCE = 50
 TIER2B_MAX_DIST = 0.005
 TIER2B_MODE = "shadow"
-MACRO_RISK_PER_TRADE_PCT = 0.0125  # r6.2：不推保本双止盈将回撤压低约1/3后，单笔风险由1.0%提至1.25%（500U下6.25U）
-MACRO_DAY_RISK_PCT = 0.0375        # r6.2：当日新增风险预算 3.75%（= 3 笔 1.25% 满仓风险，500U 下 18.75U）
+MACRO_RISK_PER_TRADE_PCT = 0.01    # r6.2.2：28 币高频轮动下每单 1.00% 稳健风险（500U 下 5.0U，配 5 仓上限控回撤）
+MACRO_DAY_RISK_PCT = 0.05          # r6.2.2：当日新增风险预算 5.0%（= 5 笔 1.0% 风险，匹配 28 币 ~2.17 笔/天节奏）
 MACRO_BREAKER_LOSS_PCT = 0.06      # macro_trend_3r 已实现亏损硬熔断占动态额度比例（500U 对应 30U；可用 PA_DAILY_LOSS_LIMIT_USDT 覆盖）
-MACRO_MAX_LEVER = 30               # r6.2.1：宏观档动态杠杆上限 30x（仍受止损距离、波动乘数与 3 倍强平距离动态约束）
+MACRO_MAX_LEVER = 50               # r6.2.2：宏观档动态杠杆上限 50x（仍受止损距离、波动乘数、合约上限与 3 倍强平距离动态约束）
 OWNERSHIP_CTIME_SLOP_MS = 5000     # OKX 实盘持仓 cTime 可晚于首笔成交 fillTime 1ms~数秒，认仓对账允许 5000ms 正向容差
 ALLOW_HEDGE = False
 
-CONFIG_VERSION = "2026-12-09-r6.2.1"
+CONFIG_VERSION = "2026-12-09-r6.2.2"
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 
 # 兼容旧周期参数。规则实际使用的周期由 MARKET_RULES 决定。
@@ -244,6 +244,43 @@ POOL_CRYPTO = [
     {"symbol": "NEAR", "inst": "NEAR-USDT-SWAP",
      "long_margin": 100.0, "short_margin": 50.0,
      "ct_val": 10.0, "lot_sz": 0.1, "tick_sz": 0.001},
+    # r6.2.2（用户批准「按你建议来，5仓」）：139.6 天盲测 12 新币单独 +24.9% / 28 币组合 ~2.17 笔/天 +38.9%
+    {"symbol": "HYPE", "inst": "HYPE-USDT-SWAP",
+     "long_margin": 100.0, "short_margin": 50.0,
+     "ct_val": 0.1, "lot_sz": 1.0, "tick_sz": 0.001},
+    {"symbol": "APT", "inst": "APT-USDT-SWAP",
+     "long_margin": 100.0, "short_margin": 50.0,
+     "ct_val": 1.0, "lot_sz": 1.0, "tick_sz": 0.0001},
+    {"symbol": "ARB", "inst": "ARB-USDT-SWAP",
+     "long_margin": 100.0, "short_margin": 50.0,
+     "ct_val": 10.0, "lot_sz": 0.1, "tick_sz": 0.00001},
+    {"symbol": "OP", "inst": "OP-USDT-SWAP",
+     "long_margin": 100.0, "short_margin": 50.0,
+     "ct_val": 10.0, "lot_sz": 0.1, "tick_sz": 0.00001},
+    {"symbol": "ENA", "inst": "ENA-USDT-SWAP",
+     "long_margin": 100.0, "short_margin": 50.0,
+     "ct_val": 10.0, "lot_sz": 0.1, "tick_sz": 0.00001},
+    {"symbol": "INJ", "inst": "INJ-USDT-SWAP",
+     "long_margin": 100.0, "short_margin": 50.0,
+     "ct_val": 0.1, "lot_sz": 1.0, "tick_sz": 0.001},
+    {"symbol": "TIA", "inst": "TIA-USDT-SWAP",
+     "long_margin": 100.0, "short_margin": 50.0,
+     "ct_val": 1.0, "lot_sz": 1.0, "tick_sz": 0.0001},
+    {"symbol": "SEI", "inst": "SEI-USDT-SWAP",
+     "long_margin": 100.0, "short_margin": 50.0,
+     "ct_val": 10.0, "lot_sz": 0.1, "tick_sz": 0.00001},
+    {"symbol": "TAO", "inst": "TAO-USDT-SWAP",
+     "long_margin": 100.0, "short_margin": 50.0,
+     "ct_val": 0.01, "lot_sz": 1.0, "tick_sz": 0.01},
+    {"symbol": "ATOM", "inst": "ATOM-USDT-SWAP",
+     "long_margin": 100.0, "short_margin": 50.0,
+     "ct_val": 1.0, "lot_sz": 1.0, "tick_sz": 0.001},
+    {"symbol": "HBAR", "inst": "HBAR-USDT-SWAP",
+     "long_margin": 100.0, "short_margin": 50.0,
+     "ct_val": 100.0, "lot_sz": 0.1, "tick_sz": 0.00001},
+    {"symbol": "XLM", "inst": "XLM-USDT-SWAP",
+     "long_margin": 100.0, "short_margin": 50.0,
+     "ct_val": 100.0, "lot_sz": 0.1, "tick_sz": 0.00001},
 ]
 POOL = POOL_STOCKS + POOL_CRYPTO
 POOL_BY_SYMBOL = {s["symbol"]: s for s in POOL}
@@ -258,9 +295,9 @@ EXTRA_STOCKS = ["AAPL", "MSFT", "AMZN", "GOOGL", "META", "AMD", "AVGO", "NFLX", 
                 "BABA", "UBER", "SHOP", "APP", "RDDT", "IONQ", "RKLB", "OKLO", "GME",
                 # r3.13 候选池扩大（用户“更大候选池”，稳妥档：再补一批流动性好的大盘）
                 "CRM", "ADBE", "QCOM", "TXN", "CSCO", "PYPL", "DIS", "BA", "PDD", "MRVL"]
-EXTRA_CRYPTO = ["TRX", "TON", "HYPE", "APT", "ARB", "OP",
-                "ENA", "ETC", "FIL", "WLD", "ONDO", "TRUMP", "WIF", "INJ", "TIA", "SEI",
-                "LDO", "CRV", "TAO", "ICP", "ATOM", "HBAR", "XLM", "ZEC", "PENGU", "FARTCOIN", "VIRTUAL", "PUMP",
+EXTRA_CRYPTO = ["TRX", "TON",
+                "ETC", "FIL", "WLD", "ONDO", "TRUMP", "WIF",
+                "LDO", "CRV", "ICP", "ZEC", "PENGU", "FARTCOIN", "VIRTUAL", "PUMP",
                 # r3.13
                 "POL", "SHIB", "PEPE", "BONK", "JUP", "PYTH", "RENDER", "FET", "MKR", "STX"]
 POOL_MAX_PER_MARKET = 8  # r4.0：动态筛选关闭，固定 8+8 核心池，每市场可开新仓的标的上限就是 8（r3.8 定 16；r3.13 → 24 的扩池已废止）

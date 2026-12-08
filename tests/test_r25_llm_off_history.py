@@ -67,7 +67,7 @@ class FakeOKX:
 
 def test_pool_insts_from_repo():
     insts = eh.pool_insts(ROOT)
-    assert len(insts) == 24 and insts[0] == "SOXL-USDT-SWAP" and "BTC-USDT-SWAP" in insts and "AAVE-USDT-SWAP" in insts
+    assert len(insts) == 36 and insts[0] == "SOXL-USDT-SWAP" and "BTC-USDT-SWAP" in insts and "HYPE-USDT-SWAP" in insts
 
 
 def test_fetch_history_paginates_back_to_window():

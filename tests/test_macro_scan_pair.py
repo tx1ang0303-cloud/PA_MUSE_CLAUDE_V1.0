@@ -145,7 +145,7 @@ def test_bounded_parallel_public_reads_preserve_order_and_count(feed, monkeypatc
 
 
 def test_scheduler_prescreens_only_active_but_keeps_inactive_in_protection_pool(feed, monkeypatch, tmp_path):
-    extra = dict(cycle._CORE_CRYPTO[0], symbol="ARB", inst="ARB-USDT-SWAP", active=False)
+    extra = dict(cycle._CORE_CRYPTO[0], symbol="TRX", inst="TRX-USDT-SWAP", active=False)
     pool = list(cycle._CORE_CRYPTO) + [extra]
     monkeypatch.setattr(cycle, "POOL_CRYPTO", pool)
     monkeypatch.setattr(cycle, "POOL", cycle.POOL_STOCKS + pool)
@@ -167,7 +167,7 @@ def test_scheduler_prescreens_only_active_but_keeps_inactive_in_protection_pool(
     monkeypatch.setattr(cycle, "run", invoke)
     got = cycle.run_rules_shadow([], ["crypto"])
     assert attempted == cycle._CORE_CRYPTO
-    assert cycle.POOL_BY_SYMBOL["ARB"] is extra and extra in cycle.POOL and extra in cycle.POOL_CRYPTO
+    assert cycle.POOL_BY_SYMBOL["TRX"] is extra and extra in cycle.POOL and extra in cycle.POOL_CRYPTO
     assert len(processes) == 1
     assert len(feed.calls) == 8
     assert [(r["system"], r["symbol"], r["timeframe"], r["early_timeframe"]) for r in got] == [

@@ -57,7 +57,9 @@ LOCKED_BRIDGE = {"FULL_LEVERAGE_MIN_CONFIDENCE": 101,
 LOCKED_STOCKS = ["SOXL", "TQQQ", "NVDA", "TSLA", "PLTR", "MSTR", "COIN", "QQQ"]
 LOCKED_CRYPTO_FIXED = ("BTC", "ETH", "SOL")   # 防护的基础集合（r2.4 起分析按波动从币池轮换）
 LOCKED_CRYPTO_POOL = ["ETH", "LINK", "BTC", "SOL", "XRP", "AVAX", "DOGE", "BNB",
-                      "ADA", "LTC", "SUI", "BCH", "DOT", "AAVE", "UNI", "NEAR"]
+                      "ADA", "LTC", "SUI", "BCH", "DOT", "AAVE", "UNI", "NEAR",
+                      "HYPE", "APT", "ARB", "OP", "ENA", "INJ", "TIA", "SEI",
+                      "TAO", "ATOM", "HBAR", "XLM"]
 # r2.4（用户 2026-11-29 批准「1和2都修改」）：止盈限价挂单、币按波动轮换
 LOCKED_R24 = {"CRYPTO_ROTATE": True, "CRYPTO_SLOTS": 5,   # r3.8：3 → 5
               # r2.6（用户 2026-11-29 定“不做影子模式，直接上线”）：信号来源规则引擎，半仓起步。

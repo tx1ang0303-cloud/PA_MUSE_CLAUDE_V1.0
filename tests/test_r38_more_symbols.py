@@ -99,11 +99,11 @@ def test_refresh_is_disabled_in_r40(monkeypatch, tmp_path):
 def test_apply_universe_freezes_active_to_core_only(monkeypatch):
     # r4.0：缓存里的 active 名单只取核心池；之前筛进来的非核心标的留在池子里 active=False，只防护、不开新仓
     inst, ticks = _rows()
-    inst.append(_inst("ARB", "1", ct=10, lot=0.1, tick=0.0001))
-    ticks.append(_tick("ARB", 0.9, 5e8))
-    extras = {**EXTRAS, "crypto": ["ARB", "TON", "PEPE", "LOWLEV", "BABY", "GONE", "BIGMIN"]}
+    inst.append(_inst("TRX", "1", ct=1000, lot=0.1, tick=0.00001))
+    ticks.append(_tick("TRX", 0.25, 5e8))
+    extras = {**EXTRAS, "crypto": ["TRX", "TON", "PEPE", "LOWLEV", "BABY", "GONE", "BIGMIN"]}
     cache, _ = universe.build(inst, ticks, CORE, extras, PARAMS, NOW)
-    assert "ARB" in cache["active"]["crypto"]  # 缓存里候选还是 active
+    assert "TRX" in cache["active"]["crypto"]  # 缓存里候选还是 active
     for name in ("POOL_STOCKS", "POOL_CRYPTO", "POOL"):
         monkeypatch.setattr(cycle, name, list(getattr(cycle, name)))
     monkeypatch.setattr(cycle, "POOL_BY_SYMBOL", dict(cycle.POOL_BY_SYMBOL))
@@ -111,7 +111,7 @@ def test_apply_universe_freezes_active_to_core_only(monkeypatch):
     by = {s["symbol"]: s for s in cycle.POOL}
     assert {s["symbol"] for s in cycle._active(cycle.POOL_CRYPTO)} <= {s["symbol"] for s in cycle._CORE_CRYPTO}
     assert {s["symbol"] for s in cycle._active(cycle.POOL_STOCKS)} <= {s["symbol"] for s in cycle._CORE_STOCKS}
-    assert by["ARB"]["active"] is False and by["ARB"]["extra"]  # 只防护、不开新仓
+    assert by["TRX"]["active"] is False and by["TRX"]["extra"]  # 只防护、不开新仓
     assert by["BTC"]["active"] is True
 
 
@@ -217,7 +217,7 @@ def test_all_positions_is_one_account_query(monkeypatch):
 def test_fallback_guard_set_is_bounded(monkeypatch, tmp_path):
     import json as _json
     extra = [{"symbol": x, "inst": f"{x}-USDT-SWAP", "long_margin": 100.0, "short_margin": 50.0, "ct_val": 1.0,
-              "lot_sz": 0.1, "tick_sz": 0.001, "extra": True, "active": False} for x in ("ARB", "TON")]
+              "lot_sz": 0.1, "tick_sz": 0.001, "extra": True, "active": False} for x in ("TRX", "TON")]
     crypto = [dict(s) for s in cycle.POOL_CRYPTO] + extra
     monkeypatch.setattr(cycle, "POOL_CRYPTO", crypto)
     monkeypatch.setattr(cycle, "POOL", list(cycle.POOL_STOCKS) + crypto)
@@ -227,7 +227,7 @@ def test_fallback_guard_set_is_bounded(monkeypatch, tmp_path):
     monkeypatch.setattr(cycle, "_load_pending", lambda: {})
     monkeypatch.setattr(cycle, "_load_range", lambda: {})
     g = cycle._fallback_guard_insts()
-    assert "TON-USDT-SWAP" in g and "ARB-USDT-SWAP" not in g and "BTC-USDT-SWAP" in g   # 被挑掉但有系统仓的照样管
+    assert "TON-USDT-SWAP" in g and "TRX-USDT-SWAP" not in g and "BTC-USDT-SWAP" in g   # 被挑掉但有系统仓的照样管
 
 
 def test_too_close_has_a_float_tolerance():
