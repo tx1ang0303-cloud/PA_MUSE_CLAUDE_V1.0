@@ -19,8 +19,10 @@ from pa_agent.util import trade_metrics as tm
 
 def test_r60_default_profile_is_macro_trend_3r_when_env_unset(monkeypatch):
     monkeypatch.delenv("PA_ENTRY_PROFILE", raising=False)
+    monkeypatch.delenv("PA_CRYPTO_ENABLED", raising=False)
     assert brooks_rules.macro_trend_3r_profile_enabled()
-    assert cycle.CONFIG_VERSION == "2026-12-06-r6.1"
+    assert cycle.crypto_entries_enabled() is True
+    assert cycle.CONFIG_VERSION == "2026-12-08-r6.1.5"
 
 
 def test_macro_trend_3r_decide_emits_3r_trade_end_to_end(monkeypatch):
@@ -105,6 +107,11 @@ def test_macro_trend_3r_risk_leverage_and_range_block(monkeypatch):
     assert cycle.risk_usdt_for(0.5) == pytest.approx(5.0)
     assert cycle.risk_usdt_for(0.25) == pytest.approx(5.0)
     assert cycle.day_risk_limit() == pytest.approx(15.0)
+    monkeypatch.delenv("PA_DAILY_LOSS_LIMIT_USDT", raising=False)
+    assert cycle.breaker_loss_limit() == pytest.approx(30.0)
+    monkeypatch.setenv("PA_DAILY_LOSS_LIMIT_USDT", "25")
+    assert cycle.breaker_loss_limit() == pytest.approx(25.0)
+    monkeypatch.delenv("PA_DAILY_LOSS_LIMIT_USDT", raising=False)
     rm = cycle.risk_margin(
         {"entry_price": 100.0, "stop_loss_price": 99.0, "trade_confidence": 80},
         is_long=True, factor=0.5, lev_mult=2.0, max_lever=50,

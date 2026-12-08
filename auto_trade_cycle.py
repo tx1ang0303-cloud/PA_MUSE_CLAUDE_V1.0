@@ -44,9 +44,11 @@ TIER2_MARGIN_FACTOR = 0.5
 TIER2B_SYNTH_CONFIDENCE = 50
 TIER2B_MAX_DIST = 0.005
 TIER2B_MODE = "shadow"
+MACRO_BREAKER_LOSS_PCT = 0.06   # macro_trend_3r 已实现亏损硬熔断占动态额度比例（500U 对应 30U；可用 PA_DAILY_LOSS_LIMIT_USDT 覆盖）
+OWNERSHIP_CTIME_SLOP_MS = 5000  # OKX 实盘持仓 cTime 可晚于首笔成交 fillTime 1ms~数秒，认仓对账允许 5000ms 正向容差
 ALLOW_HEDGE = False
 
-CONFIG_VERSION = "2026-12-06-r6.1"
+CONFIG_VERSION = "2026-12-08-r6.1.5"
 TRADE_JOURNAL = BASE / "trade_journal.jsonl"  # 每次调用桥接下单的执行意图记录（一行一条 JSON）
 
 # 兼容旧周期参数。规则实际使用的周期由 MARKET_RULES 决定。
@@ -271,8 +273,8 @@ def _active(pool):
 
 
 def crypto_entries_enabled():
-    """币种入场默认暂停。只有明确开启才登记新单，持仓保护独立运行。"""
-    return os.environ.get("PA_CRYPTO_ENABLED", "").strip().lower() in ("true", "1", "yes", "on")
+    """币种入场默认开启（8 核心币 4H+1H 宏观 3R 主引擎）；显式设 false/0/no/off 时暂停新单，持仓保护独立运行。"""
+    return os.environ.get("PA_CRYPTO_ENABLED", "true").strip().lower() in ("true", "1", "yes", "on")
 
 
 _SOXL_INST = "SOXL-USDT-SWAP"
@@ -937,6 +939,22 @@ def day_risk_limit():
     return _DYN_DAY_RISK
 
 
+def breaker_loss_limit():
+    """当日系统单已实现亏损硬熔断线（USDT）。支持 PA_DAILY_LOSS_LIMIT_USDT 显式覆盖；
+    macro_trend_3r 默认按动态总额度 6%（500U 下 30 USDT），其他策略沿用 _DYN_DAY_RISK。"""
+    raw = os.environ.get("PA_DAILY_LOSS_LIMIT_USDT", "").strip()
+    if raw:
+        try:
+            val = float(raw)
+            if math.isfinite(val) and val > 0:
+                return round(val, 2)
+        except ValueError:
+            pass
+    if brooks_rules.macro_trend_3r_profile_enabled():
+        return round(total_margin() * MACRO_BREAKER_LOSS_PCT, 2)
+    return _DYN_DAY_RISK
+
+
 def _bj_date_str(now=None):
     """北京时间（固定 +8，中国无夏令时）的日期 YYYY-MM-DD；和 trade_guard.daily_realized_pnl 的「今天」口径一致。"""
     cst = timezone(timedelta(hours=8))
@@ -987,7 +1005,7 @@ def refresh_quota(inst_ids, now=None):
         day_risk = MAX_DAY_RISK_USDT + (quota - MAX_TOTAL_MARGIN) * QUOTA_EXCESS_RISK_RATIO
     _DYN_DAY_RISK = round(day_risk, 2)
     try:
-        trade_guard.DAILY_LOSS_LIMIT = _DYN_DAY_RISK   # 熔断线按动态额度比例走（亏损天更严、盈利天更松）
+        trade_guard.DAILY_LOSS_LIMIT = breaker_loss_limit()   # 熔断线按策略档位与动态额度比例同步
     except Exception:
         pass
     try:   # 账本：即使今天查不到数，也更新好日期 / 往日累计，避免下轮重复归集
@@ -1900,7 +1918,7 @@ def _claim_trigger_fill(inst, st, q, fill_sz, opened, last_fill, entry_order_ids
     size = _num(q.get("pos"))
     if not ctime or not size or size <= 0:
         return False
-    if ctime > last_fill:
+    if ctime > last_fill + OWNERSHIP_CTIME_SLOP_MS:
         return False  # 成交后另开的仓，不认领它
     prior = st.get("trigger_claim") or {}
     attributable = fill_sz
@@ -1917,16 +1935,17 @@ def _claim_trigger_fill(inst, st, q, fill_sz, opened, last_fill, entry_order_ids
 
 
 def _trigger_filled_at(inst, side, filled_orders, when):
-    """持仓创建时刻必须对应这张子单的实际成交。多次成交时按 ordId 查成交明细。"""
-    if when in filled_orders.values():
+    """持仓创建时刻必须对应这张子单的实际成交（允许持仓 cTime 晚于成交时刻 0..5000ms）。多次成交时按 ordId 查成交明细。"""
+    if any(0 <= when - ft <= OWNERSHIP_CTIME_SLOP_MS for ft in filled_orders.values()):
         return True
     for oid, latest in filled_orders.items():
-        if when > latest:
+        if when > latest + OWNERSHIP_CTIME_SLOP_MS:
             continue
         rows = _manual_rows(okx_json("swap", "fills", "--instId", inst, "--ordId", oid))
         if any(isinstance(f, dict) and str(f.get("ordId")) == oid and f.get("instId") == inst
                and f.get("posSide") == side and f.get("side") == ("buy" if side == "long" else "sell")
-               and (_num(f.get("fillSz")) or 0) > 0 and (_num(f.get("fillTime")) or _num(f.get("ts"))) == when
+               and (_num(f.get("fillSz")) or 0) > 0
+               and 0 <= when - ((_num(f.get("fillTime")) or _num(f.get("ts"))) or -1e18) <= OWNERSHIP_CTIME_SLOP_MS
                for f in rows or []):
             return True
     return False
@@ -1937,7 +1956,7 @@ def _trigger_position_closed(inst, side, opened, last_fill, qty, filled_orders):
     rows = _manual_rows(okx_json("account", "positions-history", "--instType", "SWAP",
                                         "--instId", inst, "--limit", "100"))
     return any(isinstance(q, dict) and q.get("instId") == inst and q.get("posSide") == side
-               and opened <= (_num(q.get("cTime")) or 0) <= last_fill
+               and opened <= (_num(q.get("cTime")) or 0) <= last_fill + OWNERSHIP_CTIME_SLOP_MS
                and (_num(q.get("uTime")) or 0) >= last_fill
                and (_num(q.get("closeTotalPos")) or 0) + 1e-9 >= qty
                and _trigger_filled_at(inst, side, filled_orders, _num(q.get("cTime"))) for q in rows or [])
@@ -2035,8 +2054,9 @@ def _trigger_is_resolved(inst, st):
             return wait("position_lookup_unavailable")
         q = next((p for p in pos if p.get("posSide") == st["side"] and p.get("pos", 0) > 0), None)
         ctime = _num((q or {}).get("cTime"))
-        if q and (ctime or 0) <= latest:
-            owner = _entry_fills_owner(inst, st["side"], filled_orders, q, trace=st)
+        owner = _entry_fills_owner(inst, st["side"], filled_orders, q, trace=st) if (
+            q and (ctime or 0) <= latest + OWNERSHIP_CTIME_SLOP_MS) else "closed"
+        if owner != "closed":
             if owner == "mixed":
                 if not _mark_mixed(inst, st["side"], ctime):
                     return wait("position_handoff_failed")
@@ -2296,7 +2316,7 @@ def _entry_fills_owner(inst, side, expected, position, *, trace=None):
     open_side = "buy" if side == "long" else "sell"
     own = {oid: [] for oid in expected}
     exact_fill_times = True
-    closes, timestamps, seen = [], [], set()
+    close_events, foreign_opens, timestamps, seen = [], [], [], set()
     for row in rows:
         if not isinstance(row, dict) or row.get("instId") != inst:
             return "unknown"
@@ -2312,8 +2332,7 @@ def _entry_fills_owner(inst, side, expected, position, *, trace=None):
             return "unknown"
         seen.add(trade)
         if row["side"] != open_side:
-            if when >= ctime:
-                closes.append(qty)
+            close_events.append((when, qty))
             continue
         if order in expected:
             if not expected[order][1] <= when <= expected[order][2]:
@@ -2321,20 +2340,30 @@ def _entry_fills_owner(inst, side, expected, position, *, trace=None):
             own[order].append((when, qty))
             if not _num(row.get("fillTime")):
                 exact_fill_times = False
-        elif when >= ctime:
-            mixed = True
-    if len(rows) >= 100 and min(timestamps) >= ctime:
-        return "unknown"  # the first page could omit a manual fill in the same millisecond
+        else:
+            foreign_opens.append(when)
     for oid, fills in own.items():
         qty, _, last = expected[oid]
         if (not fills or max(t for t, _ in fills) != last
                 or not math.isclose(math.fsum(n for _, n in fills), qty, rel_tol=1e-13, abs_tol=1e-12)):
             return "unknown"
+    first_own = min(t for fills in own.values() for t, _ in fills)
+    life_start = min(ctime, first_own)
+    if len(rows) >= 100 and min(timestamps) >= life_start:
+        return "unknown"  # the first page could omit a manual fill in the same millisecond
     if trace and exact_fill_times:
-        entry_trace.event(trace, "first_fill_verified", first_fill_ms=min(t for fs in own.values() for t, _ in fs))
+        entry_trace.event(trace, "first_fill_verified", first_fill_ms=first_own)
+    # 若在现仓 cTime 之前，系统这批成交就已经全数平仓，则现仓是平仓后另开的新仓（非本次系统仓或混合仓）
+    if ctime > first_own:
+        closed_before_pos = math.fsum(q for w, q in close_events if first_own <= w < ctime)
+        if closed_before_pos + 1e-12 >= acc:
+            return "closed"
+    if any(w >= life_start for w in foreign_opens):
+        mixed = True
     if mixed:
         return "mixed"
-    if (min(t for fills in own.values() for t, _ in fills) != ctime
+    closes = [q for w, q in close_events if w >= life_start]
+    if (not (0 <= ctime - first_own <= OWNERSHIP_CTIME_SLOP_MS)
             or not math.isclose(acc - math.fsum(closes), size, rel_tol=1e-13, abs_tol=1e-12)):
         return "unknown"
     return "system"
@@ -2386,10 +2415,12 @@ def _reconcile_rule_market(inst, st):
         same = [q for q in current if q.get("posSide") == side]
         if len(same) > 1:
             return False
-        if not same or (_num(same[0].get("cTime")) or 0) > last:
+        if not same or (_num(same[0].get("cTime")) or 0) > last + OWNERSHIP_CTIME_SLOP_MS:
             return terminal and _trigger_position_closed(inst, side, opened, last, qty, {actual_id: last})
         q = same[0]
         owner = _entry_fills_owner(inst, side, {actual_id: (qty, opened, last)}, q, trace=st)
+        if owner == "closed":
+            return terminal and _trigger_position_closed(inst, side, opened, last, qty, {actual_id: last})
         if owner == "mixed":
             return _mark_mixed(inst, side, q["cTime"]) and terminal
         if owner != "system" or (_num(order.get("avgPx")) or 0) <= 0:

@@ -23,15 +23,16 @@ def _day(n=0):
     return (datetime.now(timezone(timedelta(hours=8))) + timedelta(days=n)).date().isoformat()
 
 
-@pytest.mark.parametrize("profile,single,day", [
-    ("macro_trend_3r", 3.8685, 11.6055),
-    ("legacy", 15.474, 69.63),
+@pytest.mark.parametrize("profile,single,day,breaker", [
+    ("macro_trend_3r", 3.8685, 11.6055, 23.21),
+    ("legacy", 15.474, 69.63, 69.63),
 ])
-def test_dynamic_breaker_and_entry_budgets_are_distinct(profile, single, day, tg, monkeypatch, tmp_path):
+def test_dynamic_breaker_and_entry_budgets_are_distinct(profile, single, day, breaker, tg, monkeypatch, tmp_path):
     import auto_trade_cycle as cycle
     ledger = tmp_path / "quota.json"
     ledger.write_text(json.dumps({"banked_pnl": -113.15}), encoding="utf-8")
     logs = []
+    monkeypatch.delenv("PA_DAILY_LOSS_LIMIT_USDT", raising=False)
     monkeypatch.setenv("PA_ENTRY_PROFILE", profile)
     monkeypatch.setattr(cycle, "trade_guard", tg)
     monkeypatch.setattr(cycle, "log", logs.append)
@@ -41,12 +42,17 @@ def test_dynamic_breaker_and_entry_budgets_are_distinct(profile, single, day, tg
     assert cycle.refresh_quota(["X"]) == pytest.approx(386.85)
     assert cycle.risk_usdt_for(cycle.RISK_REF_FACTOR) == pytest.approx(single)
     assert cycle.day_risk_limit() == pytest.approx(day)
-    assert tg.DAILY_LOSS_LIMIT == pytest.approx(69.63)
+    assert tg.DAILY_LOSS_LIMIT == pytest.approx(breaker)
     assert f"标准单笔风险预算 {single:.2f} USDT" in logs[-1]
     assert f"日内新单风险预算 {day:.2f} USDT" in logs[-1]
-    assert "系统已实现盈亏熔断线 -69.63 USDT" in logs[-1]
-    for pnl, expected in [(-15, "ok"), (-69.62, "ok"), (-69.63, "tripped"), (None, "unknown")]:
+    assert f"系统已实现盈亏熔断线 -{breaker:.2f} USDT" in logs[-1]
+    for pnl, expected in [(-15, "ok"), (-(breaker - 0.01), "ok"), (-breaker, "tripped"), (None, "unknown")]:
         assert tg.breaker_status(["X"], logs.append) == expected
+    monkeypatch.setenv("PA_DAILY_LOSS_LIMIT_USDT", "27.5")
+    pnl = -27.49
+    assert tg.breaker_status(["X"], logs.append) == "ok"
+    pnl = -27.50
+    assert tg.breaker_status(["X"], logs.append) == "tripped"
 
 
 def test_override_only_for_today(monkeypatch, tg, tmp_path):

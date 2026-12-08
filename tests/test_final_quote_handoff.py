@@ -220,3 +220,22 @@ def test_guard_after_claim_checks_manual_replacement_lots(monkeypatch, tmp_path)
     assert guard.position_owner(INST, reopened) == "unknown"
     fills.append(dict(fill, ordId="205", ts="10040", tag=""))
     assert guard.position_owner(INST, reopened) == "manual"
+
+
+@pytest.mark.parametrize("lag_ms,expected", [(1, "system"), (5000, "system"), (5001, "unknown")])
+def test_guard_after_claim_allows_5000ms_position_ctime_lag(monkeypatch, tmp_path, lag_ms, expected):
+    """2026-12-06 ETH 实盘回归：OKX 持仓 cTime 晚于首笔成交 fillTime 1ms~5000ms 时仍须认领为 system。"""
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("real_market_guard_lag", Path(cycle.__file__).with_name("trade_guard.py"))
+    guard = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(guard)
+    monkeypatch.setattr(guard, "BASE", tmp_path)
+    monkeypatch.setattr(guard, "STATE_FILE", tmp_path / "trade_state.json")
+    ctime = 10010 + lag_ms
+    pos = {"posSide": "long", "pos": 2, "cTime": ctime, "avgPx": 100}
+    guard.save_state({"plans": {"m": {"instId": INST, "posSide": "long", "market_order_id": "202", "cTime": ctime}}})
+    guard.mark_owned(INST, "long", ctime, "market", 2)
+    fills = [{"instId": INST, "posSide": "long", "side": "buy", "ordId": "202", "ts": "10010", "tag": "CLI"}]
+    monkeypatch.setattr(guard, "_recent_fills", lambda _: fills)
+    assert guard.position_owner(INST, pos) == expected

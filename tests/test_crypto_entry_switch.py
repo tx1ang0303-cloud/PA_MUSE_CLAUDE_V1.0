@@ -26,7 +26,7 @@ def paused(monkeypatch, tmp_path):
     monkeypatch.setattr(cycle, "okx_json", forbidden)
 
 
-@pytest.mark.parametrize("value,allowed", [(None, False), ("true", True), ("1", True),
+@pytest.mark.parametrize("value,allowed", [(None, True), ("true", True), ("1", True),
     (" YES ", True), ("On", True), ("False", False), ("0", False), ("off", False),
     ("no", False), ("", False), ("  ", False), ("treu", False)])
 def test_market_schedule_and_final_gate_share_switch(monkeypatch, value, allowed):

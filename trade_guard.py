@@ -653,14 +653,20 @@ def _ours_algo(a: dict, inst_id: str, side) -> bool:
     return bool(_f(a.get("slTriggerPx"))) and _matches_recorded_sl(inst_id, side, a.get("slTriggerPx"))
 
 
+OWNERSHIP_CTIME_SLOP_MS = 5000
+
+
 def _order_owner_after_claim(inst, side, ctime, order_ids):
     # An equal size can contain a later manual add after a partial close. Require
     # the opening execution and account-wide fills in the same position lifetime.
+    # OKX position cTime may lag the first opening fillTime by 1ms..5000ms.
     fills = _recent_fills(inst)
     if not fills:
         return "unknown"
     open_side = "buy" if side == "long" else "sell"
-    starts_here, oldest = False, None
+    oldest = None
+    own_times = []
+    open_fills = []
     for f in fills:
         if not isinstance(f, dict) or f.get("instId") != inst:
             return "unknown"
@@ -668,16 +674,27 @@ def _order_owner_after_claim(inst, side, ctime, order_ids):
         if not when:
             return "unknown"
         oldest = min(oldest, when) if oldest is not None else when
-        if when < ctime or f.get("posSide") != side or f.get("side") != open_side:
+        if f.get("posSide") != side or f.get("side") != open_side:
             continue
-        if not f.get("ordId"):
-            return "unknown"
-        if str(f["ordId"]) not in order_ids:
-            return "manual"
-        starts_here |= when == ctime
-    if len(fills) >= 100 and oldest >= ctime:
+        open_fills.append((when, f.get("ordId")))
+        if f.get("ordId") and str(f["ordId"]) in order_ids and when <= ctime:
+            own_times.append(when)
+    if not own_times:
         return "unknown"
-    return "system" if starts_here else "unknown"
+    first_own = min(own_times)
+    if not (0 <= ctime - first_own <= OWNERSHIP_CTIME_SLOP_MS):
+        return "unknown"
+    life_start = min(ctime, first_own)
+    for when, oid in open_fills:
+        if when < life_start:
+            continue
+        if not oid:
+            return "unknown"
+        if str(oid) not in order_ids:
+            return "manual"
+    if len(fills) >= 100 and oldest >= life_start:
+        return "unknown"
+    return "system"
 
 
 def position_owner(inst_id: str, p: dict) -> str:
@@ -717,7 +734,7 @@ def position_owner(inst_id: str, p: dict) -> str:
                    and f.get("instId", inst_id) == inst_id
                    and f.get("side") == open_side
                    and (not c_time or (_f(f.get("fillTime")) or _f(f.get("ts")) or 0)
-                       >= c_time - (0 if rec.get("source") == "market" or entry_ids else 2000))]
+                       >= c_time - (0 if rec.get("source") == "market" or entry_ids else OWNERSHIP_CTIME_SLOP_MS))]
         if any(f.get("tag") == SYSTEM_TAG for f in opening):
             return "system"
         if any(isinstance(f.get("tag"), str) for f in opening):
@@ -2094,16 +2111,29 @@ def _breaker_cancelled_today():
     return (d.get("approved_message") or "用户取消") if isinstance(d, dict) and d.get("date") == today else None
 
 
+def _effective_daily_loss_limit() -> float:
+    raw = os.environ.get("PA_DAILY_LOSS_LIMIT_USDT", "").strip()
+    if raw:
+        try:
+            val = float(raw)
+            if math.isfinite(val) and val > 0:
+                return round(val, 2)
+        except ValueError:
+            pass
+    return float(DAILY_LOSS_LIMIT)
+
+
 def breaker_status(inst_ids: list[str], log) -> str:
-    """每日熔断（r3.1 起分三种）：\"tripped\" 今天已实现盈亏 <= -DAILY_LOSS_LIMIT，当天不再开新仓；
+    """每日熔断（r3.1 起分三种）：\"tripped\" 今天已实现盈亏 <= -有效熔断线，当天不再开新仓；
     \"unknown\" 查不到平仓记录，保守处理本轮不开新仓（绝不能当成没亏过）；\"ok\" 正常。"""
     pnl = daily_realized_pnl(inst_ids)
     if pnl is None:
         log("熔断检查失败（查不到平仓记录，或当日平仓笔数超过一屏 100 条），保守处理：本轮不开新仓。")
         return "unknown"
-    log(f"今日已实现盈亏（只算系统的单）{pnl:+.2f} USDT（熔断线 -{DAILY_LOSS_LIMIT:.2f}，"
+    eff_limit = _effective_daily_loss_limit()
+    log(f"今日已实现盈亏（只算系统的单）{pnl:+.2f} USDT（熔断线 -{eff_limit:.2f}，"
         f"手动单 {_LAST_MANUAL_PNL[0]:+.2f} 不算）")
-    if pnl <= -DAILY_LOSS_LIMIT:
+    if pnl <= -eff_limit:
         why = _breaker_cancelled_today()
         if why:
             log(f"熔断线已到（今日已亏 {abs(pnl):.2f} USDT），但用户取消了今天的熔断限制（{why}），照常开仓。")

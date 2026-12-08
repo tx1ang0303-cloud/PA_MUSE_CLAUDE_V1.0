@@ -450,3 +450,27 @@ def test_expired_trigger_still_requests_withdrawal_when_listing_unavailable(hist
     history.cancel.assert_called_once()
     assert cycle._load_pending()[INST]["reconcile_reason"] == "parent_active"
     assert cycle._trigger_reserved_margin() == 42
+
+
+@pytest.mark.parametrize("lag_ms", [1, 5000])
+def test_trigger_claim_and_guard_allow_position_ctime_lagging_fill_time(env, lag_ms):
+    """2026-12-06 ETH 实盘回归：触发子单 fillTime=10012，持仓 cTime=10012+lag_ms（1ms..5000ms）时正常认领并归属 system。"""
+    env.pos[0]["cTime"] = 10012 + lag_ms
+    cycle.mark_trigger_fills()
+    cycle.process_rule_triggers(now=30)
+    assert cycle._load_pending() == {}
+    assert env.guard.position_owner(INST, env.pos[0]) == "system"
+
+
+def test_trigger_closed_and_immediate_manual_reopen_within_5s_not_misclaimed(env):
+    """系统触发单成交并在 5s 内已全部平仓、用户紧接着在 5s 内另开手动新仓时，不误标混合仓，能按历史平仓正常结清。"""
+    env.fills.extend([
+        fill("close-all", 3, 10014, "sys-exit", "sell"),
+        fill("user-open", 3, 10016, "usr-open", "buy"),
+    ])
+    env.pos[0]["cTime"] = 10016
+    env.hist = [{"instId": INST, "posSide": "long", "cTime": "10013", "uTime": "10014", "closeTotalPos": "3"}]
+    cycle.process_rule_triggers(now=30)
+    assert cycle._load_pending() == {}
+    assert not env.guard.load_state().get("owned")
+    assert not env.guard.load_state().get("mixed")

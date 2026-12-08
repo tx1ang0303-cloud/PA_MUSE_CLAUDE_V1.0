@@ -20,7 +20,7 @@ TIMEOUT_SECONDS = 120
 
 
 def enabled():
-    return os.environ.get("PA_RANGE_MTF_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
+    return os.environ.get("PA_RANGE_MTF_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def research_env():

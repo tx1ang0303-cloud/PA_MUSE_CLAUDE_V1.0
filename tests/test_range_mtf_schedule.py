@@ -16,9 +16,9 @@ from ops import range_mtf_schedule as sched
 
 
 class Launch(unittest.TestCase):
-    def test_switch_is_independent_and_on_by_default(self):
+    def test_switch_is_independent_and_off_by_default(self):
         with patch.dict(os.environ, {"PA_CRYPTO_ENABLED": "false"}, clear=True):
-            self.assertTrue(sched.enabled())
+            self.assertFalse(sched.enabled())
             for state in ("true", " 1 ", "on", "YES"):
                 os.environ["PA_RANGE_MTF_ENABLED"] = state
                 self.assertTrue(sched.enabled())
@@ -31,7 +31,7 @@ class Launch(unittest.TestCase):
                     parent.assert_not_called()
 
     def test_launch_outside_production_without_waiting(self):
-        env = {"PA_RANGE_MTF_SYMBOLS":"BTC,SOXL", "LANG": "C.UTF-8", "PA_OKX_PROFILE": "live", "PA_BASE_DIR": "/production",
+        env = {"PA_RANGE_MTF_ENABLED": "true", "PA_RANGE_MTF_SYMBOLS":"BTC,SOXL", "LANG": "C.UTF-8", "PA_OKX_PROFILE": "live", "PA_BASE_DIR": "/production",
                "PA_GUARD_BASE": "/production", "PA_RANGE_STATE_DB": "test",
                "OKX_API_KEY": "dummy", "HOME": "/home/example"}
         with patch.dict(os.environ, env, clear=True), patch.object(sys, "platform", "linux"), \
