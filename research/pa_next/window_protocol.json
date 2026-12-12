@@ -1,0 +1,17 @@
+{
+  "id": "PA24",
+  "parent": "435867a01eb3d5c1fe2e18d685c56c7ec02866f9",
+  "status": "offline only, prior results from PA23 are known",
+  "primary": "Strict ABC reserve protection. Compare a checked next-bar opportunity to PA23 (15 min). Green protection is pre-specified sensitivity. First and second broader patterns are diagnostic only. Do not switch by observed returns.",
+  "fixed": "same patterns, tick rounding, entry limit, targets, lots, 72 h original deadline or equity exit, single capital 500, max 5 open+pending, 7/14/19 bp fees, no manual trades generated, no extra leverage, at most one trigger per plan",
+  "clocks": {
+    "prior": "900 s, no early cancellation. Must reproduce PA23 ledgers exactly",
+    "cancel": "900 s with prior adverse touch cancellation",
+    "bar": "one full next bar (4h crypto or 30m US window), standing, no new invalidation",
+    "guard": "one full next bar, cancel if invalidated",
+    "checked": "guard plus fixed slot and maximum budget across renewals. On each 15 min expiry verify one minute with no order working, no past touch, monotonically reduce cap by last 15 complete minutes before next submission. Zero capacity or undersized pair ends reservation."
+  },
+  "rules": "First adverse stop touch before entry observed at minute close, simulated cancellation acknowledged 60s after close. A concurrent earlier trigger remains exposed. No trade in the gap. No second chance after gap, budget failure, price collar miss, expiry or touch. No retroactive reservations. Exposure carried up to actual resolution. Sort same stamp once. Asynchronous replacements stay offline as in PA23, no added replacement profits claimed.",
+  "samples": "UTC+8 2024 Sep 1 to Dec 28 exclusive, 49 previously seen + 94 new contract-year histories, new group alone too. PA23 2025 and 2026 frozen periods and original 437, H alone, expanded 489, new I (previously unseen normal linear USDT categories 1/3 first listed from Oct 1 to Nov 27 exclusive) alone, 512 together. No pooling. Non-US clock limitation and survivorship.",
+  "outcomes": "by market, time, fills, cap shrink, wait, turnover, stop floor and risk breaches, giveback, net cost and high cost profit, minute drawdown and paired weekly differences. Same gates as PA23; any failed risk, return, sample, interval, participation, missing depth or execution confirmation blocks release."
+}

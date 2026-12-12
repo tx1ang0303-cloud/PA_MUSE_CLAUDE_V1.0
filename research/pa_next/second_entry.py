@@ -87,7 +87,7 @@ def attempts(b, k, side):
 def scan(b, s, market, spec, year):
     if (
         market not in ("crypto", "stock")
-        or year not in (2025, 2026)
+        or year not in (2024, 2025, 2026)
         or (market == "stock" and year != 2026)
     ):
         raise ValueError("unsupported calendar")
@@ -118,7 +118,8 @@ def scan(b, s, market, spec, year):
             raise ValueError("invalid session")
     elif np.any(t % 14400) or np.any(seq != t // 14400 - 1) or np.any(end != 0):
         raise ValueError("invalid interval")
-    start = max(utc(f"{year}-02-01") // 1000, int(spec["listTime"]) // 1000)
+    begin = "2024-09-01" if year == 2024 else f"{year}-02-01"
+    start = max(utc(begin) // 1000, int(spec["listTime"]) // 1000)
     cut = span(year)[1]
     tick = float(spec["tickSz"])
     if not np.isfinite(tick) or tick <= 0:
