@@ -49,12 +49,18 @@ def arrivals(plans, seed):
     return sorted(plans, key=key)
 
 
-def paired(plans, specs, paths, caps, seed):
+def paired(plans, specs, paths, caps, seed, *, side_limits=None):
     seq = arrivals(plans, seed)
     result = {"seed": seed}
     for mode in ("fifo", "bounded"):
         rows, _, swaps, n = run(
-            seq, specs, lambda p: paths.get(p.key), mode, caps=caps, input_order=True
+            seq,
+            specs,
+            lambda p: paths.get(p.key),
+            mode,
+            caps=caps,
+            input_order=True,
+            side_limits=side_limits,
         )
         require(n["peak_slots"] <= 5 and len(seq) == n["plans"])
         require(

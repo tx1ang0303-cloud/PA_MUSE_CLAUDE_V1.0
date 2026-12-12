@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 from decimal import Decimal
 from threading import RLock
 
-from safety import group, positive, valid_symbol
+from safety import exposure, group, positive, valid_symbol
 from structure import STEP, Plan
 
 LIMIT = 5
@@ -136,6 +136,7 @@ class Snapshot:
     locked: bool = True
     protection_ok: bool = False
     limit: int = LIMIT
+    directions: tuple[tuple[int, str, int, int], ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -143,6 +144,60 @@ class Decision:
     action: str
     key: str = ""
     victim: str = ""
+
+
+def directions_valid(s):
+    if s.directions is None:
+        return True
+    if type(s.directions) is not tuple or not 1 <= len(s.directions) <= 6:
+        return False
+    keys = set()
+    for rule in s.directions:
+        if type(rule) is not tuple or len(rule) != 4:
+            return False
+        t, m, d, n = rule
+        if (
+            type(t) is not int
+            or t % STEP
+            or not t <= s.now < t + STEP
+            or m not in ("stock", "crypto", "other")
+            or type(d) is not int
+            or d not in (-1, 1)
+            or type(n) is not int
+            or not 0 <= n <= LIMIT
+            or (t, m, d) in keys
+        ):
+            return False
+        keys.add((t, m, d))
+    return True
+
+
+def occupancy(rows, bucket):
+    # Manual or incomplete metadata always consumes capacity conservatively.
+    count = 0
+    for a in rows:
+        req = a.request
+        if (
+            a.owner != "system"
+            or not isinstance(req, Request)
+            or not isinstance(req.plan, Plan)
+            or req.plan.symbol != a.symbol
+            or req.plan.key != a.key
+            or not quality(req.plan)
+            or exposure(req.plan.market, req.plan.symbol, req.plan.side) == bucket
+        ):
+            count += 1
+    return count
+
+
+def direction_fits(s, p, rows):
+    if s.directions is None:
+        return True
+    bucket = exposure(p.market, p.symbol, p.side)
+    for t, m, d, n in s.directions:
+        if t == p.end and (m, d) == bucket:
+            return occupancy(rows, bucket) < n
+    return False
 
 
 def valid_book(s):
@@ -163,6 +218,7 @@ def valid_book(s):
         and s.complete is True
         and s.locked is False
         and s.protection_ok is True
+        and directions_valid(s)
     ):
         return False
     keys = set()
@@ -215,6 +271,7 @@ def allowed(s, x):
 def fits(s, x, rows):
     return (
         len(rows) < s.limit
+        and direction_fits(s, x.plan, rows)
         and all(group(row.symbol) != group(x.plan.symbol) for row in rows)
         and sum((money(a.risk) for a in rows), money(x.risk)) <= money(s.risk_cap)
         and sum((money(a.margin) for a in rows), money(x.margin)) <= money(s.margin_cap)
@@ -353,6 +410,7 @@ class PaperQueue:
                 and new.seq > s.seq
                 and new.now >= s.now
                 and new.limit == s.limit
+                and new.directions == s.directions
                 and not any(
                     a.key == old.key or a.exchange_id == old.exchange_id
                     for a in new.slots

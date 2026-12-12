@@ -206,6 +206,22 @@ def receipt(order, key, instrument, direction, exchange_id, state, cumulative):
     return replace(order, filled=cumulative, state=state, exchange_id=exchange_id)
 
 
+def exposure(market, symbol, side):
+    """Broad directional proxy for the paper queue, never an execution side."""
+    if (
+        type(side) is not int
+        or side not in (-1, 1)
+        or market not in ("stock", "crypto")
+    ):
+        raise ValueError("invalid exposure")
+    if market == "stock":
+        if symbol in ("SQQQ", "SOXS"):
+            return market, -side
+        if symbol in ("UVXY", "TMF", "USO"):
+            return "other", side
+    return market, side
+
+
 def group(symbol):
     for key, members in (
         (

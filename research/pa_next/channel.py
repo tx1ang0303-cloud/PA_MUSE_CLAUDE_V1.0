@@ -63,7 +63,7 @@ class Setup:
     bottom: float
 
 
-def plans(raw, symbol, market, spec, year):
+def plans(raw, symbol, market, spec, year, *, research_end=None):
     stock = market == "stock"
     if stock and year != 2026:
         raise ValueError("stock calendar")
@@ -73,6 +73,14 @@ def plans(raw, symbol, market, spec, year):
         return []
     tick = float(spec["tickSz"])
     start, end = span(year)
+    if research_end is not None:
+        if (
+            year != 2026
+            or type(research_end) is not int
+            or not end <= research_end <= utc("2026-12-09") // 1000
+        ):
+            raise ValueError("invalid calendar extension")
+        end = research_end
     start = max(start, int(spec["listTime"]) // 1000)
     o, h, l, c, v, t = df.o, df.h, df.l, df.c, df.v, df.end
     # The excursion is i-1. The original channel ends at i-2.

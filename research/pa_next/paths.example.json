@@ -1,0 +1,17 @@
+{
+  "fit": "../fit24",
+  "earlier": "../y25",
+  "base": "../cache",
+  "extra": "../newstocks",
+  "reserved": "../reserved_cache",
+  "repeat25": "../repeat25",
+  "repeat26": "../repeat26",
+  "fresh25": "../new25",
+  "fresh26": "../new26",
+  "dest": "../stages",
+  "study": "../evaluation",
+  "output": "../probe",
+  "hold25": "../d25",
+  "hold26": "../d26",
+  "confirm": "../confirmation"
+}

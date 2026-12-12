@@ -188,9 +188,16 @@ def fail(section):
     )
 
 
-def portfolio(dest, year, label, seq, events, meta, caps, queue, cohort):
+def portfolio(
+    dest, year, label, seq, events, meta, caps, queue, cohort, *, side_limits=None
+):
     rows, decisions, changes, counts = run(
-        seq, meta, lambda p: events.get(p.key), queue, caps=caps
+        seq,
+        meta,
+        lambda p: events.get(p.key),
+        queue,
+        caps=caps,
+        side_limits=side_limits,
     )
     for r in rows:
         r["participation"] = (

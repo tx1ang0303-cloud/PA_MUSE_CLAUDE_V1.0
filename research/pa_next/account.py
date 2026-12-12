@@ -11,13 +11,14 @@ from allocation import (
     Request,
     Snapshot,
     money,
+    occupancy,
     propose,
     quality,
     valid_book,
 )
 from bounded_queue import BoundedQueue
 from minute import unit
-from safety import group, positive
+from safety import exposure, group, positive
 
 
 def day(t):
@@ -49,7 +50,29 @@ def amounts(p, spec, capital, old=None, *, notional=None):
     return float(qty), float(risk * qty), float(margin * qty)
 
 
-def choose(now, block, held, capital, specs, policy, caps=None, *, input_order=False):
+def choose(
+    now,
+    block,
+    held,
+    capital,
+    specs,
+    policy,
+    caps=None,
+    *,
+    input_order=False,
+    side_limits=None,
+):
+    rules = None
+    if side_limits is not None:
+        if policy == "replace":
+            raise ValueError("direction limits require bounded replacement")
+        keys = {(now, *exposure(p.market, p.symbol, p.side)) for p in block}
+        if not keys <= side_limits.keys() or any(
+            type(side_limits[k]) is not int or not 0 <= side_limits[k] <= 5
+            for k in keys
+        ):
+            raise ValueError("missing direction limit")
+        rules = tuple((*k, side_limits[k]) for k in sorted(keys))
     if policy not in ("batch", "fifo", "replace", "bounded"):
         raise ValueError("unknown policy")
     kind = BoundedQueue if policy == "bounded" else PaperQueue
@@ -65,6 +88,7 @@ def choose(now, block, held, capital, specs, policy, caps=None, *, input_order=F
             False,
             True,
             5,
+            directions=rules,
         )
     )
     counts = Counter()
@@ -80,6 +104,17 @@ def choose(now, block, held, capital, specs, policy, caps=None, *, input_order=F
     if input_order and policy not in ("fifo", "bounded"):
         raise ValueError("arrival replay only supports fifo and bounded")
     for p in block if input_order else sorted(block, key=order):
+        if side_limits is not None:
+            bucket = exposure(p.market, p.symbol, p.side)
+            limit = side_limits.get((now, *bucket))
+            if type(limit) is not int or not 0 <= limit <= 5:
+                raise ValueError("missing direction limit")
+            if limit == 0:
+                counts["context_veto"] += 1
+                continue
+            if policy != "bounded" and occupancy(queue.snapshot.slots, bucket) >= limit:
+                counts["direction_full"] += 1
+                continue
         cap = None
         if caps is not None:
             cap = caps.get(p.key)
@@ -144,7 +179,16 @@ def choose(now, block, held, capital, specs, policy, caps=None, *, input_order=F
     return [x for x in slots if x.state == "working"], sizes, swaps, counts
 
 
-def run(plans, specs, payoff, policy="batch", *, caps=None, input_order=False):
+def run(
+    plans,
+    specs,
+    payoff,
+    policy="batch",
+    *,
+    caps=None,
+    input_order=False,
+    side_limits=None,
+):
     active = {}
     high = 0
     capital = day_open = 500.0
@@ -195,6 +239,7 @@ def run(plans, specs, payoff, policy="batch", *, caps=None, input_order=False):
             policy,
             caps,
             input_order=input_order,
+            side_limits=side_limits,
         )
         counts.update(reject)
         swaps.extend(changes)
