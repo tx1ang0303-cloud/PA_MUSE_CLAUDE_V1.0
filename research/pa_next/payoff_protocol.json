@@ -1,0 +1,9 @@
+{
+  "scope": "offline only; no production or external orders",
+  "universe": "PA-18 old windows without refitting, recent frozen, plus cohort_e.json 2026 standalone and combined. E never trains or votes.",
+  "control": "neutral room-v1, ladder, swing positive gate, common 5, separate 500 USDT accounts",
+  "primary": "equal halves: after 5bp adverse entry collar, use 14bp each way. cap each leg at +2 planned R before averaging. floor to centi-R. no new filter except invalid nonpositive leg / unrankable score",
+  "secondary": "primary plus net first target before halving >= 0.5 planned R",
+  "comparisons": "same-clock batch vs bounded arrival and same-order FIFO, 64 paired seeds. causal sizing. do not tune on E",
+  "acceptance": "Retain existing stability requirements in BREADTH.md including net and stress block lower bounds, 30 per period/market, no floor breaches or risk overruns. Report red after positive minute and after 1R, plus TP1. Require positive median swap improvement and no aggregate stress decline vs control. Do not treat a pass as a live guarantee."
+}

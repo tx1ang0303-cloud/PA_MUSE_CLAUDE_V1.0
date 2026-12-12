@@ -3,7 +3,7 @@
 from collections import deque
 from math import isfinite
 
-from allocation import quality
+from allocation import SplitPlan, quality
 from exits import grid, ratchet
 from stage_exit import Stages
 
@@ -72,6 +72,17 @@ def walk(
 ):
     if (
         owner != "system"
+        or (
+            isinstance(p, SplitPlan)
+            and (
+                half != p.partial
+                or mode != "swing"
+                or premise is None
+                or stage_rule != "ladder"
+                or not funding_guard
+                or hours != 72
+            )
+        )
         or type(secure) is not bool
         or type(funding_guard) is not bool
         or (premise is None and stage_rule != "trim")

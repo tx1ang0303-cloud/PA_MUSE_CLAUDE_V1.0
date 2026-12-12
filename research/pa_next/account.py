@@ -10,11 +10,13 @@ from allocation import (
     PaperQueue,
     Request,
     Snapshot,
+    comparable,
+    fits,
     money,
     occupancy,
-    propose,
     quality,
     valid_book,
+    weaker,
 )
 from bounded_queue import BoundedQueue
 from minute import unit
@@ -50,6 +52,21 @@ def amounts(p, spec, capital, old=None, *, notional=None):
     return float(qty), float(risk * qty), float(margin * qty)
 
 
+def resize(queue, x, spec, capital, cap):
+    """Try each weaker incumbent with its own executable pair of lots."""
+    s = queue.snapshot
+    attempted = False
+    for old in weaker(s, x):
+        a = amounts(x.plan, spec, capital, old, notional=cap)
+        if a is None:
+            attempted = True
+            continue
+        trial = replace(x, risk=a[1], margin=a[2])
+        if fits(s, trial, [r for r in s.slots if r.key != old.key]):
+            return (trial, a), attempted
+    return None, attempted
+
+
 def choose(
     now,
     block,
@@ -61,7 +78,14 @@ def choose(
     *,
     input_order=False,
     side_limits=None,
+    delay=None,
 ):
+    if delay is not None and (not input_order or policy != "bounded" or caps is None):
+        raise ValueError(
+            "delayed confirmations need bounded paper arrivals and capacity"
+        )
+    if any(not comparable(p, block[0]) for p in block):
+        raise ValueError("mixed grades")
     rules = None
     if side_limits is not None:
         if policy == "replace":
@@ -104,6 +128,7 @@ def choose(
     if input_order and policy not in ("fifo", "bounded"):
         raise ValueError("arrival replay only supports fifo and bounded")
     for p in block if input_order else sorted(block, key=order):
+        stamp = queue.snapshot.now
         if side_limits is not None:
             bucket = exposure(p.market, p.symbol, p.side)
             limit = side_limits.get((now, *bucket))
@@ -121,24 +146,30 @@ def choose(
             if not positive(cap):
                 counts["stale_or_thin"] += 1
                 continue
+            if delay is not None and stamp > now:
+                cap = delay.cap(p, stamp, cap)
+                if not positive(cap):
+                    counts["late_ineligible"] += 1
+                    continue
         a = amounts(p, specs[p.symbol], capital, notional=cap)
         if a is None:
             counts["below_minimum"] += 1
             continue
-        x = Request(p, a[1], a[2], True, now, True)
-        if policy == "bounded":
-            trial = propose(queue.snapshot, x)
-            if trial.action == "await_cancel":
-                victim = next(r for r in queue.snapshot.slots if r.key == trial.victim)
-                a = amounts(p, specs[p.symbol], capital, victim, notional=cap)
-                if a is None:
-                    counts["no_split_after_cap"] += 1
-                    continue
-                x = replace(x, risk=a[1], margin=a[2])
+        x = Request(p, a[1], a[2], True, stamp, True)
+        if policy == "bounded" and queue.preview(x, swap=False).action == "hold":
+            candidate, too_small = resize(queue, x, specs[p.symbol], capital, cap)
+            if candidate:
+                x, a = candidate
+            elif too_small:
+                counts["no_split_after_cap"] += 1
+                continue
         sizes[p.key] = a
-        decision = queue.submit(x, swap=policy in ("replace", "bounded"))
+        decision = queue.submit(
+            x,
+            swap=policy in ("replace", "bounded")
+            and (delay is None or stamp + 60 < p.expiry),
+        )
         if decision.action == "await_cancel":
-            # Counterfactual same-clock arrival and ideal zero-fill acknowledgement.
             victim = queue.waiting[0]
             s = queue.snapshot
             reduced = replace(
@@ -147,7 +178,52 @@ def choose(
             ack = Confirmation(
                 s.account, victim.key, victim.exchange_id, "cancelled", 0, True
             )
-            decision = queue.confirm(ack, reduced, x)
+            if delay is None:
+                decision = queue.confirm(ack, reduced, x)
+            else:
+                counts["requests"] += 1
+                at = stamp + 60
+                delay.log.append(
+                    dict(
+                        start=stamp,
+                        ack=at,
+                        old=victim.key,
+                        new=p.key,
+                        old_risk=victim.risk,
+                        old_margin=victim.margin,
+                        request_risk=x.risk,
+                        request_margin=x.margin,
+                        risk=0.0,
+                        margin=0.0,
+                        outcome="uncertain",
+                    )
+                )
+                if delay.crossed(victim.request.plan, at):
+                    # A touch cannot certify zero fills. Keep the old exposure and halt this batch.
+                    decision = queue.confirm(replace(ack, verified=False), s, None)
+                    if decision.action != "reconcile" or not queue.frozen:
+                        raise AssertionError("unverified receipt")
+                    counts["uncertain"] += 1
+                    break
+                reduced = delay.advance(reduced, at)
+                fresh_cap = delay.cap(p, at, cap)
+                sized = amounts(p, specs[p.symbol], capital, x, notional=fresh_cap)
+                fresh = (
+                    replace(x, checked_at=at, risk=sized[1], margin=sized[2])
+                    if sized
+                    else None
+                )
+                decision = queue.confirm(ack, reduced, fresh)
+                if decision.action == "abandon":
+                    delay.log[-1].update(outcome="missed")
+                    counts["missed"] += 1
+                    continue
+                if fresh is None or not sized:
+                    raise AssertionError("invalid settlement")
+                x = fresh
+                delay.log[-1].update(outcome="confirmed", risk=x.risk, margin=x.margin)
+                sizes[p.key] = sized
+                counts["confirmed"] += 1
             if decision.action != "paper_reserve" or quality(p) <= quality(
                 victim.request.plan
             ):
@@ -188,6 +264,7 @@ def run(
     caps=None,
     input_order=False,
     side_limits=None,
+    delay=None,
 ):
     active = {}
     high = 0
@@ -240,6 +317,7 @@ def run(
             caps,
             input_order=input_order,
             side_limits=side_limits,
+            delay=delay,
         )
         counts.update(reject)
         swaps.extend(changes)
@@ -260,6 +338,10 @@ def run(
                 margin=margin,
             )
             e = payoff(p)
+            if delay is not None:
+                info["submitted_at"] = x.request.checked_at
+                if e is not None and e["entry_time"] < info["submitted_at"]:
+                    raise AssertionError("retroactive fill")
             decisions.append(dict(info, filled=int(e is not None)))
             if e is None:
                 continue

@@ -22,10 +22,46 @@ class Scored(Plan):
     model: str
 
 
+@dataclass(frozen=True, slots=True)
+class SplitPlan(Plan):
+    partial: float
+    gate: bool = False
+
+
+def version(plan):
+    if type(plan) is SplitPlan:
+        return "halves-floor-v1" if plan.gate else "halves-v1"
+    return VERSION
+
+
+def split_rooms(p):
+    """Net R for each whole-unit target. Use the full adverse entry collar."""
+    if type(p) is not SplitPlan or type(p.gate) is not bool or not positive(p.partial):
+        return None
+    x, stop, a, b = map(money, (p.entry, p.stop, p.partial, p.target))
+    d = p.side
+    if d * (b - a) <= 0:
+        return None
+    fee = Decimal("0.0014")
+    cost_entry = x * (1 + d * Decimal("0.0005"))
+    adverse = stop - d * Decimal("0.001") * x
+    risk = d * (x - adverse) + fee * (x + adverse)
+    if min(cost_entry, adverse, risk) <= 0:
+        return None
+    return tuple(
+        (d * (px - cost_entry) - fee * (px + cost_entry)) / risk for px in (a, b)
+    )
+
+
 def quality(plan):
     raw = room_quality(plan)
     if not raw or type(plan) is Plan:
         return raw
+    if type(plan) is SplitPlan:
+        room = split_rooms(plan)
+        if not room or min(room) <= 0 or (plan.gate and room[0] < Decimal("0.5")):
+            return 0
+        return int(50 * sum(min(leg, Decimal(2)) for leg in room))
     if (
         type(plan) is not Scored
         or type(plan.grade) is not int
@@ -42,6 +78,7 @@ def quality(plan):
 def comparable(a, b):
     return type(a) is type(b) and (
         type(a) is Plan
+        or (type(a) is SplitPlan and a.gate == b.gate)
         or (type(a) is Scored and a.asof == b.asof and a.model == b.model)
     )
 
@@ -285,9 +322,9 @@ def replaceable(s, a):
         and a.state == "working"
         and a.verified is True
         and a.filled == 0
-        and a.version == VERSION
         and isinstance(x, Request)
         and isinstance(x.plan, Plan)
+        and a.version == version(x.plan)
         and x.plan.key == a.key
         and x.plan.symbol == a.symbol
         and x.risk == a.risk
@@ -298,7 +335,20 @@ def replaceable(s, a):
     )
 
 
-def propose(s, x, *, swap=True):
+def weaker(s, x):
+    return sorted(
+        (
+            a
+            for a in reversed(s.slots)
+            if replaceable(s, a)
+            and comparable(x.plan, a.request.plan)
+            and quality(x.plan) > quality(a.request.plan)
+        ),
+        key=lambda a: quality(a.request.plan),
+    )
+
+
+def propose(s, x, *, swap=True, budget=None):
     if not valid_book(s) or not allowed(s, x):
         return Decision("blocked")
     key = x.plan.key
@@ -307,16 +357,11 @@ def propose(s, x, *, swap=True):
     if fits(s, x, s.slots):
         return Decision("paper_reserve", key)
     if swap is True:
-        for a in sorted(
-            (
-                a
-                for a in reversed(s.slots)
-                if replaceable(s, a) and comparable(x.plan, a.request.plan)
-            ),
-            key=lambda a: quality(a.request.plan),
-        ):
-            if quality(x.plan) <= quality(a.request.plan):
-                break
+        for a in weaker(s, x):
+            if type(x.plan) is SplitPlan and (x.risk > a.risk or x.margin > a.margin):
+                continue
+            if budget is not None and not budget(x, a):
+                continue
             if fits(s, x, [r for r in s.slots if r.key != a.key]):
                 return Decision("await_cancel", key, a.key)
     return Decision("hold", key)
@@ -348,7 +393,15 @@ class PaperQueue:
     def _reserve(self, x):
         p = x.plan
         row = Slot(
-            p.key, p.symbol, "system", "reserved", x.risk, x.margin, True, request=x
+            p.key,
+            p.symbol,
+            "system",
+            "reserved",
+            x.risk,
+            x.margin,
+            True,
+            request=x,
+            version=version(p),
         )
         self.snapshot = replace(self.snapshot, slots=self.snapshot.slots + (row,))
         self.seen.add(p.key)
@@ -376,11 +429,14 @@ class PaperQueue:
                     break
             return result
 
+    def preview(self, x, *, swap=True):
+        return propose(self.snapshot, x, swap=swap)
+
     def submit(self, x, *, swap=True):
         with self._lock:
             if self.frozen or self.waiting is not None:
                 return Decision("blocked")
-            d = propose(self.snapshot, x, swap=swap)
+            d = self.preview(x, swap=swap)
             if d.key and d.key in self.seen:
                 return Decision("duplicate", d.key)
             if d.action == "paper_reserve":
@@ -432,6 +488,10 @@ class PaperQueue:
                 not isinstance(fresh, Request)
                 or fresh.plan != requested.plan
                 or propose(new, fresh, swap=False).action != "paper_reserve"
+                or (
+                    type(requested.plan) is SplitPlan
+                    and (fresh.risk > requested.risk or fresh.margin > requested.margin)
+                )
             ):
                 return Decision("abandon")
             return self._reserve(fresh)
