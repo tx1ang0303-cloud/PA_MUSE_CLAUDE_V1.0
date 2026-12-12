@@ -45,8 +45,19 @@ def process(s, files, inputs, out, stock, warmup=False):
     )
 
 
-def main(inputs, out, stock=False, warmup=False, reserved=False, repeat=None):
-    if sum((stock, warmup, reserved, bool(repeat))) > 1:
+def main(
+    inputs,
+    out,
+    stock=False,
+    warmup=False,
+    reserved=False,
+    repeat=None,
+    fresh=None,
+    holdout=False,
+):
+    if holdout and not fresh:
+        raise ValueError("choose a holdout year")
+    if sum((stock, warmup, reserved, bool(repeat), bool(fresh))) > 1:
         raise ValueError("choose one archive group")
     inputs.mkdir(exist_ok=True, parents=True)
     out.mkdir(exist_ok=True, parents=True)
@@ -74,6 +85,15 @@ def main(inputs, out, stock=False, warmup=False, reserved=False, repeat=None):
             periods = [("2026-01-01", "2026-07-01"), ("2026-07-01", "2026-12-01")]
         else:
             raise ValueError("unknown repeat year")
+    if fresh:
+        specs = json.loads(
+            (HERE / ("final_holdout.json" if holdout else "untouched.json")).read_text()
+        )
+        names = [
+            s for s, r in specs.items() if fresh == 2026 or r["instCategory"] == "1"
+        ]
+        if fresh == 2026:
+            periods = [("2026-01-01", "2026-07-01"), ("2026-07-01", "2026-12-01")]
     manifest = inputs / "index.json"
     if not manifest.exists():
         links = {}
@@ -116,7 +136,7 @@ def main(inputs, out, stock=False, warmup=False, reserved=False, repeat=None):
                 files,
                 inputs,
                 out,
-                stock or reserved or repeat == 2026,
+                stock or reserved or repeat == 2026 or fresh == 2026,
                 warmup,
             )
             if i % 5 == 0:
@@ -146,5 +166,7 @@ if __name__ == "__main__":
     ap.add_argument("--warmup", action="store_true")
     ap.add_argument("--reserved", action="store_true")
     ap.add_argument("--repeat", type=int, choices=(2025, 2026))
+    ap.add_argument("--fresh", type=int, choices=(2025, 2026))
+    ap.add_argument("--holdout", action="store_true")
     p = ap.parse_args()
-    main(p.source, p.cache, p.stock, p.warmup, p.reserved, p.repeat)
+    main(p.source, p.cache, p.stock, p.warmup, p.reserved, p.repeat, p.fresh, p.holdout)

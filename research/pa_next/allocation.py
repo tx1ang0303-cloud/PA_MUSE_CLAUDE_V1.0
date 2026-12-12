@@ -15,7 +15,38 @@ def money(n):
     return Decimal(str(n))
 
 
+@dataclass(frozen=True, slots=True)
+class Scored(Plan):
+    asof: int
+    grade: int
+    model: str
+
+
 def quality(plan):
+    raw = room_quality(plan)
+    if not raw or type(plan) is Plan:
+        return raw
+    if (
+        type(plan) is not Scored
+        or type(plan.grade) is not int
+        or not 0 < plan.grade <= 200
+        or plan.model not in ("staged", "swing")
+        or type(plan.asof) is not int
+        or (plan.asof + 28800 + 3 * 86400) % 604800 != 0
+        or not plan.asof <= plan.end < plan.asof + 604800
+    ):
+        return 0
+    return plan.grade
+
+
+def comparable(a, b):
+    return type(a) is type(b) and (
+        type(a) is Plan
+        or (type(a) is Scored and a.asof == b.asof and a.model == b.model)
+    )
+
+
+def room_quality(plan):
     """Cost-adjusted room at decision time. No fill or outcome information."""
     if (
         not isinstance(plan, Plan)
@@ -220,7 +251,11 @@ def propose(s, x, *, swap=True):
         return Decision("paper_reserve", key)
     if swap is True:
         for a in sorted(
-            (a for a in reversed(s.slots) if replaceable(s, a)),
+            (
+                a
+                for a in reversed(s.slots)
+                if replaceable(s, a) and comparable(x.plan, a.request.plan)
+            ),
             key=lambda a: quality(a.request.plan),
         ):
             if quality(x.plan) <= quality(a.request.plan):
@@ -270,6 +305,8 @@ class PaperQueue:
             if self.frozen or self.waiting is not None:
                 return [Decision("blocked")]
             accepted = [x for x in requests if allowed(self.snapshot, x)]
+            if any(not comparable(x.plan, accepted[0].plan) for x in accepted):
+                return [Decision("blocked")]
             if len({x.plan.key for x in accepted}) != len(accepted):
                 return [Decision("duplicate")]
             result = []

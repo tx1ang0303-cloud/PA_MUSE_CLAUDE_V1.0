@@ -5,6 +5,7 @@ from math import isfinite
 
 from allocation import quality
 from exits import grid, ratchet
+from stage_exit import Stages
 
 FEE = 0.0007
 
@@ -65,12 +66,20 @@ def walk(
     hours=24,
     secure=False,
     funding_guard=False,
+    premise=None,
+    trace=None,
+    stage_rule="trim",
 ):
     if (
         owner != "system"
         or type(secure) is not bool
         or type(funding_guard) is not bool
+        or (premise is None and stage_rule != "trim")
         or (secure and mode != "swing")
+        or (
+            premise is not None
+            and (secure or not funding_guard or mode != "swing" or order != "capped")
+        )
         or mode not in {"fixed", "split", "guard", "swing"}
         or order not in {"limit", "stop", "capped"}
         or type(hours) is not int
@@ -86,6 +95,13 @@ def walk(
     last = min(p.end + hours * 3600, p.exit_by or p.end + hours * 3600)
     tail = deque(maxlen=60)
     planned = unit(p)
+    stages = (
+        Stages(d, p.entry, planned, premise, tick, FEE, stage_rule)
+        if premise is not None
+        else None
+    )
+    first_sale = 0
+    final_px = trim_px = 0.0
     stop = p.stop
     first = None
     entry = None
@@ -102,12 +118,13 @@ def walk(
     reason = ""
 
     def close(size, price):
-        nonlocal gross, cost, remaining
+        nonlocal gross, cost, remaining, final_px
         if size <= 0 or size > remaining:
             raise ValueError("invalid close quantity")
         gross += d * (price - entry) * size
         cost += price * size * FEE
         remaining -= size
+        final_px = price
 
     for stamp, op, hi, lo, c, vol in data:
         t = int(stamp)
@@ -166,6 +183,11 @@ def walk(
             close(remaining, op)
             reason = "time"
             break
+        if stages and stages.next_open(
+            t, op, entry, remaining, first, gross, cost, carry
+        ):
+            close(0.5, op)
+            trim_px = op
         valid_open = not opening or order != "limit"
         if valid_open and d * (op - p.target) >= 0:
             # If entry and target gapped together, close at the opening print.
@@ -173,7 +195,9 @@ def walk(
             reason = "gap_target"
             break
         if valid_open and mode != "fixed" and first is None and d * (op - half) >= 0:
-            close(0.5, op if opening else half)
+            if remaining == 1:
+                close(0.5, op if opening else half)
+                first_sale = t
             first = t
         if d * (adverse - stop) <= 0:
             level = half if mode != "fixed" and first is None else p.target
@@ -186,7 +210,9 @@ def walk(
             reason = "stop"
             break
         if mode != "fixed" and first is None and d * (fav - half) >= 0:
-            close(0.5, half)
+            if remaining == 1:
+                close(0.5, half)
+                first_sale = t
             first = t
         if d * (fav - p.target) >= 0:
             close(remaining, p.target)
@@ -206,7 +232,37 @@ def walk(
                 stop = adjusted
                 updates += 1
         adjust = False
-        if (t + 60) % 900 == 0:
+        if stages is not None:
+            extreme = None
+            if first is not None and (t + 60) % 900 == 0 and t - start >= 3540:
+                extreme = d * min(d * px for stamp, px in tail if stamp > t - 3600)
+            new = stages.observe(
+                t + 60,
+                c,
+                mark - cost - c * remaining * FEE,
+                remaining,
+                first,
+                stop,
+                entry,
+                gross,
+                cost,
+                carry,
+                extreme,
+                peak,
+            )
+            if d * (new - stop) < 0:
+                raise AssertionError("widening stage")
+            if trace is not None:
+                trace.append(
+                    (t + 60, remaining, stop, new, stages.floor, stages.reduced, first)
+                )
+            if new != stop:
+                updates += 1
+                if d * (new - c) >= 0:
+                    exit_next = True
+                else:
+                    stop = new
+        elif (t + 60) % 900 == 0:
             if mode == "swing":
                 new = stop
                 if first is not None:
@@ -245,7 +301,7 @@ def walk(
     if remaining != 0 or d * (stop - p.stop) < 0:
         raise AssertionError("unsafe settlement")
     net = gross - cost - carry
-    return dict(
+    event = dict(
         key=p.key,
         symbol=p.symbol,
         market=p.market,
@@ -258,7 +314,7 @@ def walk(
         stop=stop,
         half=half,
         target=p.target,
-        first=first or 0,
+        first=first_sale if stages else first or 0,
         exit_end=t + 60,
         reason=reason,
         updates=updates,
@@ -277,3 +333,13 @@ def walk(
         overrun=int(net < -planned),
         stress_overrun=int(net - cost < -planned),
     )
+    if stages:
+        event.update(
+            trim=stages.reduced,
+            trim_px=trim_px,
+            final_px=final_px,
+            milestone=first or 0,
+            stress_peak15=stages.high / planned,
+            floor_r=stages.floor / planned if stages.floor is not None else None,
+        )
+    return event

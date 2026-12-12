@@ -1,0 +1,6 @@
+{
+  "timing": "After inspecting A/B and first new cohort C. No re-fitting to D. Only the following variant is tested on the last new cohort.",
+  "hypothesis": "Positive stressed swing lower score defines eligibility, then room-v1 batch before reserving, ladder after entry. No half-loss trim. At 15m closed stress mark of +0.5R cap the stressed loss at -0.5R, at +1R protect half its best 15m mark. At TP1 bank half, protect that half net of its stressed costs, with 5bp buffer, then trail on closed hourly extremes. Never widen, never add, never fill back at a crossed level.",
+  "universe": "D adds all remaining 22 eligible crypto swaps listed before 2025, plus 22 US-session equity and ETF proxies fixed in final_holdout.json. Isolate D from all model fitting. Run D alone, then combined with original and A/B/C. Same sampling dates. Same-clock batch first. Diagnostic only, no production use.",
+  "acceptance": "Unchanged PA-17 gates on all periods and both markets with stress, block lower bounds, risk overruns, protection breaches, and unverified liquidity. No parameter changes on these results."
+}
