@@ -1,0 +1,7 @@
+{
+ "scope": "PA Next 22 offline. Locked PA21 plans, budgets, five slots, 50/50 staged exits, manual positions untouched. No private endpoints, no production changes.",
+ "depth": "Census over PA21's 60 batch account ledgers. Include each leg whose maximum modeled notional across ledgers exceeds 10% of reported one-minute turnover, all stock-linked legs and all G26_shared filled paths. Add 4 deterministic controls per crypto year and leg below the cutoff. Report overlap and omissions explicitly. This sample is diagnostic only, never use post-fill turnover to select entries.",
+ "clock": "Check actual trade prints for each selected minute, reconstruct L2 by replaying the latest preceding full snapshot and absolute updates. Simulate 250 ms after first trigger, sensitivities 50 ms and 1000 ms. Never report actual fills or assume future depth in the allocation. Keep cash-risk and margin caps fixed.",
+ "account": "Full 2025 and 2026 signal pools, all instrument subsets and all six prior gates. Compare prior ledger and a prior-only volume cap, then test a causal PA confirmation before opening on the base, mirror and shared signals. Treat no trades or insufficient observations as nonpassing. Controls and incremental tests are retrospective.",
+ "criteria": "Same PA21 risk and return requirements. Observe liquidity for entry and both sales. Report non-executable assumptions, breached floors, red after green, stress and interval, slots, and confirm-before-replace. No claimed guarantee of stable net gains."
+}

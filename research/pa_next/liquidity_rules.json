@@ -1,0 +1,8 @@
+{
+ "fixed_before_account_replay":true,
+ "sets":["2025","2026","D25","D26","E26","F26","G26","expanded","combined","all"],
+ "sizing":"Retain PA21 baseline. Main sizing change caps by 10% of the second lowest closed minute turnover over the preceding 15 minutes, never above prior median-based cap. A zero lower bound blocks opening. Keep order budgets, lot increments and fees.",
+ "retest":"After the first 1m trigger, require a close through the entry in its directional half of the bar. Reject a prior stop or T1 touch. Place at the original trigger for remaining validity only. Require one tick penetration, same-bar adverse move first and cap upside at the close when penetration occurs after open. No new risk. Simulate gap risk. This is a system-entry research hypothesis.",
+ "designs":"All six original gates using original and lower-tail caps. Also test retest with lower-tail cap for base, mirror and shared, and isolate retest with prior cap for those three. Keep G and E/F results separate despite earlier use.",
+ "gates":"Cross-year, market and period stability. Retain PA21 rules. In addition, flag above 10% participation on any execution leg. No missing windows or ignoring failures. Queue comparisons are analytical; no automatic deployment."
+}

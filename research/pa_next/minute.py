@@ -70,9 +70,20 @@ def walk(
     premise=None,
     trace=None,
     stage_rule="trim",
+    retest=False,
 ):
     if (
         owner != "system"
+        or type(retest) is not bool
+        or (
+            retest
+            and (
+                stage_rule != "reserve"
+                or order != "capped"
+                or mode != "swing"
+                or premise is None
+            )
+        )
         or (
             isinstance(p, SplitPlan)
             and (
@@ -132,6 +143,7 @@ def walk(
     tracker = None
     protected = 0
     structures = 0
+    confirmed = False
 
     def close(size, price):
         nonlocal gross, cost, remaining, final_px
@@ -168,8 +180,25 @@ def walk(
         fav, adverse = (hi, lo) if d == 1 else (lo, hi)
         opening = False
         if entry is None:
-            if order == "limit":
+            if retest and not confirmed:
+                if d * (fav - p.entry) < 0:
+                    continue
+                if (
+                    d * (adverse - p.stop) <= 0
+                    or d * (fav - half) >= 0
+                    or d * (c - p.entry) <= 0
+                    or d * (c - (hi + lo) / 2) <= 0
+                    or t + 60 >= p.expiry
+                ):
+                    return None
+                confirmed = True
+                continue
+            if retest and d * (op - half) >= 0:
+                return None
+            if order == "limit" or retest:
                 if d * (p.entry - adverse) < tick * (1 - 1e-8):
+                    if retest and d * (fav - half) >= 0:
+                        return None
                     continue
                 # No passive improvement. If the order was not filled at the open,
                 # only the close is certain to occur after the penetration.
@@ -196,7 +225,11 @@ def walk(
         if mode == "swing":
             tail.append((t, adverse))
         # Time exits execute on the next observed trade after the deadline.
-        if exit_next or d * (op - stop) <= 0 and (not opening or order == "limit"):
+        if (
+            exit_next
+            or d * (op - stop) <= 0
+            and (not opening or order == "limit" or retest)
+        ):
             close(remaining, op)
             reason = "crossed_guard" if exit_next else "gap_stop"
             break
@@ -209,7 +242,7 @@ def walk(
         ):
             close(0.5, op)
             trim_px = op
-        valid_open = not opening or order != "limit"
+        valid_open = not opening or (order != "limit" and not retest)
         if valid_open and d * (op - p.target) >= 0:
             # If entry and target gapped together, close at the opening print.
             close(remaining, op if opening else p.target)
@@ -224,7 +257,12 @@ def walk(
             level = half if mode != "fixed" and first is None else p.target
             ambiguous = (
                 ambiguous
-                or (opening and order != "limit" and d * (op - p.entry) < 0)
+                or (
+                    opening
+                    and order != "limit"
+                    and not retest
+                    and d * (op - p.entry) < 0
+                )
                 or d * (fav - level) >= 0
             )
             close(remaining, stop)
