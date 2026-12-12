@@ -71,9 +71,14 @@ def walk(
     trace=None,
     stage_rule="trim",
     retest=False,
+    overlay="none",
 ):
     if (
         owner != "system"
+        or (
+            overlay != "none"
+            and (stage_rule != "reserve" or not isinstance(p, SplitPlan) or retest)
+        )
         or type(retest) is not bool
         or (
             retest
@@ -120,7 +125,7 @@ def walk(
     tail = deque(maxlen=60)
     planned = unit(p)
     stages = (
-        Stages(d, p.entry, planned, premise, tick, FEE, stage_rule)
+        Stages(d, p.entry, planned, premise, tick, FEE, stage_rule, overlay=overlay)
         if premise is not None
         else None
     )
@@ -309,6 +314,7 @@ def walk(
                 extreme,
                 peak,
                 seasoned=t - start >= (1800 if p.market == "stock" else 14400),
+                held_seconds=t + 60 - start,
                 reserve=remaining * p.entry * debit_rate(rates, t + 60, d)
                 if stage_rule == "reserve"
                 else 0.0,
@@ -410,6 +416,8 @@ def walk(
         stress_overrun=int(net - cost < -planned),
     )
     if stages:
+        if overlay != "none":
+            event.update(cut_signal=stages.cut_signal, overlay=overlay)
         if stage_rule in EARLY:
             event.update(
                 protected=protected, structures=structures, adverse_at=stages.adverse_at

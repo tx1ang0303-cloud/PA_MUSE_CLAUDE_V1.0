@@ -43,6 +43,8 @@ class Stages:
     high: float = 0.0
     floor: float | None = None
     adverse_at: int = 0
+    overlay: str = "none"
+    cut_signal: int = 0
 
     def __post_init__(self):
         if (
@@ -52,6 +54,8 @@ class Stages:
                 for x in (self.initial, self.risk, self.edge, self.tick, self.fee)
             )
             or self.fee >= 0.5
+            or self.overlay not in ("none", "cut", "flat", "both")
+            or (self.overlay != "none" and self.method != "reserve")
             or self.method not in ("trim", "milestone", "ladder", "minute_lock", *EARLY)
         ):
             raise ValueError("bad stage inputs")
@@ -63,7 +67,8 @@ class Stages:
         if self.reduced or first is not None or left != 1 or t < self.last:
             raise ValueError("duplicate or premature trim")
         pnl = gross + self.side * (price - entry) - 2 * (cost + self.fee * price) - paid
-        if self.side * (price - self.edge) < 0 and pnl < 0:
+        level = self.initial if self.overlay in ("cut", "both") else self.edge
+        if self.side * (price - level) < 0 and pnl < 0:
             self.reduced = t
             return True
         return False
@@ -85,6 +90,7 @@ class Stages:
         *,
         seasoned=False,
         reserve=0.0,
+        held_seconds=0,
     ):
         if left not in (1.0, 0.5) or not all(
             isfinite(x) for x in (mark, stressed, stop, entry, gross, cost, paid)
@@ -98,6 +104,16 @@ class Stages:
         ):
             raise ValueError("invalid reserve")
         if stamp % 900 == 0:
+            if (
+                self.overlay in ("cut", "both")
+                and held_seconds >= 900
+                and left == 1
+                and first is None
+                and d * (mark - self.initial) < 0
+                and stressed <= -0.5 * self.risk
+            ):
+                self.pending = True
+                self.cut_signal = stamp
             if (
                 self.method in ("recover", "reserve")
                 and seasoned is True
@@ -143,14 +159,22 @@ class Stages:
             self.method in ("recover", "reserve") and 0 < self.adverse_at < stamp
         )
         if (
-            (self.method in ("green", "half") or recovered)
+            (
+                self.method in ("green", "half")
+                or recovered
+                or self.overlay in ("flat", "both")
+            )
             and first is None
-            and left == 1
+            and (left == 1 or (self.overlay != "none" and self.reduced))
         ):
             trigger = self.initial * 0.0005 + 2 * self.tick
             if self.method == "half":
                 trigger = max(trigger, 0.5 * self.risk)
             # Funding receipts are not used to justify a new floor.
+            if self.overlay in ("flat", "both") or (
+                self.overlay == "cut" and self.reduced
+            ):
+                trigger = left * trigger + reserve
             if stressed + min(0.0, paid) >= trigger:
                 self.floor = max(0.0, self.floor or 0.0)
         new = stop
@@ -159,7 +183,15 @@ class Stages:
             if self.method != "trim":
                 # Keep the half already realized after its stressed fees, before funding.
                 part = gross - 2 * (cost - left * entry * self.fee)
-            self.floor = max(0.0, self.floor or 0.0, part)
+            # A prior defensive sale consumes the TP1 quantity. The target
+            # touch alone does not guarantee recovery of the realized loss.
+            if (
+                self.overlay == "none"
+                or not self.reduced
+                or stressed + min(0.0, paid)
+                >= left * (self.initial * 0.0005 + 2 * self.tick) + reserve
+            ):
+                self.floor = max(0.0, self.floor or 0.0, part)
             if extreme is not None:
                 new = ratchet(d, new, grid(extreme - d * self.tick, self.tick, -d))
         if self.floor is None:

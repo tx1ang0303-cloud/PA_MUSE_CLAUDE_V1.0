@@ -42,7 +42,19 @@ def caches(args):
     return meta, hold, rows, bykey
 
 
-def replay(plan, r, meta, hold, a, f, *, rule="ladder", trace=None, retest=False):
+def replay(
+    plan,
+    r,
+    meta,
+    hold,
+    a,
+    f,
+    *,
+    rule="ladder",
+    trace=None,
+    retest=False,
+    overlay="none",
+):
     s = plan.symbol
     e = walk(
         plan,
@@ -59,6 +71,7 @@ def replay(plan, r, meta, hold, a, f, *, rule="ladder", trace=None, retest=False
         stage_rule=rule,
         trace=trace,
         retest=retest,
+        overlay=overlay,
     )
     if e:
         e.update(

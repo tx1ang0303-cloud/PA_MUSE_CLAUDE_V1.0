@@ -1,0 +1,25 @@
+{
+  "version": "PA25",
+  "status": "offline_only",
+  "discovery": "PA24 and six exploratory entry horizons on prior rows only",
+  "holdouts_utc8": {
+    "summer": [
+      "2023-07-08",
+      "2023-08-28"
+    ],
+    "winter": [
+      "2023-11-08",
+      "2024-01-28"
+    ]
+  },
+  "universe": "edge_universe.json; reject symbol per block on corrupt or incomplete records, no bridging; PA24 2025 non-reserved for breadth, all admitted for signals",
+  "old": [
+    "2024",
+    "2025",
+    "2026 whole"
+  ],
+  "entry": "PA23 first and second pullback pooled, 15min prior, 5bp collar, earliest valid fill; compare first, second, abc and aligned (directional signal body and close inside favorable half). PA24 shock sizing 1%, 5 joint slots. No asynchronous replacement credit.",
+  "exit": "reserve as control. cut half once before first profit on adverse 15min close at least 15min since entry and double-fee mark <= -0.5R behind trigger, execute next active open still adverse and net negative after gap-stop and deadline priority. No second half sale until final exit. flat adds early stressed break-even after 5bp+2 ticks before first, disregarding positive funding. both includes cut and flat. No widening.",
+  "primary": "pooled both vs reserve on both new blocks. Each must improve stressed net and reduce ordinary drawdown, not increase peak-to-loss count or amount of giveback. Each positive at 14 and 19bp and after removing largest profit at 14bp. Also require positive stress in all prior years and both markets in 2026, no overrun or size breaches, executable depth and live acknowledgments before consideration.",
+  "secondary": "isolated initial-stop horizons (5,15,60,240,1440,4320 min), conditional cuts, matched entry effects and account deltas are descriptive. No selection by new results."
+}

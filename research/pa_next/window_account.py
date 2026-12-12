@@ -3,10 +3,11 @@
 from collections import Counter
 from dataclasses import asdict, dataclass, replace
 from itertools import groupby
-from math import isfinite
 
 from account import amounts, choose, day
 from allocation import quality
+from edge_budget import ceilings
+from edge_budget import shock_rate as shock_rate
 from verify_minute import require
 
 
@@ -33,29 +34,6 @@ class Exposure:
                 filled=1,
             )
         return replace(self.original, state="reserved", exchange_id="")
-
-
-def shock_rate(plan, gap):
-    """Cost per reserved notional if the exit gaps past the ORIGINAL stop."""
-    if type(gap) is not float or gap not in (0.01, 0.02) or not quality(plan):
-        raise ValueError("invalid adverse scenario")
-    d = plan.side
-    entry = plan.entry * (1 + d * 0.0005)
-    exit_level = plan.stop - d * gap * plan.entry
-    if exit_level <= 0:
-        raise ValueError("invalid adverse price")
-    return (d * (entry - exit_level) + 0.0019 * (entry + exit_level)) / (
-        plan.entry * 1.001
-    )
-
-
-def ceilings(block, held, caps, capital):
-    if not isfinite(capital) or capital <= 0 or len(held) > 5 or not block:
-        raise ValueError("bad capital or occupancy")
-    used = sum(shock_rate(x.request.plan, 0.01) * x.margin for x in held)
-    slots = max(1, min(5 - len(held), len(block)))
-    budget = max(0.0, min(capital * 0.0025, (capital * 0.0125 - used) / slots))
-    return {p.key: min(caps[p.key], budget / shock_rate(p, 0.01)) for p in block}
 
 
 def run(seq, meta, caps, guards, pending, ledger, *, shock=False):

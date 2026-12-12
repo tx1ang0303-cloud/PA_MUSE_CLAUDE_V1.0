@@ -1,0 +1,15 @@
+{
+  "summer": [
+    "2023-07-08",
+    "2023-08-28"
+  ],
+  "winter": [
+    "2023-11-08",
+    "2024-01-28"
+  ],
+  "exact": [
+    "2023-08-22",
+    "2023-08-28"
+  ],
+  "amendment": "Before PnL. 2023-07-01 through Aug 20 vol_quote absent. summer exploratory proxy vol * snapshot ctVal * minute low, require later paired vol_ccy equals contracts * ctVal in same block. exact uses same verified frames but entries only from Aug 22 and requires direct quote amounts for sizing and execution. Funding stamps in first 60s assigned to opening settlement before trades, as in PA24. No results usable as proof for release."
+}

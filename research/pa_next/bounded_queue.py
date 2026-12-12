@@ -1,6 +1,7 @@
 """Paper queue that preserves the incumbent's two budgets across cancellation."""
 
 from allocation import PaperQueue, Request, money, propose, split_rooms
+from edge_budget import swap_limit
 from safety import positive
 
 
@@ -15,11 +16,14 @@ def within(new, old):
 
 
 class BoundedQueue(PaperQueue):
-    def __init__(self, snapshot, *, edges=None, dual=False):
+    def __init__(self, snapshot, *, edges=None, dual=False, shock=False):
         super().__init__(snapshot)
         if type(dual) is not bool or dual and edges is not None:
             raise ValueError("choose a single comparison rule")
         self.dual = dual
+        if type(shock) is not bool or (shock and not dual):
+            raise ValueError("shock requires dual confirmation")
+        self.shock = shock
         self.edges = None if edges is None else dict(edges)
 
     @property
@@ -31,6 +35,8 @@ class BoundedQueue(PaperQueue):
             return False
         if self.dual:
             if not isinstance(old.request, Request):
+                return False
+            if self.shock and x.margin > swap_limit(x.plan, old):
                 return False
             before = split_rooms(old.request.plan)
             after = split_rooms(x.plan)

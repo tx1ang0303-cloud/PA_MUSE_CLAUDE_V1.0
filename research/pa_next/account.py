@@ -19,6 +19,7 @@ from allocation import (
     weaker,
 )
 from bounded_queue import BoundedQueue
+from edge_budget import ceilings, swap_limit
 from minute import unit
 from safety import exposure, group, positive
 
@@ -57,7 +58,8 @@ def resize(queue, x, spec, capital, cap):
     s = queue.snapshot
     attempted = False
     for old in weaker(s, x):
-        a = amounts(x.plan, spec, capital, old, notional=cap)
+        limit = min(cap, swap_limit(x.plan, old)) if queue.shock else cap
+        a = amounts(x.plan, spec, capital, old, notional=limit)
         if a is None:
             attempted = True
             continue
@@ -83,7 +85,12 @@ def choose(
     delay=None,
     edges=None,
     dual=False,
+    shock=False,
 ):
+    if type(shock) is not bool or (
+        shock and not (dual and delay is not None and caps is not None)
+    ):
+        raise ValueError("guarded replacement requires capped, delayed, dual mode")
     if type(dual) is not bool or dual and (policy != "bounded" or edges is not None):
         raise ValueError("dual targets require bounded paper mode without scores")
     if edges is not None and policy != "bounded":
@@ -122,7 +129,13 @@ def choose(
             5,
             directions=rules,
         ),
-        **({"dual": True} if dual else {} if edges is None else {"edges": edges}),
+        **(
+            {"dual": True, "shock": shock}
+            if dual
+            else {}
+            if edges is None
+            else {"edges": edges}
+        ),
     )
     counts = Counter()
     if queue.frozen:
@@ -276,7 +289,18 @@ def run(
     delay=None,
     edges=None,
     dual=False,
+    shock=False,
 ):
+    if type(shock) is not bool or (
+        shock
+        and (
+            caps is None
+            or policy not in ("fifo", "bounded")
+            or not input_order
+            or (policy == "bounded" and (delay is None or not dual))
+        )
+    ):
+        raise ValueError("bad stress replay policy")
     if type(dual) is not bool or dual and (policy != "bounded" or edges is not None):
         raise ValueError("invalid dual target configuration")
     active = {}
@@ -305,6 +329,10 @@ def run(
         block = list(items)
         if now <= last or len({p.symbol for p in block}) != len(block):
             raise ValueError("signal conflict")
+        if shock and (
+            (last and now - last < 900) or any(p.expiry != now + 900 for p in block)
+        ):
+            raise ValueError("overlapping pending replay requires a persistent book")
         last = now
         for p in block:
             if not quality(p) or p.key in seen:
@@ -320,19 +348,22 @@ def run(
         if frozen or capital <= 0:
             counts["daily_freeze"] += len(block)
             continue
+        held = [r[1] for r in active.values()]
+        limits = ceilings(block, held, caps, capital) if shock else caps
         selected, sizes, changes, reject = choose(
             now,
             block,
-            [r[1] for r in active.values()],
+            held,
             capital,
             specs,
             policy,
-            caps,
+            limits,
             input_order=input_order,
             side_limits=side_limits,
             delay=delay,
             edges=edges,
             dual=dual,
+            shock=shock and policy == "bounded",
         )
         counts.update(reject)
         swaps.extend(changes)

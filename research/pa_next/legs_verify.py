@@ -96,7 +96,7 @@ def signals(src, tape, table, stats):
             y, s, m = cat["period"], cat["symbol"], cat["market"]
             b = frames[y + "_" + s]
             stats["histories"] += 1
-            for q in scan(b, s, m, tape.meta[s], int(y)):
+            for q in scan(b, s, m, tape.meta[s], int(y) if y.isdigit() else y):
                 key = q["key"]
                 require(key not in seen)
                 seen.add(key)
