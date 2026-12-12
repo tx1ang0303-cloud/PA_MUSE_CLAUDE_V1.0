@@ -1,0 +1,20 @@
+{
+  "version": "PA23",
+  "scope": "offline only; no deployment",
+  "base": "ea36dbfecf5f97d3fc46ecc53a885c412073df26",
+  "decision": "No selection by PnL. Primary ABC on all original 437 during 2026; replication 2025; new H isolated and expanded as sensitivity. Cohort H category 3 uses same US observation hours irrespective of underlying, not native session evidence.",
+  "universe": "H = all remaining normal linear USDT swaps in cached catalog categories 1/3 listed [2026-07-01,2026-10-01) UTC+8. Require 52 complete instruments or publish H as unavailable. Survivorship applies.",
+  "window": "tz +08, Feb 1 to Dec 28 exclusive 2025, Feb 1 to Nov 27 exclusive 2026. Each starts flat at 500. Bars: crypto 4h and equity-linked 30m US window. Only original non-heldout breadth. Stocks with >=60m to close, pullback must stay in session.",
+  "trend": "Strict 20-bar high and close above previous 19 highs, rising minimum from first 10 to second 10; mirrored shorts. First pullback within next 8 bars. New test of peak or break of 20 bar base resets.",
+  "count": "One opportunity per count per impulse. First strictly lower high with lower low for H1 setup. Higher high arms first attempt, consecutive extensions are same leg. Wait for a lower high with a lower low to arm H2. Reject ambiguous outside advances. Equal highs pause. Only the earliest setup per count, even when filtered out.",
+  "abc": "H2 plus pullback no deeper than half impulse, distinct second leg >= 1/3 of first, final close in directional half of bar, no 3 consecutive opposing bodies ending at signal. Signed mirror for L2.",
+  "order": "Trigger 1 tick beyond final closed setup bar, 15 min capped stop, expires even if missed. Pre-fill adverse excursion does not cancel order. Stop 1 tick outside full pullback. TP1 prior peak, TP2 project full pullback past peak, half each. Stop distance >=3x roundtrip stressed fee; TP1 >=0.5 stressed R, ranking halves, direction neutral and liquidity tail from PA22.",
+  "compare": [
+    "first attempt reserve",
+    "second attempt reserve",
+    "abc reserve (primary)",
+    "abc early green (protection sensitivity)"
+  ],
+  "diagnostics": "Identical rules in earlier D25/D26/E26/F26/G26, H26 and all+H. 64 ordered permutations including delayed cancellation for primary and previous year. Paired weekly differences, not independent tests.",
+  "gate": "No claim if any prior PA22 net/stress/volume/risk/retention/interval/sample condition fails. Report unverified depth and fee sensitivity regardless. Never treat in-sample or overlapping accounts as future evidence."
+}

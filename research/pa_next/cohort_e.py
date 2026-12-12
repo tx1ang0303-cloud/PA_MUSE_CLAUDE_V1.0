@@ -10,7 +10,7 @@ from earlier import process
 
 
 def download(dest, out, cohort="e"):
-    if cohort not in ("e", "f", "g"):
+    if cohort not in ("e", "f", "g", "h"):
         raise ValueError("unknown group")
     names = json.loads((HERE / ("cohort_" + cohort + ".json")).read_text())
     dest.mkdir(exist_ok=True)
@@ -25,7 +25,7 @@ def download(dest, out, cohort="e"):
                     ("2026-01-01", "2026-07-01"),
                     ("2026-07-01", "2026-12-01"),
                 ]:
-                    if category == "3" and end == "2026-07-01":
+                    if (category == "3" or cohort == "h") and end == "2026-07-01":
                         continue
                     for typ in (2, 3):
                         links.update(inventory(pool[i : i + 5], start, end, typ))
@@ -55,7 +55,7 @@ def download(dest, out, cohort="e"):
             if not files or any(v.startswith("ERROR") for v in files.values()):
                 print("missing", s, flush=True)
                 continue
-            listing = names[s]["listTime"] if cohort == "g" else None
+            listing = names[s]["listTime"] if cohort in ("g", "h") else None
             tasks[s] = cpu.submit(
                 process, s, files, dest, out, True, listing_ms=listing
             )
@@ -82,6 +82,6 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser()
     cli.add_argument("archives", type=Path)
     cli.add_argument("cache", type=Path)
-    cli.add_argument("--cohort", choices=["e", "f", "g"], default="e")
+    cli.add_argument("--cohort", choices=["e", "f", "g", "h"], default="e")
     a = cli.parse_args()
     download(a.archives, a.cache, a.cohort)

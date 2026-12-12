@@ -1,6 +1,6 @@
 """Paper queue that preserves the incumbent's two budgets across cancellation."""
 
-from allocation import PaperQueue, Request, money, propose
+from allocation import PaperQueue, Request, money, propose, split_rooms
 from safety import positive
 
 
@@ -15,13 +15,36 @@ def within(new, old):
 
 
 class BoundedQueue(PaperQueue):
-    def __init__(self, snapshot, *, edges=None):
+    def __init__(self, snapshot, *, edges=None, dual=False):
         super().__init__(snapshot)
+        if type(dual) is not bool or dual and edges is not None:
+            raise ValueError("choose a single comparison rule")
+        self.dual = dual
         self.edges = None if edges is None else dict(edges)
+
+    @property
+    def recheck(self):
+        return self.dual or self.edges is not None
 
     def better(self, x, old):
         if not within(x, old):
             return False
+        if self.dual:
+            if not isinstance(old.request, Request):
+                return False
+            before = split_rooms(old.request.plan)
+            after = split_rooms(x.plan)
+            # Each half must offer strictly more projected cash at its own
+            # target. Never infer a fill probability from this comparison.
+            return bool(
+                before
+                and after
+                and min(*before, *after) > 0
+                and all(
+                    b * money(x.risk) - a * money(old.risk) > money("0.00000002")
+                    for a, b in zip(before, after, strict=True)
+                )
+            )
         if self.edges is None:
             return True
         if old.request is None:
@@ -54,7 +77,7 @@ class BoundedQueue(PaperQueue):
             if self.waiting is not None and (
                 not within(fresh, self.waiting[1])
                 or (
-                    self.edges is not None
+                    self.recheck
                     and (
                         fresh.plan != self.waiting[1].plan
                         or not self.better(fresh, self.waiting[0])

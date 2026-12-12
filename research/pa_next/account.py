@@ -62,7 +62,7 @@ def resize(queue, x, spec, capital, cap):
             attempted = True
             continue
         trial = replace(x, risk=a[1], margin=a[2])
-        if queue.edges is not None and not queue.better(trial, old):
+        if queue.recheck and not queue.better(trial, old):
             continue
         if fits(s, trial, [r for r in s.slots if r.key != old.key]):
             return (trial, a), attempted
@@ -82,7 +82,10 @@ def choose(
     side_limits=None,
     delay=None,
     edges=None,
+    dual=False,
 ):
+    if type(dual) is not bool or dual and (policy != "bounded" or edges is not None):
+        raise ValueError("dual targets require bounded paper mode without scores")
     if edges is not None and policy != "bounded":
         raise ValueError("value comparison requires bounded queue")
     if delay is not None and (not input_order or policy != "bounded" or caps is None):
@@ -119,7 +122,7 @@ def choose(
             5,
             directions=rules,
         ),
-        **({} if edges is None else {"edges": edges}),
+        **({"dual": True} if dual else {} if edges is None else {"edges": edges}),
     )
     counts = Counter()
     if queue.frozen:
@@ -272,7 +275,10 @@ def run(
     side_limits=None,
     delay=None,
     edges=None,
+    dual=False,
 ):
+    if type(dual) is not bool or dual and (policy != "bounded" or edges is not None):
+        raise ValueError("invalid dual target configuration")
     active = {}
     high = 0
     capital = day_open = 500.0
@@ -326,6 +332,7 @@ def run(
             side_limits=side_limits,
             delay=delay,
             edges=edges,
+            dual=dual,
         )
         counts.update(reject)
         swaps.extend(changes)
