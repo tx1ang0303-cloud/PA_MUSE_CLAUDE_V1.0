@@ -5,6 +5,27 @@ from math import isfinite
 
 from exits import grid, ratchet
 
+EARLY = ("pivot", "green", "half", "principal", "recover", "reserve")
+
+
+def debit_rate(rates, stamp, d):
+    """Previous eight hourly boundaries. A missing observation adds no assumed debit."""
+    if (
+        type(stamp) is not int
+        or stamp <= 0
+        or stamp % 60
+        or type(d) is not int
+        or d not in (-1, 1)
+    ):
+        raise ValueError("invalid funding clock")
+    if stamp % 3600 < 2700:
+        return 0.0
+    hour = stamp // 3600 * 3600
+    seen = [rates.get(hour - j * 3600, 0.0) for j in range(8)]
+    if not all(map(isfinite, seen)):
+        raise ValueError("invalid funding rate")
+    return max([0.0] + [d * v for v in seen])
+
 
 @dataclass
 class Stages:
@@ -21,6 +42,7 @@ class Stages:
     reduced: int = 0
     high: float = 0.0
     floor: float | None = None
+    adverse_at: int = 0
 
     def __post_init__(self):
         if (
@@ -30,7 +52,7 @@ class Stages:
                 for x in (self.initial, self.risk, self.edge, self.tick, self.fee)
             )
             or self.fee >= 0.5
-            or self.method not in ("trim", "milestone", "ladder", "minute_lock")
+            or self.method not in ("trim", "milestone", "ladder", "minute_lock", *EARLY)
         ):
             raise ValueError("bad stage inputs")
 
@@ -60,13 +82,31 @@ class Stages:
         paid,
         extreme,
         closed_peak=None,
+        *,
+        seasoned=False,
+        reserve=0.0,
     ):
         if left not in (1.0, 0.5) or not all(
             isfinite(x) for x in (mark, stressed, stop, entry, gross, cost, paid)
         ):
             raise ValueError("invalid exposure")
         d = self.side
+        if (
+            not isfinite(reserve)
+            or reserve < 0
+            or (reserve > 0 and self.method != "reserve")
+        ):
+            raise ValueError("invalid reserve")
         if stamp % 900 == 0:
+            if (
+                self.method in ("recover", "reserve")
+                and seasoned is True
+                and not self.adverse_at
+                and left == 1
+                and first is None
+                and stressed <= -0.5 * self.risk
+            ):
+                self.adverse_at = stamp
             self.invalid = (
                 (self.invalid + 1 if self.last + 900 == stamp else 1)
                 if d * (mark - self.edge) < 0
@@ -85,16 +125,34 @@ class Stages:
             if self.high >= self.risk:
                 self.floor = max(self.floor or 0.0, 0.5 * self.high)
             elif (
-                self.method in ("ladder", "minute_lock")
+                self.method in ("ladder", "minute_lock", *EARLY)
                 and self.high >= 0.5 * self.risk
-                and self.floor is None
+                and (self.floor is None or self.floor < -0.5 * self.risk)
             ):
                 self.floor = -0.5 * self.risk
-        if self.method == "minute_lock":
+        if self.method in ("minute_lock", *EARLY):
             if closed_peak is None or not isfinite(closed_peak) or closed_peak < 0:
                 raise ValueError("invalid closed minute peak")
             if closed_peak >= self.risk:
-                self.floor = max(self.floor or 0.0, 0.5 * closed_peak)
+                if self.method in ("principal", "recover", "reserve"):
+                    if first is None:
+                        self.floor = max(self.floor or 0.0, 0.0)
+                else:
+                    self.floor = max(self.floor or 0.0, 0.5 * closed_peak)
+        recovered = (
+            self.method in ("recover", "reserve") and 0 < self.adverse_at < stamp
+        )
+        if (
+            (self.method in ("green", "half") or recovered)
+            and first is None
+            and left == 1
+        ):
+            trigger = self.initial * 0.0005 + 2 * self.tick
+            if self.method == "half":
+                trigger = max(trigger, 0.5 * self.risk)
+            # Funding receipts are not used to justify a new floor.
+            if stressed + min(0.0, paid) >= trigger:
+                self.floor = max(0.0, self.floor or 0.0)
         new = stop
         if first is not None:
             part = 0.0
@@ -108,6 +166,25 @@ class Stages:
             return new
         # Solve for liquidation price under double fees with a 5 bp exit cushion.
         gap = left * self.initial * 0.0005
-        need = (self.floor + gap - gross + 2 * cost + max(0.0, paid)) / left
+        need = (self.floor + gap - gross + 2 * cost + max(0.0, paid) + reserve) / left
         barrier = grid((entry + d * need) / (1 - 2 * d * self.fee), self.tick, d)
         return ratchet(d, new, barrier)
+
+    def on_pullback(self, price, current, mark, entry, paid):
+        if (
+            self.method != "pivot"
+            or not all(map(isfinite, (price, current, mark, entry, paid)))
+            or min(entry, price, mark, current) <= 0
+        ):
+            raise ValueError("invalid structure stop")
+        d = self.side
+        cost = lambda px: (
+            d * (px - entry) - 2 * self.fee * (entry + px) - max(0.0, paid)
+        )
+        if cost(mark) <= 0 or d * (price - current) <= 0 or d * (mark - price) <= 0:
+            return current
+        value = cost(price) - self.initial * 0.0005
+        if value <= -self.risk or self.floor is not None and value <= self.floor:
+            return current
+        self.floor = value
+        return price

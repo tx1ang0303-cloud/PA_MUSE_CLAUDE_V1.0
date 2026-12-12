@@ -1,0 +1,16 @@
+{
+  "scope": "paper only; no live trading. Predefined after inspecting PA19. Fixed swing gate and halves rank.",
+  "unseen": "F, 53 additional crypto from 2025-H2 and 9 named equity-related swaps listed in 2026-11. No training or breadth from F. Evaluate separately and pooled.",
+  "reference": "ladder",
+  "retrospective_after_F": "reserve. On top of recover and only with a stage floor already active, reserve one adverse settlement based on the max observed debit rate from the previous eight hourly boundaries during the last 15 minutes before each possible settlement hour. Use current position and planned entry proxy, no subsequent rate. This was proposed after seeing SENT and does not create an untouched test.",
+  "secondary_after_development_before_F": ["principal: additional break-even floor after 1R net minute peak before TP1, keep original ladder on 15m", "recover: principal plus one recovery attempt when 15m stressed loss reached 0.5R after one full signal horizon had elapsed excluding entry minute. Arm at first subsequent close with positive stressed mark excluding receipts covering 5bp and 2 ticks.", "capacity: size filter on unmodified ladder for attribution. Run full arrival tests on pivot and recover. Others are controls."],
+  "timing": "minute_lock (half of ordinary minute-close peak from 1R)",
+  "primary": "pivot. minute_lock plus pre-TP1 structure stop one tick outside pullback at a directional 15m close strictly beyond prior impulse after a lower low in side-adjusted prices. Only complete post-entry 15m windows, >=12 traded minutes incl first and last. Require positive stressed mark. Only tighten.",
+  "controls": [
+    "green: before TP1 raise to stressed break-even when stressed minute mark covers 5bp of planned entry plus two ticks. Includes minute_lock.",
+    "half: same but require at least 0.50R of stressed minute profit as well.",
+    "size: pivot plus prior 15-minute quote capacity and both-half min lot test require 0.125% of fixed 500 reference risk or more. No increase to risk to pass. Exploratory."
+  ],
+  "review": "Two ledgers per exit. Matched fixed quantities and timing versus PA19 baseline, plus repriced five-slot account allowing slot reuse. All cuts use next executable minute or later. Record false exits, red after green, stress risk overruns, 1R reversals, peak and match deltas.",
+  "gates": "Keep PA19 failure gates including separate 30 trades per period and market, both bootstrap lower bounds positive, no return to red or protection breaches, depth and pending-order tests. Require no net/stress deterioration or worse drawdown vs control. Never identify an optimal method from selection on these windows."
+}

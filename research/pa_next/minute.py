@@ -5,7 +5,8 @@ from math import isfinite
 
 from allocation import SplitPlan, quality
 from exits import grid, ratchet
-from stage_exit import Stages
+from stage_exit import EARLY, Stages, debit_rate
+from swing_guard import Pullback
 
 FEE = 0.0007
 
@@ -78,12 +79,13 @@ def walk(
                 half != p.partial
                 or mode != "swing"
                 or premise is None
-                or stage_rule != "ladder"
+                or stage_rule not in ("ladder", "minute_lock", *EARLY)
                 or not funding_guard
                 or hours != 72
             )
         )
         or type(secure) is not bool
+        or (stage_rule in EARLY and (hours != 72 or premise is None))
         or type(funding_guard) is not bool
         or (premise is None and stage_rule != "trim")
         or (secure and mode != "swing")
@@ -127,6 +129,9 @@ def walk(
     prev = p.end - 60
     exit_next = False
     reason = ""
+    tracker = None
+    protected = 0
+    structures = 0
 
     def close(size, price):
         nonlocal gross, cost, remaining, final_px
@@ -154,6 +159,9 @@ def walk(
             carry += settlement
             if funding_guard and settlement > 0:
                 adjust = True
+        proposal = None
+        if tracker is not None and first is None:
+            proposal = tracker.push(t, op, hi, lo, c, vol)
         if vol <= 0:
             untradeable += 1
             continue
@@ -182,6 +190,8 @@ def walk(
                     entry = ratchet(d, p.entry, op)
             opening = True
             start = t
+            if stage_rule == "pivot":
+                tracker = Pullback(d, tick, t)
             cost = entry * FEE
         if mode == "swing":
             tail.append((t, adverse))
@@ -260,7 +270,24 @@ def walk(
                 carry,
                 extreme,
                 peak,
+                seasoned=t - start >= (1800 if p.market == "stock" else 14400),
+                reserve=remaining * p.entry * debit_rate(rates, t + 60, d)
+                if stage_rule == "reserve"
+                else 0.0,
             )
+            if proposal is not None and first is None and remaining == 1:
+                guarded = stages.on_pullback(proposal, new, c, entry, carry)
+                if guarded != new:
+                    structures += 1
+                new = guarded
+            if (
+                first is None
+                and new != stop
+                and not protected
+                and stages.floor is not None
+                and stages.floor >= 0
+            ):
+                protected = t + 60
             if d * (new - stop) < 0:
                 raise AssertionError("widening stage")
             if trace is not None:
@@ -345,6 +372,10 @@ def walk(
         stress_overrun=int(net - cost < -planned),
     )
     if stages:
+        if stage_rule in EARLY:
+            event.update(
+                protected=protected, structures=structures, adverse_at=stages.adverse_at
+            )
         event.update(
             trim=stages.reduced,
             trim_px=trim_px,

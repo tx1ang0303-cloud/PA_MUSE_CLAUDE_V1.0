@@ -18,12 +18,13 @@ from stage_verify import check_grades
 from verify_minute import audit, require, same
 
 
-def check_e(training, src, plans):
-    table = loadcsv(src / "e_scored.csv")
+def check_e(training, src, plans, *, cohort="E"):
+    require(cohort in ("E", "F"))
+    table = loadcsv(src / (cohort.lower() + "_scored.csv"))
     require(all(int(r["reserved"]) and r["year"] == "2026" for r in table))
     require(
         {r["key"] for r in table if int(r["rating"])}
-        == {k for k, r in plans.items() if r["cohort"] == "E"}
+        == {k for k, r in plans.items() if r["cohort"] == cohort}
     )
     with TemporaryDirectory(dir=src.parent) as tmp:
         dest = Path(tmp)

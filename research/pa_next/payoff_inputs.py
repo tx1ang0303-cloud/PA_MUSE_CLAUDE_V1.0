@@ -17,28 +17,31 @@ from floor_probe import readplan
 from regime_study import caches, layout, locked, replay
 from stage_inputs import one
 from stage_rank import Record, train
-from stage_study import load, vector
+from stage_study import vector
 from swing_study import cash_cap
 from verify_minute import require, same
 
 
-def grade_e(args, extras, folder, out):
-    rows, events = load(args.dest)
+def grade_e(args, extras, folder, out, *, report="e_scored.csv"):
+    rows = loadcsv(args.dest / "observations.csv")
+    trades = loadcsv(args.dest / "swing.csv")
+    events = {r["key"]: r for r in trades}
+    require(len(events) == len(trades))
     records = []
     for r in rows:
-        e = events["swing"].get(r["key"])
+        e = events.get(r["key"])
         if e and not int(r["reserved"]):
             require(r["symbol"] not in extras)
             records.append(
                 Record(
                     e["key"],
                     e["market"],
-                    e["signal"],
-                    e["exit_end"],
+                    int(e["signal"]),
+                    int(e["exit_end"]),
                     False,
                     vector(r),
-                    e["stress_r"],
-                    e["missing"],
+                    float(e["stress_r"]),
+                    int(e["missing"]),
                 )
             )
     models = {}
@@ -64,7 +67,7 @@ def grade_e(args, extras, folder, out):
                     rating=order.grade if order else 0,
                 )
             )
-    export(out / "e_scored.csv", scores)
+    export(out / report, scores)
     return [r for r in scores if r["rating"]]
 
 

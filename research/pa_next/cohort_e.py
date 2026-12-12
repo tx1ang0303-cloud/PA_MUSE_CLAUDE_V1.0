@@ -1,4 +1,4 @@
-"""Download only public candles and funding for the fixed E names."""
+"""Download public candles and funding for one fixed, disjoint research cohort."""
 
 import argparse
 import json
@@ -9,8 +9,10 @@ from archive import HERE, fetch_one, inventory
 from earlier import process
 
 
-def download(dest, out):
-    names = json.loads((HERE / "cohort_e.json").read_text())
+def download(dest, out, cohort="e"):
+    if cohort not in ("e", "f"):
+        raise ValueError("unknown group")
+    names = json.loads((HERE / ("cohort_" + cohort + ".json")).read_text())
     dest.mkdir(exist_ok=True)
     out.mkdir(exist_ok=True)
     index = dest / "index.json"
@@ -30,6 +32,8 @@ def download(dest, out):
                 print(category, i, len(links), flush=True)
         index.write_text(json.dumps(links, indent=1))
     links = json.loads(index.read_text())
+    if {k.split("-")[0] for k in links} != set(names):
+        raise ValueError("archive inventory does not match group")
     tasks = {}
     with (
         ThreadPoolExecutor(6) as net,
@@ -61,7 +65,7 @@ def download(dest, out):
             except Exception as exc:
                 print(s, repr(exc))
     if {r["symbol"] for r in rows} != set(names):
-        raise ValueError("incomplete E data")
+        raise ValueError("incomplete cohort data")
     (out / "checks.json").write_text(json.dumps(rows, indent=1))
     print(
         "verified",
@@ -75,5 +79,6 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser()
     cli.add_argument("archives", type=Path)
     cli.add_argument("cache", type=Path)
+    cli.add_argument("--cohort", choices=["e", "f"], default="e")
     a = cli.parse_args()
-    download(a.archives, a.cache)
+    download(a.archives, a.cache, a.cohort)
