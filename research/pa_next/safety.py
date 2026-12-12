@@ -208,7 +208,28 @@ def receipt(order, key, instrument, direction, exchange_id, state, cumulative):
 
 def group(symbol):
     for key, members in (
-        ("semis", {"SOXL", "SOXS", "NVDA", "AMD", "AVGO", "MU", "TSM", "ARM", "INTC"}),
+        (
+            "semis",
+            {
+                "SOXL",
+                "SOXS",
+                "NVDA",
+                "AMD",
+                "AVGO",
+                "MU",
+                "TSM",
+                "ARM",
+                "INTC",
+                "AMAT",
+                "MRVL",
+                "QCOM",
+                "SNDK",
+                "WDC",
+            },
+        ),
+        ("optical", {"AAOI", "COHR", "LITE"}),
+        ("compute", {"CRWV", "NBIS"}),
+        ("ETH", {"ETH", "BMNR"}),
         ("nasdaq", {"QQQ", "SQQQ", "TQQQ"}),
         ("bitcoin", {"BTC", "MSTR", "COIN"}),
     ):

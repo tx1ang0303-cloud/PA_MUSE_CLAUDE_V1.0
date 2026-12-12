@@ -1,5 +1,6 @@
 """Minute path for paper system positions. Base and stressed payoffs share fills."""
 
+from collections import deque
 from math import isfinite
 
 from allocation import quality
@@ -33,10 +34,13 @@ def move(p, stop, entry, mark, tick, carry, remaining, partial, mode):
     return ratchet(d, stop, grid(proposed, tick, d))
 
 
-def walk(p, half, tick, data, rates, mode, *, owner):
+def walk(p, half, tick, data, rates, mode, *, owner, order="stop", hours=24):
     if (
         owner != "system"
-        or mode not in {"fixed", "split", "guard"}
+        or mode not in {"fixed", "split", "guard", "swing"}
+        or order not in {"limit", "stop", "capped"}
+        or type(hours) is not int
+        or hours not in (24, 72)
         or not quality(p)
         or not isfinite(tick)
         or tick <= 0
@@ -45,7 +49,8 @@ def walk(p, half, tick, data, rates, mode, *, owner):
     ):
         raise ValueError("invalid replay request")
     d = p.side
-    last = min(p.end + 86400, p.exit_by or p.end + 86400)
+    last = min(p.end + hours * 3600, p.exit_by or p.end + hours * 3600)
+    tail = deque(maxlen=60)
     planned = unit(p)
     stop = p.stop
     first = None
@@ -88,14 +93,33 @@ def walk(p, half, tick, data, rates, mode, *, owner):
         fav, adverse = (hi, lo) if d == 1 else (lo, hi)
         opening = False
         if entry is None:
-            if d * (fav - p.entry) < 0:
-                continue
+            if order == "limit":
+                if d * (p.entry - adverse) < tick * (1 - 1e-8):
+                    continue
+                # No passive improvement. If the order was not filled at the open,
+                # only the close is certain to occur after the penetration.
+                entry = p.entry
+                if d * (p.entry - op) < tick * (1 - 1e-8):
+                    threshold = half if mode != "fixed" else p.target
+                    ambiguous = d * (fav - threshold) >= 0 and d * (c - threshold) < 0
+                    fav = c
+            else:
+                if d * (fav - p.entry) < 0:
+                    continue
+                if order == "capped":
+                    # Worst accepted execution, rounded toward the trigger. No later retry.
+                    entry = grid(p.entry * (1 + d * 0.0005), tick, -d)
+                    if d * (op - entry) > 0:
+                        return None
+                else:
+                    entry = ratchet(d, p.entry, op)
             opening = True
-            entry = ratchet(d, p.entry, op)
             start = t
             cost = entry * FEE
+        if mode == "swing":
+            tail.append((t, adverse))
         # Time exits execute on the next observed trade after the deadline.
-        if exit_next or d * (op - stop) <= 0 and not opening:
+        if exit_next or d * (op - stop) <= 0 and (not opening or order == "limit"):
             close(remaining, op)
             reason = "crossed_guard" if exit_next else "gap_stop"
             break
@@ -103,17 +127,22 @@ def walk(p, half, tick, data, rates, mode, *, owner):
             close(remaining, op)
             reason = "time"
             break
-        if d * (op - p.target) >= 0:
+        valid_open = not opening or order != "limit"
+        if valid_open and d * (op - p.target) >= 0:
             # If entry and target gapped together, close at the opening print.
             close(remaining, op if opening else p.target)
             reason = "gap_target"
             break
-        if mode != "fixed" and first is None and d * (op - half) >= 0:
+        if valid_open and mode != "fixed" and first is None and d * (op - half) >= 0:
             close(0.5, op if opening else half)
             first = t
         if d * (adverse - stop) <= 0:
             level = half if mode != "fixed" and first is None else p.target
-            ambiguous = (opening and d * (op - p.entry) < 0) or d * (fav - level) >= 0
+            ambiguous = (
+                ambiguous
+                or (opening and order != "limit" and d * (op - p.entry) < 0)
+                or d * (fav - level) >= 0
+            )
             close(remaining, stop)
             reason = "stop"
             break
@@ -127,9 +156,22 @@ def walk(p, half, tick, data, rates, mode, *, owner):
         mark = gross + d * (c - entry) * remaining - cost - c * remaining * FEE - carry
         peak = max(peak, mark)
         if (t + 60) % 900 == 0:
-            new = move(
-                p, stop, entry, c, tick, carry, remaining, first is not None, mode
-            )
+            if mode == "swing":
+                new = stop
+                if first is not None:
+                    basis = (
+                        entry * (1 + d * FEE) + d * max(0.0, carry / remaining)
+                    ) / (1 - d * FEE)
+                    new = ratchet(d, stop, grid(basis, tick, d))
+                    if t - start >= 3540:
+                        worst = d * min(
+                            d * px for stamp, px in tail if stamp > t - 3600
+                        )
+                        new = ratchet(d, new, grid(worst - d * tick, tick, -d))
+            else:
+                new = move(
+                    p, stop, entry, c, tick, carry, remaining, first is not None, mode
+                )
             if d * (new - stop) < 0:
                 raise AssertionError("stop widened")
             if new != stop:

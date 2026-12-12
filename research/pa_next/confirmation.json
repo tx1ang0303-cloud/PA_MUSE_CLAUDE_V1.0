@@ -1,0 +1,272 @@
+{
+ "SNDK": {
+  "tickSz": "0.01",
+  "listTime": "1772609400000",
+  "ctVal": "1",
+  "lotSz": "0.001",
+  "minSz": "0.001",
+  "instCategory": "3",
+  "ctType": "linear",
+  "ruleType": "normal"
+ },
+ "CRWV": {
+  "tickSz": "0.01",
+  "listTime": "1775822400000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01",
+  "instCategory": "3",
+  "ctType": "linear",
+  "ruleType": "normal"
+ },
+ "USAR": {
+  "tickSz": "0.001",
+  "listTime": "1777298400000",
+  "ctVal": "1",
+  "lotSz": "0.1",
+  "minSz": "0.1",
+  "instCategory": "3",
+  "ctType": "linear",
+  "ruleType": "normal"
+ },
+ "COST": {
+  "tickSz": "0.01",
+  "listTime": "1777299300000",
+  "ctVal": "1",
+  "lotSz": "0.001",
+  "minSz": "0.001",
+  "instCategory": "3",
+  "ctType": "linear",
+  "ruleType": "normal"
+ },
+ "LLY": {
+  "tickSz": "0.1",
+  "listTime": "1777300200000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01",
+  "instCategory": "3",
+  "ctType": "linear",
+  "ruleType": "normal"
+ },
+ "HIMS": {
+  "tickSz": "0.01",
+  "listTime": "1777301100000",
+  "ctVal": "1",
+  "lotSz": "0.1",
+  "minSz": "0.1",
+  "instCategory": "3",
+  "ctType": "linear",
+  "ruleType": "normal"
+ },
+ "BMNR": {
+  "tickSz": "0.01",
+  "listTime": "1777302000000",
+  "ctVal": "1",
+  "lotSz": "0.1",
+  "minSz": "0.1",
+  "instCategory": "3",
+  "ctType": "linear",
+  "ruleType": "normal"
+ },
+ "LITE": {
+  "tickSz": "0.01",
+  "listTime": "1778231700000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01",
+  "instCategory": "3",
+  "ctType": "linear",
+  "ruleType": "normal"
+ },
+ "GME": {
+  "tickSz": "0.01",
+  "listTime": "1778232600000",
+  "ctVal": "1",
+  "lotSz": "0.1",
+  "minSz": "0.1",
+  "instCategory": "3",
+  "ctType": "linear",
+  "ruleType": "normal"
+ },
+ "RKLB": {
+  "tickSz": "0.01",
+  "listTime": "1778580900000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01",
+  "instCategory": "3",
+  "ctType": "linear",
+  "ruleType": "normal"
+ },
+ "MRVL": {
+  "tickSz": "0.01",
+  "listTime": "1778581800000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01",
+  "instCategory": "3",
+  "ctType": "linear",
+  "ruleType": "normal"
+ },
+ "WDC": {
+  "tickSz": "0.01",
+  "listTime": "1778582700000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01",
+  "instCategory": "3",
+  "ctType": "linear",
+  "ruleType": "normal"
+ },
+ "COHR": {
+  "tickSz": "0.01",
+  "listTime": "1778666400000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01",
+  "instCategory": "3",
+  "ctType": "linear",
+  "ruleType": "normal"
+ },
+ "GLW": {
+  "tickSz": "0.01",
+  "listTime": "1779094800000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01",
+  "instCategory": "3",
+  "ctType": "linear",
+  "ruleType": "normal"
+ },
+ "NBIS": {
+  "tickSz": "0.01",
+  "listTime": "1779182100000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01",
+  "instCategory": "3",
+  "ctType": "linear",
+  "ruleType": "normal"
+ },
+ "QCOM": {
+  "tickSz": "0.01",
+  "listTime": "1779183000000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01",
+  "instCategory": "3",
+  "ctType": "linear",
+  "ruleType": "normal"
+ },
+ "CSCO": {
+  "tickSz": "0.01",
+  "listTime": "1779183900000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01",
+  "instCategory": "3",
+  "ctType": "linear",
+  "ruleType": "normal"
+ },
+ "GEV": {
+  "tickSz": "0.01",
+  "listTime": "1779354000000",
+  "ctVal": "1",
+  "lotSz": "0.001",
+  "minSz": "0.001",
+  "instCategory": "3",
+  "ctType": "linear",
+  "ruleType": "normal"
+ },
+ "AAOI": {
+  "tickSz": "0.01",
+  "listTime": "1779786000000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01",
+  "instCategory": "3",
+  "ctType": "linear",
+  "ruleType": "normal"
+ },
+ "INFQ": {
+  "tickSz": "0.001",
+  "listTime": "1779786900000",
+  "ctVal": "1",
+  "lotSz": "0.1",
+  "minSz": "0.1",
+  "instCategory": "3",
+  "ctType": "linear",
+  "ruleType": "normal"
+ },
+ "CRWD": {
+  "tickSz": "0.01",
+  "listTime": "1779787800000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01",
+  "instCategory": "3",
+  "ctType": "linear",
+  "ruleType": "normal"
+ },
+ "IBM": {
+  "tickSz": "0.01",
+  "listTime": "1779877800000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01",
+  "instCategory": "3",
+  "ctType": "linear",
+  "ruleType": "normal"
+ },
+ "NOK": {
+  "tickSz": "0.001",
+  "listTime": "1779878700000",
+  "ctVal": "1",
+  "lotSz": "0.1",
+  "minSz": "0.1",
+  "instCategory": "3",
+  "ctType": "linear",
+  "ruleType": "normal"
+ },
+ "BE": {
+  "tickSz": "0.01",
+  "listTime": "1779879600000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01",
+  "instCategory": "3",
+  "ctType": "linear",
+  "ruleType": "normal"
+ },
+ "AMAT": {
+  "tickSz": "0.01",
+  "listTime": "1779958800000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01",
+  "instCategory": "3",
+  "ctType": "linear",
+  "ruleType": "normal"
+ },
+ "DELL": {
+  "tickSz": "0.01",
+  "listTime": "1779959700000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01",
+  "instCategory": "3",
+  "ctType": "linear",
+  "ruleType": "normal"
+ },
+ "VRT": {
+  "tickSz": "0.01",
+  "listTime": "1779960600000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01",
+  "instCategory": "3",
+  "ctType": "linear",
+  "ruleType": "normal"
+ }
+}

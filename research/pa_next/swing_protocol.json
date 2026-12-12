@@ -1,0 +1,12 @@
+{
+  "id": "SWING-15-A",
+  "purpose": "Research only. Test PA wave structure, execution cost and realised giveback. No exchange actions.",
+  "study": "Known development data Feb 1-Nov 27 2026, 56 crypto and 28 equity-linked swaps. Separate untouched checks on Feb 1-Dec 28 2025 crypto (56 when listed) and 27 newly held-out equity-linked swaps in 2026. Both dates exclusive at end. Retrospective and survivor-biased, not prospective.",
+  "dates": "UTC+8. Jan warmup for crypto. Equity-linked regular hours only. Joint replay adds 27 holdout symbols to primary 2026 account, no extra slots.",
+  "primary": "confirmed impulse retest + pullback limit + staged exit, same for both markets, no post hoc symbol selection. Benchmark stop entry and fixed exit independently. Compare gross, fees, funding, same fills and decision paths. No retrospective parameter sweep.",
+  "structure": "Hourly crypto; 15-minute stocks. Last four alternating confirmed pivots with two bars on each side. Breakout extends previous extreme and two closes outside level. Retest within 12 bars. Pullback holds origin, reaches old extreme plus 1/4 typical range; directional close in top/bottom third, back through level. First rejection attempt per confirmed tip only. Record higher-low/lower-high continuation vs prior-extreme sweep. No range fade.",
+  "entry": "Primary limit one third of signal bar range back from close, one tick penetration required. Comparator stop beyond bar extreme. Valid 15 minutes. Minimum 1R after stressed costs to projected final and positive stressed room to first. Stop one tick beyond pullback. Initial price risk at least 4x assumed base round trip fees. No favorable gap improvement.",
+  "exit": "First half at prior swing tip, second at tip plus half impulse. Tighten only next bar after closed 15m confirmation. Post partial protect cost basis, then prior 4 completed 15m low/high. 72h maximum for crypto, equity exit 15m before bell. Fixed full exit comparator.",
+  "account": "Existing bounded_queue and sizing with 500 USDT illustrative, 0.25% per slot 5 total across markets, daily realized -0.75%. 7 bp per side, 14 bp stress (same path). No changes to manual positions.",
+  "pass": "At least 30 fills, net >0 and stress >0 in both markets, every 2026 primary block (Feb-Apr,May-Jun,Jul-Aug,Sep-Nov), unseen equity cohort and each half 2025. 95% weekly block resampling lower bound >0 on holdouts. Report cap overshoots and green-to-red explicitly. No live promotion from historical results."
+}

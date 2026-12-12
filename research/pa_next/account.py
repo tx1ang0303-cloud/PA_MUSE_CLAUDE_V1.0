@@ -17,14 +17,14 @@ from allocation import (
 )
 from bounded_queue import BoundedQueue
 from minute import unit
-from safety import group
+from safety import group, positive
 
 
 def day(t):
     return (t + 28800) // 86400
 
 
-def amounts(p, spec, capital, old=None):
+def amounts(p, spec, capital, old=None, *, notional=None):
     # Both pieces must be executable in equal lots. Before any simulated fill.
     m, lot, least = map(lambda key: Decimal(spec[key]), ("ctVal", "lotSz", "minSz"))
     if min(m, lot, least) <= 0 or capital <= 0:
@@ -33,6 +33,10 @@ def amounts(p, spec, capital, old=None):
     risk = m * money(unit(p))
     loss_cap = money(capital) * Decimal("0.0025")
     margin_cap = money(capital) * Decimal("0.18")
+    if notional is not None:
+        if not positive(notional):
+            return None
+        margin_cap = min(margin_cap, money(notional))
     if old is not None:
         loss_cap = min(loss_cap, money(old.risk))
         margin_cap = min(margin_cap, money(old.margin))
@@ -45,7 +49,7 @@ def amounts(p, spec, capital, old=None):
     return float(qty), float(risk * qty), float(margin * qty)
 
 
-def choose(now, block, held, capital, specs, policy):
+def choose(now, block, held, capital, specs, policy, caps=None):
     if policy not in ("batch", "fifo", "replace", "bounded"):
         raise ValueError("unknown policy")
     kind = BoundedQueue if policy == "bounded" else PaperQueue
@@ -74,7 +78,13 @@ def choose(now, block, held, capital, specs, policy):
         else (lambda p: p.symbol)
     )
     for p in sorted(block, key=order):
-        a = amounts(p, specs[p.symbol], capital)
+        cap = None
+        if caps is not None:
+            cap = caps.get(p.key)
+            if not positive(cap):
+                counts["stale_or_thin"] += 1
+                continue
+        a = amounts(p, specs[p.symbol], capital, notional=cap)
         if a is None:
             counts["below_minimum"] += 1
             continue
@@ -83,7 +93,7 @@ def choose(now, block, held, capital, specs, policy):
             trial = propose(queue.snapshot, x)
             if trial.action == "await_cancel":
                 victim = next(r for r in queue.snapshot.slots if r.key == trial.victim)
-                a = amounts(p, specs[p.symbol], capital, victim)
+                a = amounts(p, specs[p.symbol], capital, victim, notional=cap)
                 if a is None:
                     counts["no_split_after_cap"] += 1
                     continue
@@ -132,7 +142,7 @@ def choose(now, block, held, capital, specs, policy):
     return [x for x in slots if x.state == "working"], sizes, swaps, counts
 
 
-def run(plans, specs, payoff, policy="batch"):
+def run(plans, specs, payoff, policy="batch", *, caps=None):
     active = {}
     high = 0
     capital = day_open = 500.0
@@ -175,7 +185,7 @@ def run(plans, specs, payoff, policy="batch"):
             counts["daily_freeze"] += len(block)
             continue
         selected, sizes, changes, reject = choose(
-            now, block, [r[1] for r in active.values()], capital, specs, policy
+            now, block, [r[1] for r in active.values()], capital, specs, policy, caps
         )
         counts.update(reject)
         swaps.extend(changes)
