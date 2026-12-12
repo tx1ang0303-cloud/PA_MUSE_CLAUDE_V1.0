@@ -91,7 +91,7 @@ def fetch_one(dest, pair):
     filename, url = pair
     if (
         not re.fullmatch(
-            r"[A-Z0-9]+-USDT-SWAP-(?:candlesticks|fundingrates)-202[56]-(?:0[1-9]|1[0-2])\.zip",
+            r"[A-Z0-9]+-USDT-SWAP-(?:candlesticks|fundingrates)-202[456]-(?:0[1-9]|1[0-2])\.zip",
             filename,
         )
         or urllib.parse.urlparse(url).path.split("/")[-1] != filename

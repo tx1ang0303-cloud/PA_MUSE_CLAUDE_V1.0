@@ -1,0 +1,6 @@
+{
+  "id": "Opening diagnostic after no stock qualifications",
+  "time": "2026 NYSE regular session. First 15m directional body >=50% of bar and outer-third close. Opening gap >=0.5% from previous regular close, no discontinuity above 30%. First bar range covers ten round trips. One attempt per stock per session.",
+  "hypotheses": "Gap plus matching bar for follow-through vs opposed bar for gap rejection. One tick outside first bar extreme in next 15m, collar and saturation rule unchanged. Invalidate at opposite extreme then split at one and two opening widths. No other stock setups. Take no evidence from reserved names.",
+  "test": "Use exact prior eligibility and 5 slots. Keep crypto unchanged. Run opening as an alternative to 30m stock signals, not additional five slots. Known vs expanded vs reserved. Secondary exploratory test only; no new claim of unseen signals or full acceptance."
+}

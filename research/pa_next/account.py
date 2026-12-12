@@ -49,7 +49,7 @@ def amounts(p, spec, capital, old=None, *, notional=None):
     return float(qty), float(risk * qty), float(margin * qty)
 
 
-def choose(now, block, held, capital, specs, policy, caps=None):
+def choose(now, block, held, capital, specs, policy, caps=None, *, input_order=False):
     if policy not in ("batch", "fifo", "replace", "bounded"):
         raise ValueError("unknown policy")
     kind = BoundedQueue if policy == "bounded" else PaperQueue
@@ -77,7 +77,9 @@ def choose(now, block, held, capital, specs, policy, caps=None):
         if policy == "batch"
         else (lambda p: p.symbol)
     )
-    for p in sorted(block, key=order):
+    if input_order and policy not in ("fifo", "bounded"):
+        raise ValueError("arrival replay only supports fifo and bounded")
+    for p in block if input_order else sorted(block, key=order):
         cap = None
         if caps is not None:
             cap = caps.get(p.key)
@@ -142,7 +144,7 @@ def choose(now, block, held, capital, specs, policy, caps=None):
     return [x for x in slots if x.state == "working"], sizes, swaps, counts
 
 
-def run(plans, specs, payoff, policy="batch", *, caps=None):
+def run(plans, specs, payoff, policy="batch", *, caps=None, input_order=False):
     active = {}
     high = 0
     capital = day_open = 500.0
@@ -185,7 +187,14 @@ def run(plans, specs, payoff, policy="batch", *, caps=None):
             counts["daily_freeze"] += len(block)
             continue
         selected, sizes, changes, reject = choose(
-            now, block, [r[1] for r in active.values()], capital, specs, policy, caps
+            now,
+            block,
+            [r[1] for r in active.values()],
+            capital,
+            specs,
+            policy,
+            caps,
+            input_order=input_order,
         )
         counts.update(reject)
         swaps.extend(changes)

@@ -34,9 +34,43 @@ def move(p, stop, entry, mark, tick, carry, remaining, partial, mode):
     return ratchet(d, stop, grid(proposed, tick, d))
 
 
-def walk(p, half, tick, data, rates, mode, *, owner, order="stop", hours=24):
+def lock_level(d, entry, gross, cost, carry, remaining, peak, tick):
+    """Solve net proceeds at exit for half the best closed net mark."""
+    if d not in (-1, 1) or remaining not in (1.0, 0.5) or peak <= 0 or tick <= 0:
+        raise ValueError("profit floor inputs")
+    needed = (0.5 * peak - gross + cost + carry) / remaining
+    return grid((entry + d * needed) / (1 - d * FEE), tick, d)
+
+
+def funding_stop(p, entry, remaining, gross, cost, paid, tick):
+    """Residual stressed loss budget, preserving five bp for exit slippage."""
+    if remaining not in (0.5, 1.0) or not isfinite(paid) or paid <= 0:
+        raise ValueError("funding guard inputs")
+    d = p.side
+    floor = -unit(p) + remaining * p.entry * 0.0005
+    needed = (floor - gross + 2 * cost + paid) / remaining
+    return grid((entry + d * needed) / (1 - 2 * d * FEE), tick, d)
+
+
+def walk(
+    p,
+    half,
+    tick,
+    data,
+    rates,
+    mode,
+    *,
+    owner,
+    order="stop",
+    hours=24,
+    secure=False,
+    funding_guard=False,
+):
     if (
         owner != "system"
+        or type(secure) is not bool
+        or type(funding_guard) is not bool
+        or (secure and mode != "swing")
         or mode not in {"fixed", "split", "guard", "swing"}
         or order not in {"limit", "stop", "capped"}
         or type(hours) is not int
@@ -57,6 +91,8 @@ def walk(p, half, tick, data, rates, mode, *, owner, order="stop", hours=24):
     entry = None
     remaining = 1.0
     gross = cost = carry = peak = 0.0
+    best_closed = 0.0
+    adjust = False
     updates = 0
     ambiguous = False
     untradeable = 0
@@ -86,7 +122,10 @@ def walk(p, half, tick, data, rates, mode, *, owner, order="stop", hours=24):
             return None
         prev = t
         if entry is not None:
-            carry += rates.get(t, 0.0) * op * d * remaining
+            settlement = rates.get(t, 0.0) * op * d * remaining
+            carry += settlement
+            if funding_guard and settlement > 0:
+                adjust = True
         if vol <= 0:
             untradeable += 1
             continue
@@ -155,6 +194,18 @@ def walk(p, half, tick, data, rates, mode, *, owner, order="stop", hours=24):
             break
         mark = gross + d * (c - entry) * remaining - cost - c * remaining * FEE - carry
         peak = max(peak, mark)
+        # Observe the settlement at the close of this minute. Never backfill a
+        # more favorable exit if the new stop is already through the quote.
+        if adjust and carry > 0:
+            adjusted = ratchet(
+                d, stop, funding_stop(p, entry, remaining, gross, cost, carry, tick)
+            )
+            if d * (adjusted - c) >= 0:
+                exit_next = True
+            elif adjusted != stop:
+                stop = adjusted
+                updates += 1
+        adjust = False
         if (t + 60) % 900 == 0:
             if mode == "swing":
                 new = stop
@@ -172,6 +223,13 @@ def walk(p, half, tick, data, rates, mode, *, owner, order="stop", hours=24):
                 new = move(
                     p, stop, entry, c, tick, carry, remaining, first is not None, mode
                 )
+            if secure:
+                best_closed = max(best_closed, mark)
+                if best_closed > 0:
+                    proposal = lock_level(
+                        d, entry, gross, cost, carry, remaining, best_closed, tick
+                    )
+                    new = ratchet(d, new, proposal)
             if d * (new - stop) < 0:
                 raise AssertionError("stop widened")
             if new != stop:

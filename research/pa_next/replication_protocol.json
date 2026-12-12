@@ -1,0 +1,7 @@
+{
+  "purpose": "Confirm or falsify positive transfer, not tune the existing gate. Additional exit overlay is exploratory.",
+  "population": "Set A: 24 oldest additional crypto in reserved.json. Set B: next 24 eligible, excluding USDC. Meta is frozen before evaluating their 2025 histories and set B 2026. No additional names enter the 26-week evidence window.",
+  "coverage": "2025 each basket separately and original plus both; 2026 each basket and the original 111 + A+B + 32 new stocks in one five-place account. Feb 1 to Dec 28/Nov 27 exclusive. All sides and setups remain eligible to the same rule.",
+  "decisions": "Use the existing weekly robust gate exactly. No fitting from A or B. Report unfiltered, mean, robust. Keep the 30-fill and double-cost criteria and both market checks. Separate zero stock and failed periods. Compare per week and peak concentrations.",
+  "exit_probe": "Follow the robust reference signals and quantities. At completed 15m closes, once profitable, protect 50% of best net closed mark to date after modeled fees and funding. Stop never loosens, operative from next minute. Report paired red count, scale-out counts, worst, giveback and net on the same fills. No live activation, portfolio or model optimization using this counterfactual."
+}
