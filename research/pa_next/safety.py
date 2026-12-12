@@ -241,6 +241,8 @@ def capacity(rows, candidate, budget, *, complete, blocked):
         or candidate.state != "reserved"
     ):
         return False
+    if len(rows) >= 5:
+        return False
     used = Decimal(0)
     for row in rows:
         if not isinstance(row, (list, tuple)) or len(row) != 3:

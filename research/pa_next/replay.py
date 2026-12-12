@@ -5,10 +5,43 @@ import csv
 import json
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from structure import STEP, WINDOW, Bar, evaluate
+from structure import STEP, WINDOW, Bar, evaluate, opportunity
+
+
+def hourly_bars(bars, sessions=None):
+    """Nonoverlapping complete hours. Exclude the partial hour at a session close."""
+    anchors = None
+    if sessions is not None:
+        anchors = set()
+        for start, end in sessions:
+            if end - start not in (12600, 23400) or start % STEP:
+                raise ValueError("bad session")
+            anchors.update(range(start + 3600, end + 1, 3600))
+    out = []
+    for i in range(3, len(bars)):
+        end = bars[i].end
+        if end % 3600 if anchors is None else end not in anchors:
+            continue
+        block = bars[i - 3 : i + 1]
+        if any(
+            not b.valid() or b.end != end - (3 - j) * STEP for j, b in enumerate(block)
+        ):
+            raise ValueError("bad aggregation")
+        out.append(
+            Bar(
+                end,
+                block[0].open,
+                max(b.high for b in block),
+                min(b.low for b in block),
+                block[-1].close,
+                True,
+            )
+        )
+    return out
 
 
 def simulate(plan, bars, index, fees):
@@ -144,7 +177,13 @@ def symbol_test(job):
         eligible = [bar for bar in bars if bar.end in schedule]
         offsets = {bar.end: index + 1 for index, bar in enumerate(eligible)}
     tick = float(spec["tickSz"])
-    records, counts = [], Counter()
+    minutes = study.get("signal_minutes", 15)
+    if minutes not in (15, 60):
+        raise ValueError("unsupported bar interval")
+    if minutes == 60:
+        hours = hourly_bars(bars, study["sessions"] if cash else None)
+        seen = {b.end: i + 1 for i, b in enumerate(hours)}
+    records, counts, orders = [], Counter(), []
     for index in range(WINDOW, len(bars)):
         end = bars[index - 1].end
         if end < study["begin"]:
@@ -157,15 +196,31 @@ def symbol_test(job):
             offset = offsets[end]
             session = schedule[end]
             history = eligible[offset - WINDOW : offset]
-        plan, reason = evaluate(
-            symbol,
-            market,
-            history,
-            tick,
-            end,
-            session=session,
-            history=previous.get(session[0]) if cash else None,
-        )
+        if minutes == 60:
+            if end not in seen or cash and end >= session[1] - 2 * STEP:
+                continue
+            i = seen[end]
+            if i < WINDOW:
+                raise ValueError("missing warmup")
+            plan, reason = opportunity(
+                symbol,
+                market,
+                hours[i - WINDOW : i],
+                tick,
+                session[1] - STEP if cash else None,
+                0.0007,
+                cadence=3600,
+            )
+        else:
+            plan, reason = evaluate(
+                symbol,
+                market,
+                history,
+                tick,
+                end,
+                session=session,
+                history=previous.get(session[0]) if cash else None,
+            )
         if reason in {
             "invalid_history",
             "invalid_input",
@@ -176,13 +231,14 @@ def symbol_test(job):
         counts[reason] += 1
         if plan is None:
             continue
+        orders.append(asdict(plan))
         event = simulate(plan, bars, index, fees)
         if event is None:
             counts["expired"] += 1
         else:
             counts["triggered"] += 1
             records.append(event)
-    return records, dict(counts)
+    return records, dict(counts), orders
 
 
 def summaries(events, begin, end):
@@ -229,11 +285,18 @@ def run(cache, study, destination, jobs):
     if len({task[3] for task in tasks}) != len(tasks):
         raise ValueError("duplicate symbol")
     destination.mkdir(parents=True, exist_ok=False)
-    events, counts = [], {}
+    events, counts, plans = [], {}, []
     with ProcessPoolExecutor(max_workers=jobs) as pool:
-        for task, (records, reasons) in zip(tasks, pool.map(symbol_test, tasks)):
+        for task, (records, reasons, orders) in zip(
+            tasks, pool.map(symbol_test, tasks)
+        ):
             events.extend(records)
+            plans.extend(orders)
             counts[task[3]] = reasons
+    plans.sort(key=lambda row: (row["end"], row["symbol"]))
+    (destination / "plans.json").write_text(
+        json.dumps(plans, allow_nan=False), encoding="utf8"
+    )
     events.sort(key=lambda row: (row["signal"], row["symbol"]))
     (destination / "counts.json").write_text(
         json.dumps(counts, indent=2), encoding="utf8"

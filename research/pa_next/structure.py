@@ -205,7 +205,7 @@ def reversal(bars, points):
     return None
 
 
-def opportunity(symbol, market, bars, tick, exit_by, cost):
+def opportunity(symbol, market, bars, tick, exit_by, cost, *, cadence=STEP):
     signal = bars[-1]
     prior = bars[-21:-1]
     ceiling = max(bar.high for bar in prior)
@@ -259,7 +259,7 @@ def opportunity(symbol, market, bars, tick, exit_by, cost):
         return None, "reversal_watch"
     segment = [bar for bar in bars if bar.end >= push.end]
     if market == "stock" and any(
-        right.end - left.end != STEP for left, right in itertools.pairwise(segment)
+        right.end - left.end != cadence for left, right in itertools.pairwise(segment)
     ):
         return None, "overnight_reset"
     correction = segment[1:]
