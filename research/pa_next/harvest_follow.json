@@ -1,0 +1,9 @@
+{
+  "label": "Exploratory, added after aggregate and isolated PA30 dual failure. No optimization across sizes, preparation periods, symbols or thresholds.",
+  "evidence": "Brooks Ranges 3.2 and 4.1. Require two successive closes through the preceding high, both up bodies and both closes in the upper half of own range, ending with the original breakout anchor. Exact price mirror for shorts. No bar after anchor used to assign strength.",
+  "cases": {
+    "drive": "Only confirmed impulses; keep original staged exits.",
+    "adapt": "Full PA29 admissions. Preserve staged program for confirmed impulses, use dual for other impulses."
+  },
+  "gate": "Apply all primary tests and unchanged safety checks. If no signals on one side or no closed trades, retain the empty result. No selection of a profitable subsample."
+}

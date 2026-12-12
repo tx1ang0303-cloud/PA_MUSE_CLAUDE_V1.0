@@ -103,7 +103,12 @@ def queue(d, grades):
     return results
 
 
-def sample(d, q, prior=None, depth=None):
+def sample(d, q, prior=None, depth=None, *, exit_only=False):
+    policies = POLICIES
+    if exit_only:
+        from harvest import MODES
+
+        policies = MODES
     fresh = depth is None
     bounds = (START, END) if fresh else (OLD_START, OLD_END)
     results = json.loads((d / "summary.json").read_text())
@@ -116,13 +121,13 @@ def sample(d, q, prior=None, depth=None):
                 shots[v["key"], v["rule"], v["leg"], lag] = shot
     expected = {
         f"{p}_{bp}_{lag}"
-        for p in POLICIES
+        for p in policies
         for bp in FEES
         for lag in ((0,) if fresh else (0, *DELAYS))
     }
     require(set(results) == expected)
     ticks = list(map(iso, starts(fresh)))
-    require(len(rolls) == len(ticks) * len(POLICIES) * len(FEES))
+    require(len(rolls) == len(ticks) * len(policies) * len(FEES))
     checks = Counter()
     grades = loadcsv(d / "evidence.csv")
     for name, z in results.items():
@@ -132,7 +137,9 @@ def sample(d, q, prior=None, depth=None):
             return loadcsv(d / (name + "_" + k + ".csv"))
 
         orders, fills, book, groups = map(read, ("orders", "trades", "book", "runs"))
-        allowed = {r["key"]: int(r["stamp"]) for r in grades if int(r[p])}
+        allowed = {r["key"]: int(r["stamp"]) for r in grades if exit_only or int(r[p])}
+        if exit_only and p == "drive":
+            allowed = {r["key"]: int(r["stamp"]) for r in grades if int(r["strong"])}
         require(
             len(allowed) == z["signals"]
             and {r["key"] for r in orders} <= allowed.keys()
@@ -174,7 +181,12 @@ def sample(d, q, prior=None, depth=None):
             )
         if int(lag):
             outcomes = verify_book(
-                orders, fills, read("quotes"), shots, "staged", int(lag)
+                orders,
+                fills,
+                read("quotes"),
+                shots,
+                p if exit_only else "staged",
+                int(lag),
             )
             require(
                 outcomes["fill"] == z["markets"]["stock"]["n"]
@@ -188,6 +200,24 @@ def sample(d, q, prior=None, depth=None):
             )
             same(days[-1]["nav"], 500 + z["net"])
             same(days[-1]["cash"], 500 + z["net"])
+        if exit_only and p == policies[0]:
+            for k in (
+                "cash",
+                "orders",
+                "book",
+                "peaks",
+                "limits",
+                "slots",
+                "trades",
+                "weeks",
+                "runs",
+                ("quotes" if int(lag) else "daily"),
+            ):
+                old = prior / f"focus_{bp}_{lag}_{k}.csv"
+                require(
+                    old.read_bytes() == (d / (name + "_" + k + ".csv")).read_bytes()
+                )
+                checks["reference"] += 1
         if not fresh and p == "focus":
             for k in (
                 "cash",
@@ -211,9 +241,9 @@ def sample(d, q, prior=None, depth=None):
         )
         checks["accounts"] += 1
         checks["records"] += len(book)
-    baseline = results["focus_14_0"]
+    baseline = results[policies[0] + "_14_0"]
     gates = {}
-    for p in POLICIES:
+    for p in policies:
         starts_win = {}
         filt = [r for r in rolls if r["policy"] == p]
         for bp in FEES:
@@ -244,7 +274,15 @@ def sample(d, q, prior=None, depth=None):
             floors=not any(r["breaches"] for r in selected)
             and not any(int(r["breaches"]) for r in filt),
         )
-        if p != "focus":
+        if exit_only:
+            tests.update(
+                after_sale=all(v["first_loss"] == 0 for v in selected),
+                no_cash_return=x["back"] <= 1e-8,
+                no_green_loss=x["positive_to_loss"] == 0,
+            )
+        if p != policies[0]:
+            if exit_only:
+                tests.update(fewer=x["positive_to_loss"] < baseline["positive_to_loss"])
             tests.update(
                 improved=x["net"] > baseline["net"],
                 paired=x["difference"]["lower"] > 0,
@@ -257,6 +295,8 @@ def sample(d, q, prior=None, depth=None):
         gates[p] = dict(
             total=len(ticks), wins=starts_win, tests=tests, passed=all(tests.values())
         )
+    if exit_only:
+        return dict(checks=checks, gates=gates)
     return dict(checks=checks, gates=gates, queue=queue(q, grades))
 
 

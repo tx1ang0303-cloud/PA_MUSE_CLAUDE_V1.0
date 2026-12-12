@@ -10,7 +10,7 @@ from lock_sample import legs
 from verify_minute import require, same
 
 
-def quotes(depth, seq, table, meta, events):
+def quotes(depth, seq, table, meta, events, *, rules=("staged", "instant", "reject")):
     rows = json.loads(depth.read_text())
     shots = {}
     by_order = defaultdict(list)
@@ -38,7 +38,7 @@ def quotes(depth, seq, table, meta, events):
         (p.key, rule)
         for p in seq
         if p.market == "stock"
-        for rule in ("staged", "instant", "reject")
+        for rule in rules
         if p.key in events[rule]
     }
     require(by_order.keys() == expected)
@@ -61,13 +61,13 @@ def price(shot, d, q, limit=None):
 
 
 class Execution:
-    def __init__(self, shots, rule, bp, lag):
+    def __init__(self, shots, rule, bp, lag, *, rules=("staged", "instant", "reject")):
         if (
             type(lag) is not int
             or type(bp) is not int
             or lag not in DELAYS
             or bp not in (7, 14, 19)
-            or rule not in ("staged", "instant", "reject")
+            or rule not in rules
         ):
             raise ValueError("invalid sensitivity")
         self.shots = shots

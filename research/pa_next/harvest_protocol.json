@@ -1,0 +1,15 @@
+{
+  "parent": "1f9b724152ab8aa62934c35e973ff1cc3a5b98f5",
+  "status": "Retrospective paper only. PA29 source and its grade filters, symbols, entries, five slots, risk sizing, staged reference runner and cash budget frozen. Already observed original winners/losers and path diagnostics. No parameter search.",
+  "source": "Both accounts. 2022-04-08 to 2023-07-01 and combined 2024-07-08 to 2026-12-11. All eligible focus plans in both, no symbol selection.",
+  "question": "Can earlier cash realization and staggered cuts reduce net-positive excursions ending in losses without reducing after-fee returns? No access to later peaks or intrabar order.",
+  "policies": {
+    "staged": "unchanged reference",
+    "collect": "At a traded minute close before the first reduction, gross directional gain on half covers 19bp costs for both halves, assuming runner sold at entry, plus 5bp per original unit and paid/reserved funding. Half exits at next traded open without a price recheck. Protect realized positive half net plus remaining break-even at 19bp, 5bp gap and reserve from following minute. Keep tighter reference exit.",
+    "patient": "Same early realization. Leave remainder to original reference risk controls. Tests whether moving too soon cuts healthy retests.",
+    "cut": "At any completed traded minute before reduction, 14bp loss at least half planned R and adverse close beyond trigger. Sell half on next traded open. Keep original final exits.",
+    "dual": "Primary. First eligible of collect and cut. At most one half exit plus one full residual exit. If recovery following a cut covers total losses and exit cushion at stressed costs, protect net principal."
+  },
+  "safety": "Reference manual and control unaffected. Reference exit stream is causal and runs independently. Never extend holding beyond reference exit or weaken its stop. Opening compulsory exits take priority. Favorable terminal trades that coincide with tightened stop use stop first. Tighter barriers first active after minute close. No same-close decision and sale. 7,14,19bp with full account reallocation, equal-quantity isolated effects and fixed chronological starts. Depth checks where verified. Uncertain hypothetical cancellation and manual order replacement excluded from performance.",
+  "acceptance": "Both samples positive at all fees; at 14bp improved net, positive excluding best trade in each market present, all starts positive, fewer green-to-loss turns, no larger maximum loss or cumulative losses, no larger maximum minute drawdown, losing run or cash giveback, no cash floor or budget violation. Four-week block absolute and paired 95% lower bounds positive. No losing closed trades after first profit sale. Check literal zero cash giveback and zero formerly positive losers separately. Passing cannot establish future returns."
+}

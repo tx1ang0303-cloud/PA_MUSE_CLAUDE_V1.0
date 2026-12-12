@@ -1,4 +1,4 @@
-"""Fixed PA27 staged exits, PA28 enlarged universe, changed entry conditions only."""
+"""Shared offline replay. The default PA29 suite varies entries. PA30 supplies alternative exits."""
 
 import json
 import math
@@ -72,7 +72,7 @@ def attribution(before, after):
     )
 
 
-def simulate(src, bank, out, *, depth=None):
+def simulate(src, bank, out, *, depth=None, alternatives=None):
     fresh = depth is None
     periods, pending, events, pools = load(src, bank)
     seq, caps, guards = pools["focus"]
@@ -80,28 +80,64 @@ def simulate(src, bank, out, *, depth=None):
     plans = {p.key: p for p in seq}
     rows = {r["key"]: r for r in loadcsv(src / "plans.csv")}
     bounds = (START, END) if fresh else (OLD_START, OLD_END)
-    mode = "staged"
+    policies = POLICIES
+    book_rules = ("staged", "instant", "reject")
+    if alternatives is not None:
+        from harvest import MODES
+
+        policies = book_rules = MODES
+        drive = {
+            r["key"]: int(r["strong"]) for r in loadcsv(alternatives / "drive.csv")
+        }
+        require(drive.keys() == plans.keys() and set(drive.values()) <= {0, 1})
+        paths = json.loads((alternatives / "events.json").read_text())
+        require(set(paths) == set(MODES))
+        baseline = {k: v for k, v in events["staged"].items() if k in plans}
+        require(
+            paths["staged"] == baseline
+            and all(v.keys() == baseline.keys() for v in paths.values())
+        )
+        events = paths
     out.mkdir()
     results = {}
     rolling = []
     with StudyTape(src) as tape:
         tape.prices = lru_cache(None)(tape._fetch)
         grades = evidence(src, seq, periods, tape.meta)
-        export(out / "evidence.csv", [e.export() for e in grades.values()])
+        export(
+            out / "evidence.csv",
+            [
+                e.export()
+                if alternatives is None
+                else dict(e.export(), strong=drive[e.key])
+                for e in grades.values()
+            ],
+        )
         if not fresh:
-            shots = quotes(depth, seq, rows, tape.meta, events)
+            shots = quotes(depth, seq, rows, tape.meta, events, rules=book_rules)
         for bp in FEES:
-            ledger = cost(events[mode], bp)
             for lag in (0,) if fresh else (0, *DELAYS):
-                for policy in POLICIES:
-                    subset = [p for p in seq if grades[p.key].allow(policy)]
+                for policy in policies:
+                    mode = policy if alternatives is not None else "staged"
+                    ledger = cost(events[mode], bp)
+                    subset = (
+                        seq
+                        if alternatives is not None
+                        else [p for p in seq if grades[p.key].allow(policy)]
+                    )
+                    if policy == "drive":
+                        subset = [p for p in seq if drive[p.key]]
                     name = f"{policy}_{bp}_{lag}"
                     for start in [bounds[0]] if lag else starts(fresh):
                         eligible = [p for p in subset if p.end >= start]
                         budget = FloorBudget()
                         journal = Journal(tape, periods, bp)
                         cooldown = Pause() if policy in ("pause", "combined") else None
-                        book = Execution(shots, mode, bp, lag) if lag else None
+                        book = (
+                            Execution(shots, mode, bp, lag, rules=book_rules)
+                            if lag
+                            else None
+                        )
                         t, d, h, c = run(
                             eligible,
                             tape.meta,
@@ -181,7 +217,7 @@ def simulate(src, bank, out, *, depth=None):
                                 [x for x in t if rows[x["key"]]["cohort"] == "added"]
                             ),
                         )
-                        if policy == "focus":
+                        if policy == policies[0]:
                             before = t
                             weekly_base = w
                         else:
