@@ -192,8 +192,14 @@ def scan(task):
 def run(sample, prev, folder, out, jobs):
     out.mkdir(exist_ok=True)
     rows = loadcsv(sample)
-    plans = {r["key"]: r for r in loadcsv(prev / "inputs21/universe.csv")}
-    meta = json.loads((prev / "inputs21/specs.json").read_text())
+    direct = (prev / "plans.csv").is_file()
+    plans = {
+        r["key"]: r
+        for r in loadcsv(prev / ("plans.csv" if direct else "inputs21/universe.csv"))
+    }
+    meta = json.loads(
+        (prev / ("specs.json" if direct else "inputs21/specs.json")).read_text()
+    )
     trades = defaultdict(set)
     for r in rows:
         trades[r["symbol"], r["trades_day"]].add(int(r["time"]))

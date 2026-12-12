@@ -17,6 +17,10 @@ SLICES = {
     "summer": ("2023-07-01", "2023-09-01", 2),
     "winter": ("2023-11-01", "2024-02-01", 3),
 }
+MORE = {
+    "spring": ("2024-02-01", "2024-06-01", 4),
+    "july": ("2024-07-01", "2024-09-01", 2),
+}
 
 
 def read_month(file, sha, s, kind):
@@ -66,7 +70,7 @@ def read_month(file, sha, s, kind):
 
 
 def verify(period, s, records, archive, out, unit):
-    lo, hi, n = SLICES[period]
+    lo, hi, n = (SLICES | MORE)[period]
     first = utc(lo) // 1000
     end = utc(hi) // 1000
 
@@ -120,18 +124,19 @@ def verify(period, s, records, archive, out, unit):
     )
 
 
-def collect(archive, out, specs):
+def collect(archive, out, specs, *, extra=False):
+    slices = MORE if extra else SLICES
     specs = json.loads(specs.read_text())
     names = json.loads((HERE / "edge_universe.json").read_text())
     archive.mkdir(exist_ok=True)
     out.mkdir(exist_ok=True)
-    for period in SLICES:
+    for period in slices:
         (out / period).mkdir(exist_ok=True)
     inventory_file = archive / "index.json"
     if not inventory_file.exists():
         links = {}
         for i in range(0, len(names), 5):
-            for a, b, _ in SLICES.values():
+            for a, b, _ in slices.values():
                 for module in [2, 3]:
                     links.update(inventory(names[i : i + 5], a, b, module))
         inventory_file.write_text(json.dumps(links, indent=1))
@@ -157,7 +162,7 @@ def collect(archive, out, specs):
                 raise ValueError("download failure " + s)
             for k, h in files.items():
                 print(k, h, file=log, flush=True)
-            for p in SLICES:
+            for p in slices:
                 tasks[p, s] = cpu.submit(
                     verify, p, s, files, archive, out, float(specs[s]["ctVal"])
                 )
@@ -179,5 +184,6 @@ if __name__ == "__main__":
     cli.add_argument("archive", type=Path)
     cli.add_argument("out", type=Path)
     cli.add_argument("specs", type=Path)
+    cli.add_argument("--extra", action="store_true")
     a = cli.parse_args()
-    collect(a.archive, a.out, a.specs)
+    collect(a.archive, a.out, a.specs, extra=a.extra)

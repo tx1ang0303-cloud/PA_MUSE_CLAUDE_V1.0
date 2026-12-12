@@ -26,7 +26,7 @@ from window_verify import account, capacity
 def verify_cut(e, p, a, f):
     t = e["trim"]
     stamp = e["cut_signal"]
-    require(e["overlay"] in ("cut", "both") and e["first"] == 0)
+    require(e["overlay"] in ("cut", "both", "staged") and e["first"] == 0)
     require(stamp % 900 == 0 and e["entry_time"] + 900 <= stamp <= t < e["exit_end"])
     i, j, k = a[:, 0].searchsorted([e["entry_time"], stamp, t])
     require(
@@ -46,7 +46,9 @@ def verify_cut(e, p, a, f):
     require(not e["milestone"] or e["milestone"] >= t)
 
 
-def validate(src, out, prior):
+def validate(
+    src, out, prior, *, cases=CASES, groups=POOLS, rules=RULES, select=matches
+):
     rows = loadcsv(src / "plans.csv")
     table = {r["key"]: r for r in rows}
     require(len(table) == len(rows))
@@ -57,7 +59,7 @@ def validate(src, out, prior):
     summary = json.loads((out / "results.json").read_text())
     require(
         set(summary)
-        == {f"{c}_{p}_{r}_shock" for c in CASES for p in POOLS for r in RULES}
+        == {f"{c}_{p}_{r}_shock" for c in cases for p in groups for r in rules}
     )
     seen = set()
     with StudyTape(src) as tape:
@@ -104,7 +106,7 @@ def validate(src, out, prior):
             if p.side * (a[a[:, 0].searchsorted(hit), 1] - price) > 0:
                 continue
             seen.add(k)
-            for rule in RULES:
+            for rule in rules:
                 e = events[rule][k]
                 trace = []
                 actual = replay(
@@ -139,9 +141,9 @@ def validate(src, out, prior):
                 stats["paths"] += 1
         require(all(set(v) == seen for v in events.values()))
         pools = {
-            (c, m): {r["key"] for r in rows if matches(r, c, m)}
-            for c in CASES
-            for m in POOLS
+            (c, m): {r["key"] for r in rows if select(r, c, m)}
+            for c in cases
+            for m in groups
         }
         expected = 0
         for name, info in summary.items():

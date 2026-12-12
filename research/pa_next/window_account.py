@@ -36,8 +36,8 @@ class Exposure:
         return replace(self.original, state="reserved", exchange_id="")
 
 
-def run(seq, meta, caps, guards, pending, ledger, *, shock=False):
-    if type(shock) is not bool:
+def run(seq, meta, caps, guards, pending, ledger, *, shock=False, budget=None):
+    if type(shock) is not bool or (budget is not None and not shock):
         raise ValueError("invalid stress mode")
     active = {}
     high = 0
@@ -64,16 +64,26 @@ def run(seq, meta, caps, guards, pending, ledger, *, shock=False):
         block = list(group)
         require(now > last and len({p.symbol for p in block}) == len(block))
         last = now
-        for k, z in sorted(list(active.items()), key=lambda a: a[1].until):
-            if z.until <= now:
-                settle(z.until, z.realized)
+        ready = sorted(
+            [(k, z) for k, z in active.items() if z.until <= now],
+            key=lambda a: a[1].until,
+        )
+        for stamp, batch in groupby(ready, key=lambda a: a[1].until):
+            for k, z in batch:
+                settle(stamp, z.realized)
                 del active[k]
+            if budget is not None:
+                budget.settled(stamp, capital)
         settle(now, 0.0)
         if frozen or capital <= 0:
             costs["daily_freeze"] += len(block)
             continue
         held = [z.slot(now) for z in active.values()]
         limits = ceilings(block, held, caps, capital) if shock else caps
+        if budget is not None:
+            constrained = budget.restrict(now, block, held, dict(limits), capital)
+            require(all(0 <= constrained[p.key] <= limits[p.key] for p in block))
+            limits = constrained
         selected, sizes, swaps, reject = choose(
             now, block, held, capital, meta, "batch", limits, side_limits=guards
         )
@@ -143,6 +153,12 @@ def run(seq, meta, caps, guards, pending, ledger, *, shock=False):
                     margin=margin,
                 )
             )
+    if budget is not None:
+        final = sorted(active.values(), key=lambda z: z.until)
+        for stamp, batch in groupby(final, key=lambda z: z.until):
+            for z in batch:
+                settle(stamp, z.realized)
+            budget.settled(stamp, capital)
     return (
         trades,
         decisions,

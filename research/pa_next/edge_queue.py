@@ -41,7 +41,17 @@ def book(decisions, trades, plans, meta):
         )
 
 
-def study(src, main, out):
+def study(
+    src,
+    main,
+    out,
+    *,
+    cases=CASES,
+    calendar=clock,
+    select=matches,
+    pool="pooled",
+    delay_type=Delay,
+):
     out.mkdir()
     rows = loadcsv(src / "plans.csv")
     ledger = json.loads((main / "events.json").read_text())["reserve"]
@@ -49,16 +59,16 @@ def study(src, main, out):
     results = {}
     with StudyTape(src) as tape:
         tape.prices = lru_cache(None)(tape._fetch)
-        for case in CASES:
-            y = clock(case)[0]
+        for case in cases:
+            y = calendar(case)[0]
             seq, caps, guards = prepare(
-                [r for r in rows if matches(r, case, "pooled")], "floor"
+                [r for r in rows if select(r, case, pool)], "floor"
             )
             plans = {p.key: p for p in seq}
-            delay = Delay(seq, lambda s: tape.prices(y, s)[0])
+            delay = delay_type(seq, lambda s: tape.prices(y, s)[0])
             logs = []
             data = []
-            batch = loadcsv(main / (case + "_pooled_reserve_shock.csv"))
+            batch = loadcsv(main / (case + "_" + pool + "_reserve_shock.csv"))
             sorted_stress = math.fsum(float(e["stress"]) for e in batch)
             for seed in range(16):
                 order = arrivals(seq, seed)

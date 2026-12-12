@@ -87,8 +87,9 @@ def attempts(b, k, side):
 def scan(b, s, market, spec, year):
     if (
         market not in ("crypto", "stock")
-        or year not in (2024, 2025, 2026, "summer", "winter")
-        or (market == "stock" and year != 2026)
+        or year
+        not in (2024, 2025, 2026, "summer", "winter", "spring", "july", "recent")
+        or (market == "stock" and year not in (2026, "recent"))
     ):
         raise ValueError("unsupported calendar")
     if b.ndim != 2 or b.shape[1] != 8 or not np.isfinite(b).all():
@@ -123,7 +124,12 @@ def scan(b, s, market, spec, year):
 
         from archive import HERE
 
-        begin, until = json.loads((HERE / "edge_calendars.json").read_text())[year]
+        if year in ("summer", "winter"):
+            begin, until = json.loads((HERE / "edge_calendars.json").read_text())[year]
+        else:
+            begin, until = json.loads((HERE / "admit_dates.json").read_text())[year][
+                market
+            ]
         cut = utc(until) // 1000
     else:
         begin = "2024-09-01" if year == 2024 else f"{year}-02-01"

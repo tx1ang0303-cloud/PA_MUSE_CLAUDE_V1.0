@@ -76,9 +76,9 @@ def flows(event):
     return event
 
 
-def bank(rows, tape, out):
+def bank(rows, tape, out, rules=RULES):
     pending = {}
-    events = {r: {} for r in RULES}
+    events = {r: {} for r in rules}
     for r in rows:
         p = ranking(r, "floor")
         a, f = tape.prices(r["period"], p.symbol)
@@ -101,7 +101,7 @@ def bank(rows, tape, out):
         )
         if not first:
             continue
-        for rule in RULES:
+        for rule in rules:
             e = replay(
                 p,
                 r,
@@ -202,25 +202,35 @@ def compare(trades, base, ledger, a, b):
     )
 
 
-def study(src, out):
+def study(
+    src,
+    out,
+    *,
+    cases=CASES,
+    pools=POOLS,
+    rules=RULES,
+    calendar=clock,
+    select=matches,
+    decorate=annotate,
+):
     out.mkdir()
     rows = loadcsv(src / "plans.csv")
-    annotate(src, rows)
+    decorate(src, rows)
     results = {}
     probes = []
     with StudyTape(src) as tape:
         tape.prices = lru_cache(None)(tape._fetch)
-        pending, events = bank(rows, tape, out)
+        pending, events = bank(rows, tape, out, rules)
         meta = tape.meta
-        for case in CASES:
-            y, a, b = clock(case)
+        for case in cases:
+            y, a, b = calendar(case)
             print(case, flush=True)
-            for pool in POOLS:
+            for pool in pools:
                 seq, caps, guards = prepare(
-                    [r for r in rows if matches(r, case, pool)], "floor"
+                    [r for r in rows if select(r, case, pool)], "floor"
                 )
                 plans = {p.key: p for p in seq}
-                for rule in RULES:
+                for rule in rules:
                     name = "_".join([case, pool, rule, "shock"])
                     ledger = events[rule]
                     t, d, h, c = run(
@@ -247,7 +257,13 @@ def study(src, out):
                     export(out / (name + "_occupancy.csv"), h)
                     trades = list(map(flows, t))
                     curve, days = equity(
-                        2023 if not y.isdigit() else int(y),
+                        int(y)
+                        if y.isdigit()
+                        else 2026
+                        if y == "recent"
+                        else 2024
+                        if y in ("spring", "july")
+                        else 2023,
                         trades,
                         meta,
                         lambda _, s: tape.prices(y, s),
@@ -265,7 +281,7 @@ def study(src, out):
                     export(out / (name + "_legs.csv"), legs)
                     parts = {}
                     for key in ["total", "crypto"] + (
-                        ["stock"] if case == "whole" else []
+                        ["stock"] if case in ("whole", "recent") else []
                     ):
                         data = [e for e in t if key in ("total", e["market"])]
                         v = summary(data, a, b)

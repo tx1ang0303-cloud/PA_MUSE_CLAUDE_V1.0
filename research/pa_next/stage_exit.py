@@ -54,7 +54,7 @@ class Stages:
                 for x in (self.initial, self.risk, self.edge, self.tick, self.fee)
             )
             or self.fee >= 0.5
-            or self.overlay not in ("none", "cut", "flat", "both")
+            or self.overlay not in ("none", "cut", "flat", "both", "staged")
             or (self.overlay != "none" and self.method != "reserve")
             or self.method not in ("trim", "milestone", "ladder", "minute_lock", *EARLY)
         ):
@@ -67,7 +67,7 @@ class Stages:
         if self.reduced or first is not None or left != 1 or t < self.last:
             raise ValueError("duplicate or premature trim")
         pnl = gross + self.side * (price - entry) - 2 * (cost + self.fee * price) - paid
-        level = self.initial if self.overlay in ("cut", "both") else self.edge
+        level = self.initial if self.overlay in ("cut", "both", "staged") else self.edge
         if self.side * (price - level) < 0 and pnl < 0:
             self.reduced = t
             return True
@@ -105,7 +105,7 @@ class Stages:
             raise ValueError("invalid reserve")
         if stamp % 900 == 0:
             if (
-                self.overlay in ("cut", "both")
+                self.overlay in ("cut", "both", "staged")
                 and held_seconds >= 900
                 and left == 1
                 and first is None
@@ -141,6 +141,13 @@ class Stages:
             if self.high >= self.risk:
                 self.floor = max(self.floor or 0.0, 0.5 * self.high)
             elif (
+                self.overlay == "staged"
+                and first is None
+                and stressed + min(0.0, paid) - reserve
+                >= max(0.5 * self.risk, left * (self.initial * 0.0005 + 2 * self.tick))
+            ):
+                self.floor = max(0.0, self.floor or 0.0)
+            elif (
                 self.method in ("ladder", "minute_lock", *EARLY)
                 and self.high >= 0.5 * self.risk
                 and (self.floor is None or self.floor < -0.5 * self.risk)
@@ -172,7 +179,7 @@ class Stages:
                 trigger = max(trigger, 0.5 * self.risk)
             # Funding receipts are not used to justify a new floor.
             if self.overlay in ("flat", "both") or (
-                self.overlay == "cut" and self.reduced
+                self.overlay in ("cut", "staged") and self.reduced
             ):
                 trigger = left * trigger + reserve
             if stressed + min(0.0, paid) >= trigger:

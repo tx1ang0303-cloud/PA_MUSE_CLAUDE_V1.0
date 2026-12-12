@@ -1,0 +1,11 @@
+{
+  "study": "PA26 · offline only",
+  "parent": "79247435bdc7b9acae6b944fc4b7891b2838368d",
+  "discovery": "PA25 account statistics, gross and cost by prior tercile, broad cutoffs (depth 2 prior mean ranges, volume cap 90, approximate room 4 costs), not confirmatory",
+  "calendar": "admit_dates.json UTC+8 left-closed; spring excludes any abnormal symbol block; July includes August which overlaps prior warm-up. No bridge over June. Recent partly seen by older PA research, new PA23 pullback test only. Snapshot survivor bias. No fresh outcome reviewed at freeze.",
+  "composition": "Previous PA25 first and second pullbacks pooled. Strict five slots across coin and equity swaps, 15 min expiry. Sizing, settlement, 1% shock and group limits held constant. Cash 500 USDT per slice.",
+  "primary": "focus_reserve relative to raw_reserve. Require capacity for 90 USDT (prior second-smallest turnover / 10), depth strictly < twice the prior 19-bar mean true range through trend extreme, and first gross room >= four times modeled 19 bp one-way x2 plus collar in price units.",
+  "secondary": "volume, cost, shallow, volume+shallow, focus+market breadth aligned. Exits compared with reserve, cut half, and staged (cut plus pressure protection to net break-even only after 0.5R confirmed on a closed 15m mark). All secondary descriptive, never select by new results.",
+  "tests": "Primary must have positive 14 and 19 bp including position resizing, positive 14 excluding best, lower drawdown, no greater count and rate of green to red or giveback, better stressed net than raw, positive lower paired calendar-week bootstrap bound, >=30 fills each new slice, no breaches of risk or 10% minute turnover, no individual overrun, positive 14 bp for each present market. Check earlier complete years separately. True receipt/depth remain unverified. A no-trade slice cannot pass.",
+  "scope": "No real orders, no manual or protective order substitution. Arrival and replacement tests separately on filtered pool. Do not use current or later candle information in admissions."
+}
