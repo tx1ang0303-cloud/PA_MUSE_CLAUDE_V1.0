@@ -1,0 +1,50 @@
+{
+  "study": "PA27 continuing account, offline only",
+  "base": "8d04770586cf423f78ec7940348c2b89de8db408",
+  "from": "2024-07-08",
+  "bridges": {
+    "aug24": [
+      "2024-08-28",
+      "2024-09-01"
+    ],
+    "dec24": [
+      "2024-12-28",
+      "2025-01-01"
+    ],
+    "jan25": [
+      "2025-01-01",
+      "2025-02-01"
+    ],
+    "dec25": [
+      "2025-12-28",
+      "2026-01-01"
+    ],
+    "jan26": [
+      "2026-01-01",
+      "2026-02-01"
+    ]
+  },
+  "until": {
+    "crypto": "2026-12-09",
+    "stock": "2026-12-11T12:00:00"
+  },
+  "capital": 500,
+  "slots": 5,
+  "shock": 0.02,
+  "one_side_bps": [
+    7,
+    14,
+    19
+  ],
+  "primary": "focus staged protect at 14bp, PA26 final-only bookkeeping vs event cash at minute close, step-down and lock half booked gain after +2R; keep full original stop risk until terminal",
+  "controls": [
+    "pooled reserve",
+    "focus reserve",
+    "focus staged fixed",
+    "focus staged scale"
+  ],
+  "starts": "same finish, first of each month Aug24-Nov26 plus inception; flat start only at cohort inception; descriptive, overlapping",
+  "gate": "net positive overall and after best trade removal by market, positive all fee scenarios, all starts positive at 14bp, weekly block 95% lower > 0, no limit or booked lock breaches; no approval from repeated history alone",
+  "bootstrap": "4-week moving blocks 10000 draws seed 2701, partial weeks included, realized cash differences including fees, no resizing in resampling",
+  "uncertainty": "universe selected retrospectively, no queue data or change to execution; previously explored periods except 74 additional days"
+}

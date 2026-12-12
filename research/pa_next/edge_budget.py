@@ -29,4 +29,8 @@ def ceilings(block, held, caps, capital):
 
 
 def swap_limit(p, old):
-    return shock_rate(old.request.plan, 0.01) * old.margin / shock_rate(p, 0.01)
+    # The exit fee makes the incremental loss slightly direction dependent.
+    return min(
+        shock_rate(old.request.plan, gap) * old.margin / shock_rate(p, gap)
+        for gap in (0.01, 0.02)
+    )

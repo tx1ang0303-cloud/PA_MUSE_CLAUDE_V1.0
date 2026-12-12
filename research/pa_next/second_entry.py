@@ -88,7 +88,21 @@ def scan(b, s, market, spec, year):
     if (
         market not in ("crypto", "stock")
         or year
-        not in (2024, 2025, 2026, "summer", "winter", "spring", "july", "recent")
+        not in (
+            2024,
+            2025,
+            2026,
+            "summer",
+            "winter",
+            "spring",
+            "july",
+            "recent",
+            "aug24",
+            "dec24",
+            "jan25",
+            "dec25",
+            "jan26",
+        )
         or (market == "stock" and year not in (2026, "recent"))
     ):
         raise ValueError("unsupported calendar")
@@ -126,6 +140,10 @@ def scan(b, s, market, spec, year):
 
         if year in ("summer", "winter"):
             begin, until = json.loads((HERE / "edge_calendars.json").read_text())[year]
+        elif year in ("aug24", "dec24", "jan25", "dec25", "jan26"):
+            begin, until = json.loads((HERE / "chain_protocol.json").read_text())[
+                "bridges"
+            ][year]
         else:
             begin, until = json.loads((HERE / "admit_dates.json").read_text())[year][
                 market

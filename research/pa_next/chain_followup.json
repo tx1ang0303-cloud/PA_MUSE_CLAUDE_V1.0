@@ -1,0 +1,11 @@
+{
+  "status": "Exploratory, selected after first PA27 comparison; same reused data",
+  "focus": "staged",
+  "test": "Reuse the half-profit floor and total draw limit without the 1/2 and 1/4 drawdown throttle. Compare to fixed, protect and omission of bridge signals. No change to nominal ceilings, exits or grade.",
+  "costs": [
+    7,
+    14,
+    19
+  ],
+  "sensitivity": "29 overlapping starts per sizing mode; 14bp constant guard queue probe on frozen batch snapshots; 30 hashed orderings. Matched fill attribution at 14bp."
+}

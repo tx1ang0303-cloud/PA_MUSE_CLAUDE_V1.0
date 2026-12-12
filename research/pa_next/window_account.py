@@ -36,7 +36,19 @@ class Exposure:
         return replace(self.original, state="reserved", exchange_id="")
 
 
-def run(seq, meta, caps, guards, pending, ledger, *, shock=False, budget=None):
+def run(
+    seq,
+    meta,
+    caps,
+    guards,
+    pending,
+    ledger,
+    *,
+    shock=False,
+    budget=None,
+    journal=None,
+    observe=None,
+):
     if type(shock) is not bool or (budget is not None and not shock):
         raise ValueError("invalid stress mode")
     active = {}
@@ -48,6 +60,8 @@ def run(seq, meta, caps, guards, pending, ledger, *, shock=False, budget=None):
     decisions = []
     costs = Counter()
     history = []
+    if journal is not None and budget is None:
+        raise ValueError("journal requires cash budget")
 
     def settle(t, amount):
         nonlocal capital, current, day_open, frozen
@@ -64,15 +78,20 @@ def run(seq, meta, caps, guards, pending, ledger, *, shock=False, budget=None):
         block = list(group)
         require(now > last and len({p.symbol for p in block}) == len(block))
         last = now
+        if journal is not None:
+            for stamp, change in journal.drain(now):
+                settle(stamp, change)
+                budget.settled(stamp, capital)
         ready = sorted(
             [(k, z) for k, z in active.items() if z.until <= now],
             key=lambda a: a[1].until,
         )
         for stamp, batch in groupby(ready, key=lambda a: a[1].until):
             for k, z in batch:
-                settle(stamp, z.realized)
+                if journal is None:
+                    settle(stamp, z.realized)
                 del active[k]
-            if budget is not None:
+            if budget is not None and journal is None:
                 budget.settled(stamp, capital)
         settle(now, 0.0)
         if frozen or capital <= 0:
@@ -84,6 +103,8 @@ def run(seq, meta, caps, guards, pending, ledger, *, shock=False, budget=None):
             constrained = budget.restrict(now, block, held, dict(limits), capital)
             require(all(0 <= constrained[p.key] <= limits[p.key] for p in block))
             limits = constrained
+        if observe is not None:
+            observe(now, tuple(block), tuple(held), capital, dict(limits))
         selected, sizes, swaps, reject = choose(
             now, block, held, capital, meta, "batch", limits, side_limits=guards
         )
@@ -139,6 +160,8 @@ def run(seq, meta, caps, guards, pending, ledger, *, shock=False, budget=None):
                 )
                 trade.update(e)
                 trades.append(trade)
+                if journal is not None:
+                    journal.register(trade)
             require(k not in active and until > now)
             active[k] = Exposure(x, until, fill, pnl, risk, margin)
             history.append(
@@ -153,7 +176,14 @@ def run(seq, meta, caps, guards, pending, ledger, *, shock=False, budget=None):
                     margin=margin,
                 )
             )
-    if budget is not None:
+    if journal is not None:
+        for stamp, change in journal.drain(
+            max((z.until for z in active.values()), default=last)
+        ):
+            settle(stamp, change)
+            budget.settled(stamp, capital)
+        journal.verify(capital)
+    elif budget is not None:
         final = sorted(active.values(), key=lambda z: z.until)
         for stamp, batch in groupby(final, key=lambda z: z.until):
             for z in batch:

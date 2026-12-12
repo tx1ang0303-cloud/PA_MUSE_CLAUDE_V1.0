@@ -47,7 +47,15 @@ def verify_cut(e, p, a, f):
 
 
 def validate(
-    src, out, prior, *, cases=CASES, groups=POOLS, rules=RULES, select=matches
+    src,
+    out,
+    prior,
+    *,
+    cases=CASES,
+    groups=POOLS,
+    rules=RULES,
+    select=matches,
+    paths_only=False,
 ):
     rows = loadcsv(src / "plans.csv")
     table = {r["key"]: r for r in rows}
@@ -56,11 +64,12 @@ def validate(
     stats = Counter()
     pending = {r["key"]: r for r in loadcsv(out / "pending.csv")}
     events = json.loads((out / "events.json").read_text())
-    summary = json.loads((out / "results.json").read_text())
-    require(
-        set(summary)
-        == {f"{c}_{p}_{r}_shock" for c in cases for p in groups for r in rules}
-    )
+    if not paths_only:
+        summary = json.loads((out / "results.json").read_text())
+        require(
+            set(summary)
+            == {f"{c}_{p}_{r}_shock" for c in cases for p in groups for r in rules}
+        )
     seen = set()
     with StudyTape(src) as tape:
         tape.prices = lru_cache(None)(tape._fetch)
@@ -140,6 +149,8 @@ def validate(
                 stats["marks"] += len(trace)
                 stats["paths"] += 1
         require(all(set(v) == seen for v in events.values()))
+        if paths_only:
+            return dict(stats)
         pools = {
             (c, m): {r["key"] for r in rows if select(r, c, m)}
             for c in cases

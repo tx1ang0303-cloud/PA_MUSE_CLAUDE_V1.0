@@ -56,6 +56,11 @@ class AccountBudget:
             dict(time=stamp, cash=cash, peak=self.peak, floor=self.floor())
         )
 
+    def multiplier(self, fall):
+        return (
+            1.0 if self.policy == "fixed" or fall < R else 0.5 if fall < 2 * R else 0.25
+        )
+
     def restrict(self, t, block, held, limits, cash):
         if (
             self.cash != cash
@@ -70,9 +75,7 @@ class AccountBudget:
         open_risk = math.fsum(shock_rate(x.request.plan, 0.02) * x.margin for x in held)
         slots = min(5 - len(held), len(block))
         fall = self.peak - cash
-        fraction = (
-            1.0 if self.policy == "fixed" or fall < R else 0.5 if fall < 2 * R else 0.25
-        )
+        fraction = self.multiplier(fall)
         floor = self.floor()
         total = min(cash * 0.0125, cash - floor if floor is not None else cash * 0.0125)
         allowed = max(0.0, total - open_risk)

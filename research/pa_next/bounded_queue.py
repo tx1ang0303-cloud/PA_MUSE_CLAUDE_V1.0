@@ -38,19 +38,19 @@ class BoundedQueue(PaperQueue):
                 return False
             if self.shock and x.margin > swap_limit(x.plan, old):
                 return False
-            before = split_rooms(old.request.plan)
-            after = split_rooms(x.plan)
-            # Each half must offer strictly more projected cash at its own
-            # target. Never infer a fill probability from this comparison.
-            return bool(
-                before
-                and after
-                and min(*before, *after) > 0
-                and all(
-                    b * money(x.risk) - a * money(old.risk) > money("0.00000002")
+            # Compare both halves before cancellation and after the final resize.
+            # Projected cash at target includes the collar; it is not a fill forecast.
+            for bp in (14, 7, 19) if self.shock else (14,):
+                before = split_rooms(old.request.plan, fee_bps=bp)
+                after = split_rooms(x.plan, fee_bps=bp)
+                if not before or not after or min(*before, *after) <= 0:
+                    return False
+                if any(
+                    b * money(x.risk) - a * money(old.risk) <= money("0.00000002")
                     for a, b in zip(before, after, strict=True)
-                )
-            )
+                ):
+                    return False
+            return True
         if self.edges is None:
             return True
         if old.request is None:

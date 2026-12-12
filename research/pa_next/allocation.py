@@ -34,18 +34,21 @@ def version(plan):
     return VERSION
 
 
-def split_rooms(p):
+def split_rooms(p, *, fee_bps=14):
     """Net R for each whole-unit target. Use the full adverse entry collar."""
+    if type(fee_bps) is not int or fee_bps not in (7, 14, 19):
+        raise ValueError("invalid comparison cost")
     if type(p) is not SplitPlan or type(p.gate) is not bool or not positive(p.partial):
         return None
     x, stop, a, b = map(money, (p.entry, p.stop, p.partial, p.target))
     d = p.side
     if d * (b - a) <= 0:
         return None
-    fee = Decimal("0.0014")
+    fee = Decimal(fee_bps) / 10000
     cost_entry = x * (1 + d * Decimal("0.0005"))
     adverse = stop - d * Decimal("0.001") * x
-    risk = d * (x - adverse) + fee * (x + adverse)
+    # The lot count was sized in the original 14bp R. Only reprice cash.
+    risk = d * (x - adverse) + Decimal("0.0014") * (x + adverse)
     if min(cost_entry, adverse, risk) <= 0:
         return None
     return tuple(
