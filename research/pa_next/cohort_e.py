@@ -10,7 +10,7 @@ from earlier import process
 
 
 def download(dest, out, cohort="e"):
-    if cohort not in ("e", "f"):
+    if cohort not in ("e", "f", "g"):
         raise ValueError("unknown group")
     names = json.loads((HERE / ("cohort_" + cohort + ".json")).read_text())
     dest.mkdir(exist_ok=True)
@@ -55,7 +55,10 @@ def download(dest, out, cohort="e"):
             if not files or any(v.startswith("ERROR") for v in files.values()):
                 print("missing", s, flush=True)
                 continue
-            tasks[s] = cpu.submit(process, s, files, dest, out, True)
+            listing = names[s]["listTime"] if cohort == "g" else None
+            tasks[s] = cpu.submit(
+                process, s, files, dest, out, True, listing_ms=listing
+            )
             if i % 5 == 0:
                 print("archives", i, s, flush=True)
         rows = []
@@ -79,6 +82,6 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser()
     cli.add_argument("archives", type=Path)
     cli.add_argument("cache", type=Path)
-    cli.add_argument("--cohort", choices=["e", "f"], default="e")
+    cli.add_argument("--cohort", choices=["e", "f", "g"], default="e")
     a = cli.parse_args()
     download(a.archives, a.cache, a.cohort)

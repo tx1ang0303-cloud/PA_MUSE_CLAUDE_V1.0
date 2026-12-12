@@ -11,7 +11,7 @@ from archive import HERE, fetch_one, inventory, utc
 from prepare import compress, parse, universe
 
 
-def process(s, files, inputs, out, stock, warmup=False):
+def process(s, files, inputs, out, stock, warmup=False, listing_ms=None):
     def load(kind):
         z = sorted(k for k in files if ("-" + kind + "-") in k)
         a = np.concatenate([parse(inputs / k, files[k], s, kind) for k in z])
@@ -24,7 +24,16 @@ def process(s, files, inputs, out, stock, warmup=False):
     year, last = (2026, 11) if stock else (2025, 12)
     if warmup:
         year, last = 2024, 12
-    if months != fees or months != [
+    # Some listings have only a few hours in month one. Require the first
+    # recorded funding exactly at the next archive boundary, before any setup.
+    stub = (
+        listing_ms is not None
+        and fees == months[1:]
+        and a[0, 0] * 1000 == int(listing_ms)
+        and f[0, 0] == utc(fees[0] + "-01") // 1000
+        and 0 < f[0, 0] - a[0, 0] <= 8 * 3600
+    )
+    if (months != fees and not stub) or months != [
         f"{year}-{i:02d}" for i in range(int(months[0][-2:]), last + 1)
     ]:
         raise ValueError("archive list " + s + " " + repr([months, fees]))

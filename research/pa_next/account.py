@@ -62,6 +62,8 @@ def resize(queue, x, spec, capital, cap):
             attempted = True
             continue
         trial = replace(x, risk=a[1], margin=a[2])
+        if queue.edges is not None and not queue.better(trial, old):
+            continue
         if fits(s, trial, [r for r in s.slots if r.key != old.key]):
             return (trial, a), attempted
     return None, attempted
@@ -79,7 +81,10 @@ def choose(
     input_order=False,
     side_limits=None,
     delay=None,
+    edges=None,
 ):
+    if edges is not None and policy != "bounded":
+        raise ValueError("value comparison requires bounded queue")
     if delay is not None and (not input_order or policy != "bounded" or caps is None):
         raise ValueError(
             "delayed confirmations need bounded paper arrivals and capacity"
@@ -113,7 +118,8 @@ def choose(
             True,
             5,
             directions=rules,
-        )
+        ),
+        **({} if edges is None else {"edges": edges}),
     )
     counts = Counter()
     if queue.frozen:
@@ -265,6 +271,7 @@ def run(
     input_order=False,
     side_limits=None,
     delay=None,
+    edges=None,
 ):
     active = {}
     high = 0
@@ -318,6 +325,7 @@ def run(
             input_order=input_order,
             side_limits=side_limits,
             delay=delay,
+            edges=edges,
         )
         counts.update(reject)
         swaps.extend(changes)

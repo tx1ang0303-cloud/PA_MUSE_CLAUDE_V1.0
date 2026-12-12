@@ -1,0 +1,16 @@
+{
+  "scope": "Paper-only, no broker access or production release. PA20 reserve exits, halves scoring for ranking only, breadth neutral cap and five total slots.",
+  "reason": "Model admits prior upward breakout failures for short entries much more often than other structures. Distinguish direction features from changed deployment exits.",
+  "sample": "2025 and 2026 PA20 windows. Development includes previously tested D E F and the original names. New G = 34 additional 2026 H1 normal USDT linear crypto listings, not used in fitting, orientation, or design. Independent names, shared calendar, no new stock holdout.",
+  "methods": {
+    "base": "swing labels, all 19 features, reproduce reference accounts",
+    "mirror": "swing labels, zero side and side x setup indicators in training and inference",
+    "aligned": "reserve labels using exactly the staged strategy under stress, all 19 features",
+    "shared": "primary, reserve labels plus same side masking as mirror; retain signed directional movement and carry",
+    "supported": "base plus prior training support gate",
+    "inside": "shared plus prior training support gate"
+  },
+  "support": "Before admission require log width and log available volume in the historical 5th through 95th percentile for the same market and PA family, 60 settled observations over 8 active weeks minimum. Same known swing-label records with same 4-day embargo, irrespective of return sign. Both trade directions pooled.",
+  "tests": "Isolated and combined accounts. Separate market, calendar block, F and G evaluation. Frozen grade must be positive. No relaxing five slots, entry budget or stop rules to increase activity. Include zero trades. Compare area of positive and negative weeks, bootstrap by 7-day blocks, paired differences relative to base, stressed cost, peak drawdown, replacement sample, premature exits.",
+  "gates": "Retain all prior evidence requirements including exposure, volume, stop, sampled markets and time periods, both cost bases, block lower bounds, order settlement and trade count. No claim of stable profitability if any fail."
+}
