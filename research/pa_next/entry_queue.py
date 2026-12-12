@@ -1,0 +1,205 @@
+"""Paired whole-account arrival simulations. The clock and order are hypothetical."""
+
+import math
+from functools import lru_cache
+from pathlib import Path
+
+from account import choose
+from admit import CheckCapacity
+from allocation import quality
+from balance_study import StudyTape
+from chain_cash import Journal
+from chain_check import validate, verify_positions
+from chain_inputs import END as OLD_END
+from chain_inputs import START as OLD_START
+from chain_queue import audit
+from chain_study import FloorBudget, cost, load
+from compare import export
+from entry_sources import END, START
+from entry_study import attribution
+from entry_verify import evidence
+from queue_probe import arrivals
+from verify_minute import require, same
+from window_account import run
+from window_costs import concentration
+
+
+class Arrivals:
+    def __init__(self, seed, plans, delay, grades=None):
+        self.seed, self.plans, self.delay = seed, plans, delay
+        self.grades = grades
+        self.events = []
+
+    def __call__(self, now, block, held, cash, meta, limits, guards, pending):
+        order = arrivals(block, self.seed)
+        swap = self.delay is not None
+        upgrade = (
+            {p: self.grades[p.key].allow("defend") for p in block}
+            if self.grades is not None and swap
+            else None
+        )
+        if swap:
+            self.delay.log.clear()
+        chosen, sizes, swaps, counts = choose(
+            now,
+            order,
+            held,
+            cash,
+            meta,
+            "bounded" if swap else "fifo",
+            limits,
+            input_order=True,
+            side_limits=guards,
+            delay=self.delay,
+            dual=swap,
+            shock=swap,
+            upgrade=upgrade,
+        )
+        require(
+            len(chosen) + len(held) <= 5 and len(swaps) == counts.get("confirmed", 0)
+        )
+        # In this sample the next decision is hours later. No other signal can
+        # cross the assumed cancellation minute. Recheck even abandoned requests.
+        for x in chosen:
+            item = pending[x.key]
+            require((item.hit or x.request.plan.expiry) >= x.request.checked_at)
+        if swap:
+            require(len(self.delay.log) == counts.get("requests", 0))
+            retained = {x.key for x in chosen}
+            for r in self.delay.log:
+                audit(r, self.plans, pending)
+                if upgrade is not None:
+                    require(
+                        upgrade[self.plans[r["new"]]]
+                        and not upgrade[self.plans[r["old"]]]
+                    )
+                require((r["outcome"] == "uncertain") == (r["old"] in retained))
+                self.events.append(
+                    dict(
+                        seed=self.seed,
+                        old_score=quality(self.plans[r["old"]]),
+                        new_score=quality(self.plans[r["new"]]),
+                        **r,
+                    )
+                )
+        return chosen, sizes, counts
+
+
+def paired(src, bank, out):
+    periods, pending, events, pools = load(src, bank)
+    seq, caps, guards = pools["focus"]
+    ledger = cost(events["staged"], 14)
+    bounds = (START, END) if periods[seq[0].key] == "historic" else (OLD_START, OLD_END)
+    plans = {p.key: p for p in seq}
+    require(
+        all(
+            b - a >= 900
+            for a, b in zip(
+                sorted({p.end for p in seq}), sorted({p.end for p in seq})[1:]
+            )
+        )
+    )
+    out.mkdir()
+    with StudyTape(src) as tape:
+        tape.prices = lru_cache(None)(tape._fetch)
+        grades = evidence(src, seq, periods, tape.meta)
+        delay = CheckCapacity([], None)
+        for p in seq:
+            a, _ = tape.prices(periods[p.key], p.symbol)
+            i, j = a[:, 0].searchsorted([p.end - 900, p.expiry])
+            delay.windows[p.key] = a[i:j]
+        for policy in ("focus", "defend", "upgrade"):
+            subset = [
+                p for p in seq if policy == "upgrade" or grades[p.key].allow(policy)
+            ]
+            rows, requests, fills = [], [], []
+            for seed in range(30):
+                z = dict(seed=seed)
+                for name, handler in [("fifo", None), ("swap", delay)]:
+                    test = Arrivals(
+                        seed, plans, handler, grades if policy == "upgrade" else None
+                    )
+                    budget, journal = FloorBudget(), Journal(tape, periods, 14)
+                    t, d, h, c = run(
+                        subset,
+                        tape.meta,
+                        caps,
+                        guards,
+                        pending,
+                        ledger,
+                        shock=True,
+                        budget=budget,
+                        journal=journal,
+                        arrivals_test=test,
+                    )
+                    money = validate(
+                        t, d, h, budget, journal.entries, plans, tape.meta, "floor"
+                    )
+                    _, _, _, risk = verify_positions(
+                        t,
+                        events["staged"],
+                        tape,
+                        periods,
+                        14,
+                        journal.entries,
+                        bounds=bounds,
+                    )
+                    sums = concentration(t)
+                    require(
+                        c["peak_slots"] <= 5 and not c.get("pending_across_batches")
+                    )
+                    for k, v in dict(
+                        n=len(t),
+                        debit=sums["debit"],
+                        net=sums["net"],
+                        back=money["back"],
+                        breaches=money["breaches"],
+                        dd=risk["dd"],
+                        slots=c["peak_slots"],
+                        risk=money["max_total"],
+                    ).items():
+                        z[name + "_" + k] = v
+                    fills.extend(
+                        dict(
+                            seed=seed,
+                            mode=name,
+                            key=r["key"],
+                            qty=r["qty"],
+                            net=r["net"],
+                            first=r["first"],
+                            end=r["exit_end"],
+                        )
+                        for r in t
+                    )
+                    if name == "fifo":
+                        base = t
+                    else:
+                        requests.extend(test.events)
+                        z.update(attribution(base, t))
+                        same(z["delta"], z["swap_net"] - z["fifo_net"])
+                        for k in ("requests", "confirmed", "uncertain", "missed"):
+                            z[k] = c.get(k, 0)
+                        require(
+                            z["requests"]
+                            == z["confirmed"] + z["uncertain"] + z["missed"]
+                        )
+                        if not z["requests"]:
+                            same(z["delta"], 0)
+                rows.append(z)
+            export(out / (policy + "_paired.csv"), rows)
+            export(out / (policy + "_requests.csv"), requests)
+            export(out / (policy + "_fills.csv"), fills)
+            print(
+                policy,
+                len(requests),
+                sum(r["confirmed"] for r in rows),
+                len(set((r["old"], r["new"]) for r in requests)),
+                math.fsum(r["delta"] for r in rows) / len(rows),
+                flush=True,
+            )
+
+
+if __name__ == "__main__":
+    import sys
+
+    paired(*map(Path, sys.argv[1:]))

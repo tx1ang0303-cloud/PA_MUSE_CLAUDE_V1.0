@@ -29,8 +29,10 @@ def build(src, out, *, rules=RULES):
         bank(rows, tape, out, rules=rules)
 
 
-def audit(src, out, *, rules=RULES):
-    stats = validate(src, out, None, rules=rules, paths_only=True)
+def audit(src, out, *, rules=RULES, all_signals=None):
+    stats = validate(
+        src, out, None, rules=rules, paths_only=True, all_signals=all_signals
+    )
     records = {r["key"]: r for r in loadcsv(out / "grades.csv")}
     counts = Counter()
     with StudyTape(src) as tape, np.load(src / "frames.npz") as z:

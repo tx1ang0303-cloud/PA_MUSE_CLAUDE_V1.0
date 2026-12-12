@@ -23,7 +23,7 @@ MORE = {
 }
 
 
-def read_month(file, sha, s, kind):
+def read_month(file, sha, s, kind, *, delayed_december=False):
     if hashlib.sha256(file.read_bytes()).hexdigest() != sha:
         raise ValueError("archive hash")
     with zipfile.ZipFile(file) as z:
@@ -35,7 +35,15 @@ def read_month(file, sha, s, kind):
         raise ValueError("symbol")
     if kind == "fundingrates":
         a = data[["funding_time", "funding_rate"]].to_numpy(dtype=float)
-        if not np.isfinite(a).all() or (a[:, 0] % 3600000 >= 60000).any():
+        late = a[:, 0] % 3600000 >= 60000
+        if delayed_december:
+            # Retain the reported settlement minute. Coverage is checked
+            # separately against every eight-hour interval by entry_sources.
+            exceptional = (a[:, 0] >= utc("2022-12-18T16:00:00")) & (
+                a[:, 0] < utc("2022-12-19T08:00:00")
+            )
+            late = late & ~exceptional
+        if not np.isfinite(a).all() or late.any():
             raise ValueError("settlement time")
         a[:, 0] = a[:, 0] // 60000 * 60
         return a

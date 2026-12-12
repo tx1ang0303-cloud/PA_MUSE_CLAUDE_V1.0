@@ -15,7 +15,9 @@ from verify_minute import require, same
 from window_verify import amounts
 
 
-def verify_positions(fills, entries, tape, periods, bp, records):
+def verify_positions(
+    fills, entries, tape, periods, bp, records, *, bounds=(START, END)
+):
     journal = defaultdict(float)
     for r in records:
         journal[r["key"], r["time"]] += r["change"]
@@ -75,9 +77,7 @@ def verify_positions(fills, entries, tape, periods, bp, records):
         pos.append(stamps)
         changes.append(np.diff(mark, prepend=0.0))
     require(not journal)
-    t, idx = np.unique(
-        np.concatenate([np.array([START, END]), *pos]), return_inverse=True
-    )
+    t, idx = np.unique(np.concatenate([np.array(bounds), *pos]), return_inverse=True)
     values = (
         500
         + np.bincount(

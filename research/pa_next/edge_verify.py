@@ -59,6 +59,7 @@ def validate(
     rules=RULES,
     select=matches,
     paths_only=False,
+    all_signals=None,
 ):
     rows = loadcsv(src / "plans.csv")
     table = {r["key"]: r for r in rows}
@@ -76,7 +77,7 @@ def validate(
     seen = set()
     with StudyTape(src) as tape:
         tape.prices = lru_cache(None)(tape._fetch)
-        signals(src, tape, table, stats)
+        signals(src, tape, table if all_signals is None else all_signals, stats)
         require(set(pending) == {r["key"] for r in rows if float(r["volume_cap"]) > 0})
         for k, r in table.items():
             p = ranking(r, "floor")

@@ -1,0 +1,6 @@
+{
+  "scope": "Exploratory after inspecting PA29 base and defense results. No change to the registered tests. Do not choose thresholds or seeds.",
+  "control": "Original focus eligibility and FIFO. Compare same 30 arrival seeds, both datasets, 14bp with one full minute for cancellation.",
+  "rule": "Only replace from an adverse pullback (defend=false) to a clean pullback (defend=true). Key by complete immutable plan. Existing strictly better score, each target net at each fee improved, and all budget, shock, receipt, time and capacity checks remain.",
+  "screen": "Reject if any seed has less net, larger cumulative losses, larger drawdown, more cash returned or a floor breach vs its own FIFO. Require at least one improvement per dataset. This cannot grant live approval."
+}

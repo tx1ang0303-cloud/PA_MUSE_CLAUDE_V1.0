@@ -16,7 +16,7 @@ def within(new, old):
 
 
 class BoundedQueue(PaperQueue):
-    def __init__(self, snapshot, *, edges=None, dual=False, shock=False):
+    def __init__(self, snapshot, *, edges=None, dual=False, shock=False, upgrade=None):
         super().__init__(snapshot)
         if type(dual) is not bool or dual and edges is not None:
             raise ValueError("choose a single comparison rule")
@@ -24,6 +24,9 @@ class BoundedQueue(PaperQueue):
         if type(shock) is not bool or (shock and not dual):
             raise ValueError("shock requires dual confirmation")
         self.shock = shock
+        if upgrade is not None and (not shock or not isinstance(upgrade, dict)):
+            raise ValueError("structural upgrade requires all dual stress checks")
+        self.upgrade = dict(upgrade) if upgrade is not None else None
         self.edges = None if edges is None else dict(edges)
 
     @property
@@ -35,6 +38,11 @@ class BoundedQueue(PaperQueue):
             return False
         if self.dual:
             if not isinstance(old.request, Request):
+                return False
+            if self.upgrade is not None and (
+                self.upgrade.get(old.request.plan) is not False
+                or self.upgrade.get(x.plan) is not True
+            ):
                 return False
             if self.shock and x.margin > swap_limit(x.plan, old):
                 return False

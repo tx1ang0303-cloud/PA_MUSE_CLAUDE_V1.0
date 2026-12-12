@@ -86,7 +86,10 @@ def choose(
     edges=None,
     dual=False,
     shock=False,
+    upgrade=None,
 ):
+    if upgrade is not None and not shock:
+        raise ValueError("upgrade requires shock and delayed checks")
     if type(shock) is not bool or (
         shock and not (dual and delay is not None and caps is not None)
     ):
@@ -130,7 +133,7 @@ def choose(
             directions=rules,
         ),
         **(
-            {"dual": True, "shock": shock}
+            {"dual": True, "shock": shock, "upgrade": upgrade}
             if dual
             else {}
             if edges is None

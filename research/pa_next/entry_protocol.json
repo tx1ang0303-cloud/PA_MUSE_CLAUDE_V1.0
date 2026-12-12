@@ -1,0 +1,22 @@
+{
+  "base": "dc1ad8bb5bfd10631ed1ef4f8a8f52131a9947a1",
+  "offline": true,
+  "old": "PA28 combined focus + staged exits + floor unchanged; 500 USDT, 5 slots including unfilled entries, 2% gap budget; historical equity depth sensitivity.",
+  "source": "edge_universe.json, listed by 2022-04-01 (UTC+8) with continuous 4H and fees through 2023-07-01. Exclude incompatible face value, gaps or unconfirmed bars. Keep old vote assignment. No ticker optimization.",
+  "new": [
+    "2022-04-08",
+    "2023-06-28"
+  ],
+  "cut": "2023-07-01",
+  "inputs": "Public OKX history-candles 4H. First 7 days warmup. Public 1m trigger/decision windows and complete paths as needed. No zero-fill or gap interpolation. Monthly historical funding. Treat 2022 and 2023 as new earlier observations, not prospective.",
+  "policies": {
+    "focus": "unchanged",
+    "defend": "Primary. Trend pullback. Reject two consecutive opposing bodies with further adverse close after anchor, or an opposing bar closing through previous adverse extreme in the adverse third. Test at all completed bars after anchor through signal. Mirror shorts.",
+    "hold": "Separate comparator. Every close after anchor including signal holds on the trend side of the prior 19-bar breakout level.",
+    "seasoned": "Separate comparator. At least 30 calendar days after listing, a single prior warmup month across both markets.",
+    "pause": "Separate comparator. After two consecutive losing groups of completed net trades across the account, pause new entries for 24 hours. Simultaneous settlements aggregated. Do not close active positions or re-arm on an unchanged loss count.",
+    "combined": "defend plus pause"
+  },
+  "primary": "defend vs focus, 14bp per side with re-sized accounts; secondary 7/19bp and 50/250/1000ms displayed book checks. Never screen symbols based on results.",
+  "acceptance": "Both continuous accounts positive at all fees. At 14bp require improved net after full allocation, both markets positive excluding best in combined, fresh positive excluding best. No increase in largest loss, cumulative loss magnitude, peak drawdown, number of consecutive losing groups, or giveback. Week-block 95% lower positive for absolute and paired 14bp results on both samples. All 29 overlapping old starts and monthly fresh starts positive at 14bp. No risk or cash floor breaches. No live approval from retrospective data."
+}

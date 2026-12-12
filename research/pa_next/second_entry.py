@@ -102,6 +102,7 @@ def scan(b, s, market, spec, year):
             "jan25",
             "dec25",
             "jan26",
+            "historic",
         )
         or (market == "stock" and year not in (2026, "recent"))
     ):
@@ -138,7 +139,9 @@ def scan(b, s, market, spec, year):
 
         from archive import HERE
 
-        if year in ("summer", "winter"):
+        if year == "historic":
+            begin, until = json.loads((HERE / "entry_protocol.json").read_text())["new"]
+        elif year in ("summer", "winter"):
             begin, until = json.loads((HERE / "edge_calendars.json").read_text())[year]
         elif year in ("aug24", "dec24", "jan25", "dec25", "jan26"):
             begin, until = json.loads((HERE / "chain_protocol.json").read_text())[

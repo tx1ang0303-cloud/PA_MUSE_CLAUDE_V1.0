@@ -49,6 +49,8 @@ def run(
     journal=None,
     observe=None,
     execution=None,
+    cooldown=None,
+    arrivals_test=None,
 ):
     if type(shock) is not bool or (budget is not None and not shock):
         raise ValueError("invalid stress mode")
@@ -88,13 +90,21 @@ def run(
             key=lambda a: a[1].until,
         )
         for stamp, batch in groupby(ready, key=lambda a: a[1].until):
+            finished = []
             for k, z in batch:
+                if z.fill:
+                    finished.append(z.realized)
                 if journal is None:
                     settle(stamp, z.realized)
                 del active[k]
+            if cooldown is not None and finished:
+                cooldown.completed(stamp, finished)
             if budget is not None and journal is None:
                 budget.settled(stamp, capital)
         settle(now, 0.0)
+        if cooldown is not None and cooldown.block(now, block):
+            costs["loss_pause"] += len(block)
+            continue
         if frozen or capital <= 0:
             costs["daily_freeze"] += len(block)
             continue
@@ -106,10 +116,21 @@ def run(
             limits = constrained
         if observe is not None:
             observe(now, tuple(block), tuple(held), capital, dict(limits))
-        selected, sizes, swaps, reject = choose(
-            now, block, held, capital, meta, "batch", limits, side_limits=guards
-        )
-        require(not swaps)
+        if arrivals_test is None:
+            selected, sizes, swaps, reject = choose(
+                now, block, held, capital, meta, "batch", limits, side_limits=guards
+            )
+            require(not swaps)
+        else:
+            require(
+                shock
+                and budget is not None
+                and journal is not None
+                and execution is None
+            )
+            selected, sizes, reject = arrivals_test(
+                now, block, held, capital, meta, limits, guards, pending
+            )
         costs.update(reject)
         high = max(high, len(active) + len(selected))
         costs["pending_across_batches"] += sum(x.state == "reserved" for x in held)
@@ -149,6 +170,11 @@ def run(
                 )
                 require(lot is not None)
                 q, risk, margin = lot
+                if arrivals_test is not None:
+                    # A later trigger cannot restore lots removed by a replacement cap.
+                    require(z.hit >= x.request.checked_at)
+                    if q > q0:
+                        q, risk, margin = q0, r0, m0
                 if execution is not None and p.market == "stock":
                     require(q == q0)
                 require(
