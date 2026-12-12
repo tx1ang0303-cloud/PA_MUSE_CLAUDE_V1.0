@@ -1,0 +1,156 @@
+"""Simulate full-size marketable equity legs at the available displayed depth, offline."""
+
+import json
+from collections import defaultdict
+
+from depth_extract import DELAYS, trigger, verify_prints
+from depth_pricing import sweep, validate
+from depth_verify import average
+from lock_sample import legs
+from verify_minute import require, same
+
+
+def quotes(depth, seq, table, meta, events):
+    rows = json.loads(depth.read_text())
+    shots = {}
+    by_order = defaultdict(list)
+    for rec in rows:
+        r = rec["row"]
+        k = r["key"]
+        s = r["symbol"]
+        require(s == table[k]["symbol"] and table[k]["market"] == "stock")
+        verify_prints(r, rec["ticks"], float(meta[s]["ctVal"]))
+        at = trigger(r, rec["ticks"], table[k])
+        require(at == rec["trigger"] and at // 60000 * 60 == int(r["time"]))
+        key = (k, r["rule"], r["leg"])
+        require(key not in shots)
+        shots[key] = {}
+        by_order[key[:2]].append((r["leg"], int(r["time"]), float(r["px"]), r["kind"]))
+        for lag, shot in zip(DELAYS, rec["shots"], strict=True):
+            validate(shot)
+            require(
+                shot["at"] == at + lag
+                and shot["symbol"] == s
+                and shot["at"] // 60000 == at // 60000
+            )
+            shots[key][lag] = shot
+    expected = {
+        (p.key, rule)
+        for p in seq
+        if p.market == "stock"
+        for rule in ("staged", "instant", "reject")
+        if p.key in events[rule]
+    }
+    require(by_order.keys() == expected)
+    for (k, rule), order in by_order.items():
+        require(order == list(legs(events[rule][k])))
+        for lag in DELAYS:
+            stamps = [shots[k, rule, leg][lag]["at"] for leg, _, _, _ in order]
+            require(stamps == sorted(set(stamps)))
+    return shots
+
+
+def price(shot, d, q, limit=None):
+    a = sweep(shot, d, q, limit)
+    check = average(shot, d, q, limit)
+    if a is None:
+        require(check is None)
+    else:
+        same(a, check)
+    return a
+
+
+class Execution:
+    def __init__(self, shots, rule, bp, lag):
+        if (
+            type(lag) is not int
+            or type(bp) is not int
+            or lag not in DELAYS
+            or bp not in (7, 14, 19)
+            or rule not in ("staged", "instant", "reject")
+        ):
+            raise ValueError("invalid sensitivity")
+        self.shots = shots
+        self.rule = rule
+        self.bp = bp
+        self.lag = lag
+        self.log = []
+
+    def __call__(self, p, e, q):
+        require(
+            p.market == "stock"
+            and e["key"] == p.key
+            and q > 0
+            and not (e["first"] and e["trim"])
+        )
+        left = q
+        updated = dict(e)
+        for leg, t, px, kind in legs(e):
+            opening = leg == "entry"
+            shot = self.shots[p.key, self.rule, leg][self.lag]
+            validate(shot)
+            require(
+                shot["symbol"] == p.symbol
+                and shot["at"] // 60000 * 60 == t
+                and (shot["at"] - self.lag) // 60000 * 60 == t
+            )
+            qty = q / 2 if leg in ("first", "trim") else left
+            d = p.side if opening else -p.side
+            offer = price(shot, d, qty, px if opening else None)
+            age = shot["at"] - shot["last"]
+            require(age > 0)
+            status = "fill"
+            if age > 1000:
+                status = "stale"
+            elif opening and shot["at"] >= p.expiry * 1000:
+                status = "late"
+            elif offer is None:
+                status = "insufficient"
+            self.log.append(
+                dict(
+                    key=p.key,
+                    leg=leg,
+                    time=shot["at"],
+                    age=age,
+                    planned=px,
+                    qty=qty,
+                    vwap=offer,
+                    status=status,
+                )
+            )
+            if status != "fill":
+                # Never remove a losing exit because a book is incomplete.
+                if not opening:
+                    raise ValueError("unverified exit " + p.key)
+                return None
+            if opening:
+                require(p.side * (offer - px) <= px * 1e-12)
+            else:
+                left -= qty
+            updated[
+                {
+                    "entry": "entry",
+                    "first": "half",
+                    "trim": "trim_px",
+                    "exit": "final_px",
+                }[leg]
+            ] = offer
+        require(left == 0)
+        a = updated["entry"]
+        b = updated["final_px"]
+        if e["first"]:
+            b = (b + updated["half"]) / 2
+        if e["trim"]:
+            b = (b + updated["trim_px"]) / 2
+        gross = p.side * (b - a) / e["unit"]
+        cost = (a + b) * 0.0007 / e["unit"]
+        before = gross - e["carry_r"]
+        # Guard / target timings remain referenced to the worst allowed entry.
+        # Do not present reference-path excursion fields as realized market P&L.
+        updated.update(
+            gross_r=gross,
+            cost_r=cost,
+            net_r=before - cost * self.bp / 7,
+            stress_r=before - 2 * cost,
+        )
+        return updated

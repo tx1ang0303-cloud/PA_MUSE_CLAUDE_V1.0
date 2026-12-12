@@ -5,6 +5,8 @@ from math import isfinite
 
 from allocation import SplitPlan, quality
 from exits import grid, ratchet
+from lock_guard import RULES as PRE_SALE
+from lock_guard import PreSale
 from stage_exit import EARLY, Stages, debit_rate
 from swing_guard import Pullback
 
@@ -124,8 +126,18 @@ def walk(
     last = min(p.end + hours * 3600, p.exit_by or p.end + hours * 3600)
     tail = deque(maxlen=60)
     planned = unit(p)
+    guard = PreSale(overlay, d, p.entry, planned, tick) if overlay in PRE_SALE else None
     stages = (
-        Stages(d, p.entry, planned, premise, tick, FEE, stage_rule, overlay=overlay)
+        Stages(
+            d,
+            p.entry,
+            planned,
+            premise,
+            tick,
+            FEE,
+            stage_rule,
+            overlay="staged" if guard else overlay,
+        )
         if premise is not None
         else None
     )
@@ -319,6 +331,16 @@ def walk(
                 if stage_rule == "reserve"
                 else 0.0,
             )
+            if guard and first is None and remaining == 1:
+                new = guard.observe(
+                    t + 60,
+                    start,
+                    (op, hi, lo, c),
+                    entry,
+                    carry,
+                    p.entry * debit_rate(rates, t + 60, d),
+                    new,
+                )
             if proposal is not None and first is None and remaining == 1:
                 guarded = stages.on_pullback(proposal, new, c, entry, carry)
                 if guarded != new:
@@ -416,6 +438,10 @@ def walk(
         stress_overrun=int(net - cost < -planned),
     )
     if stages:
+        if guard:
+            event.update(
+                arm_at=guard.armed, activation=guard.activated, guard_at=guard.changed
+            )
         if overlay != "none":
             event.update(cut_signal=stages.cut_signal, overlay=overlay)
         if stage_rule in EARLY:

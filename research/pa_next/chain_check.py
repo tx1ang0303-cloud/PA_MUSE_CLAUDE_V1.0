@@ -39,6 +39,18 @@ def verify_positions(fills, entries, tape, periods, bp, records):
         mark -= (
             q * (bp - 7) / 10000 * (e["entry"] + (1 - left) * e["half"] + left * close)
         )
+        if trade["market"] == "stock":
+            # Keep the adverse reference path for signal timing. Revalue actual
+            # executions and cash independently, including the first partial sale.
+            filled = flows(trade)
+            d = e["side"]
+            entry_diff = filled["entry"] - e["entry"]
+            mark -= q * (d + bp / 10000) * entry_diff
+            mark += q * (d - bp / 10000) * (1 - left) * (filled["half"] - e["half"])
+            mark[-1] += (
+                q * (d - bp / 10000) * left[-1] * (filled["final_px"] - e["final_px"])
+            )
+            e = filled
         same(mark[-1], trade["net"])
         left[-1] = 0
         cash = mark - left * q * (e["side"] * (close - e["entry"]) - close * bp / 10000)

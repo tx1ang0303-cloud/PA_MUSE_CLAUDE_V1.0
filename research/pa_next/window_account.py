@@ -48,6 +48,7 @@ def run(
     budget=None,
     journal=None,
     observe=None,
+    execution=None,
 ):
     if type(shock) is not bool or (budget is not None and not shock):
         raise ValueError("invalid stress mode")
@@ -130,6 +131,12 @@ def run(
             z = pending[k]
             e = ledger.get(k) if z.reason == "trigger" else None
             reason = "collar" if not e and z.reason == "trigger" else z.reason
+            if e and execution is not None and p.market == "stock":
+                # Only full-size or rejected. Check after slot reservation.
+                require(m0 <= z.cap + 1e-8 and z.renewals == 0)
+                e = execution(p, e, q0)
+                if e is None:
+                    reason = "book_reject"
             decisions.append(dict(request, filled=int(e is not None)))
             costs[reason] += 1
             pnl = fill = 0
@@ -142,6 +149,8 @@ def run(
                 )
                 require(lot is not None)
                 q, risk, margin = lot
+                if execution is not None and p.market == "stock":
+                    require(q == q0)
                 require(
                     q <= q0 and risk <= r0 and margin <= m0 and margin <= z.cap + 1e-8
                 )

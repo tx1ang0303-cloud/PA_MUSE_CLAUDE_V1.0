@@ -18,7 +18,7 @@ from verify_minute import require
 RULES = ("reserve", "staged")
 
 
-def build(src, out):
+def build(src, out, *, rules=RULES):
     out.mkdir()
     rows = loadcsv(src / "plans.csv")
     annotate(src, rows)
@@ -26,11 +26,11 @@ def build(src, out):
     export(out / "grades.csv", [v.export() for v in eligibility.values()])
     with StudyTape(src) as tape:
         tape.prices = lru_cache(None)(tape._fetch)
-        bank(rows, tape, out, rules=RULES)
+        bank(rows, tape, out, rules=rules)
 
 
-def audit(src, out):
-    stats = validate(src, out, None, rules=RULES, paths_only=True)
+def audit(src, out, *, rules=RULES):
+    stats = validate(src, out, None, rules=rules, paths_only=True)
     records = {r["key"]: r for r in loadcsv(out / "grades.csv")}
     counts = Counter()
     with StudyTape(src) as tape, np.load(src / "frames.npz") as z:

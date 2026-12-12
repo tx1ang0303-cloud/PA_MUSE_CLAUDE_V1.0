@@ -1,0 +1,23 @@
+{
+  "base": "71eb64c0632d788cb929591aa95339689a5115c5",
+  "status": "Offline. Decision design after inspecting PA27 losers and earlier stage studies, before scoring new histories. Not prospective.",
+  "universe": "All 82 instruments with listTime in calendar 2025 UTC+8 absent from PA27 2025. No additions to breadth vote. Use validated full monthly sources from listing through Dec. Use 2025 standard signal window Feb 1 to Dec 28 exclusive. Report failures and late listings. Use the same PA27 specs and trade rules.",
+  "main": "PA27 focus staged floor, 500 cash, 5 pooled slots, two executable pieces, 2% shock, 14bp; same cost-dependent cash journals. One added early tightening; no extra orders or split.",
+  "rules": {
+    "staged": "unchanged PA27",
+    "instant": "Before first sale, if closed tradeable minute net at 19bp excluding funding receipts minus reserve reaches 0.5R, raise stop to estimated 19bp breakeven plus 5bp and reserve.",
+    "reject": "Primary: arm as instant. Require subsequent completed 5 minute reversal closing through previous 5 minute extreme against position with adverse body. Once triggered the breakeven barrier is binding. If already crossed, exit at next tradable open. Both bars fully traded, after entry. Never loosen."
+  },
+  "scope": [
+    "PA27 old, reproduce 14bp baseline",
+    "added 2025 standalone shared 500 without other orders",
+    "integrated 2024-07 to 2026-12 without resets, all 29 starts"
+  ],
+  "fees": [
+    7,
+    14,
+    19
+  ],
+  "statistics": "Compare same-entry pairs and full account resimulations. Weekly 4-week blocks with flat weeks, 10000 draws seed 2701. Report net, DD, removed best, turns, total realised losses, maximum net loss per trade, opportunity cost. No optimization.",
+  "gates": "Primary vs prior. Positive full and new across fees and all combined 14bp starts, by market after removing best, positive weekly 95% lower and lower paired difference at 14bp, fewer green-to-red with no worsening of maximum trade loss, total negative PnL magnitude, drawdown or lock breaches. Still requires independent forward execution checks."
+}

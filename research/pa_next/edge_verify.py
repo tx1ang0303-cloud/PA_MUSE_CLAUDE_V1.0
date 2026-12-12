@@ -26,7 +26,10 @@ from window_verify import account, capacity
 def verify_cut(e, p, a, f):
     t = e["trim"]
     stamp = e["cut_signal"]
-    require(e["overlay"] in ("cut", "both", "staged") and e["first"] == 0)
+    require(
+        e["overlay"] in ("cut", "both", "staged", "instant", "reject")
+        and e["first"] == 0
+    )
     require(stamp % 900 == 0 and e["entry_time"] + 900 <= stamp <= t < e["exit_end"])
     i, j, k = a[:, 0].searchsorted([e["entry_time"], stamp, t])
     require(
