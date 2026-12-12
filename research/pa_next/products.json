@@ -1,0 +1,590 @@
+{
+ "AAPL": {
+  "tickSz": "0.01",
+  "listTime": "1772612100000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01"
+ },
+ "AMD": {
+  "tickSz": "0.01",
+  "listTime": "1773223200000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01"
+ },
+ "AMZN": {
+  "tickSz": "0.01",
+  "listTime": "1772091000000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01"
+ },
+ "ARM": {
+  "tickSz": "0.01",
+  "listTime": "1777443300000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01"
+ },
+ "AVGO": {
+  "tickSz": "0.01",
+  "listTime": "1777442400000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01"
+ },
+ "COIN": {
+  "tickSz": "0.01",
+  "listTime": "1772091900000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01"
+ },
+ "CRCL": {
+  "tickSz": "0.01",
+  "listTime": "1772092800000",
+  "ctVal": "1",
+  "lotSz": "0.1",
+  "minSz": "0.1"
+ },
+ "GOOGL": {
+  "tickSz": "0.01",
+  "listTime": "1772610300000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01"
+ },
+ "HOOD": {
+  "tickSz": "0.01",
+  "listTime": "1772002800000",
+  "ctVal": "1",
+  "lotSz": "0.1",
+  "minSz": "0.1"
+ },
+ "INTC": {
+  "tickSz": "0.01",
+  "listTime": "1772089200000",
+  "ctVal": "1",
+  "lotSz": "0.1",
+  "minSz": "0.1"
+ },
+ "IWM": {
+  "tickSz": "0.01",
+  "listTime": "1775822400000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01"
+ },
+ "META": {
+  "tickSz": "0.01",
+  "listTime": "1772613000000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01"
+ },
+ "MSFT": {
+  "tickSz": "0.01",
+  "listTime": "1772611200000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01"
+ },
+ "MSTR": {
+  "tickSz": "0.01",
+  "listTime": "1772013600000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01"
+ },
+ "MU": {
+  "tickSz": "0.01",
+  "listTime": "1772608500000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01"
+ },
+ "NFLX": {
+  "tickSz": "0.01",
+  "listTime": "1773223200000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01"
+ },
+ "NVDA": {
+  "tickSz": "0.01",
+  "listTime": "1772607600000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01"
+ },
+ "ORCL": {
+  "tickSz": "0.01",
+  "listTime": "1773223200000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01"
+ },
+ "PLTR": {
+  "tickSz": "0.01",
+  "listTime": "1772090100000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01"
+ },
+ "QQQ": {
+  "tickSz": "0.01",
+  "listTime": "1772613900000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01"
+ },
+ "SMCI": {
+  "tickSz": "0.01",
+  "listTime": "1782294300000",
+  "ctVal": "1",
+  "lotSz": "0.1",
+  "minSz": "0.1"
+ },
+ "SOXL": {
+  "tickSz": "0.01",
+  "listTime": "1779181200000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01"
+ },
+ "SOXS": {
+  "tickSz": "0.01",
+  "listTime": "1784278800000",
+  "ctVal": "1",
+  "lotSz": "0.1",
+  "minSz": "0.1"
+ },
+ "SPY": {
+  "tickSz": "0.01",
+  "listTime": "1772614800000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01"
+ },
+ "SQQQ": {
+  "tickSz": "0.01",
+  "listTime": "1784031300000",
+  "ctVal": "1",
+  "lotSz": "0.1",
+  "minSz": "0.1"
+ },
+ "TQQQ": {
+  "tickSz": "0.01",
+  "listTime": "1782982800000",
+  "ctVal": "1",
+  "lotSz": "0.1",
+  "minSz": "0.1"
+ },
+ "TSLA": {
+  "tickSz": "0.01",
+  "listTime": "1772010000000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01"
+ },
+ "TSM": {
+  "tickSz": "0.01",
+  "listTime": "1773223200000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01"
+ },
+ "BTC": {
+  "tickSz": "0.1",
+  "listTime": "1573557408000",
+  "ctVal": "0.01",
+  "lotSz": "0.01",
+  "minSz": "0.01"
+ },
+ "ETH": {
+  "tickSz": "0.01",
+  "listTime": "1573557408000",
+  "ctVal": "0.1",
+  "lotSz": "0.01",
+  "minSz": "0.01"
+ },
+ "SOL": {
+  "tickSz": "0.01",
+  "listTime": "1611298800000",
+  "ctVal": "1",
+  "lotSz": "0.01",
+  "minSz": "0.01"
+ },
+ "DOGE": {
+  "tickSz": "0.00001",
+  "listTime": "1587463971000",
+  "ctVal": "1000",
+  "lotSz": "0.01",
+  "minSz": "0.01"
+ },
+ "XRP": {
+  "tickSz": "0.0001",
+  "listTime": "1573557408000",
+  "ctVal": "100",
+  "lotSz": "0.01",
+  "minSz": "0.01"
+ },
+ "BCH": {
+  "tickSz": "0.01",
+  "listTime": "1573557408000",
+  "ctVal": "0.1",
+  "lotSz": "0.1",
+  "minSz": "0.1"
+ },
+ "ZEC": {
+  "tickSz": "0.01",
+  "listTime": "1762398900578",
+  "ctVal": "0.01",
+  "lotSz": "1",
+  "minSz": "1"
+ },
+ "AAVE": {
+  "tickSz": "0.01",
+  "listTime": "1607580000000",
+  "ctVal": "0.1",
+  "lotSz": "0.1",
+  "minSz": "0.1"
+ },
+ "ADA": {
+  "tickSz": "0.0001",
+  "listTime": "1582888608000",
+  "ctVal": "100",
+  "lotSz": "0.1",
+  "minSz": "0.1"
+ },
+ "ALGO": {
+  "tickSz": "0.00001",
+  "listTime": "1587463971000",
+  "ctVal": "10",
+  "lotSz": "1",
+  "minSz": "1"
+ },
+ "APT": {
+  "tickSz": "0.0001",
+  "listTime": "1666142328522",
+  "ctVal": "1",
+  "lotSz": "1",
+  "minSz": "1"
+ },
+ "ARB": {
+  "tickSz": "0.00001",
+  "listTime": "1679580094937",
+  "ctVal": "10",
+  "lotSz": "0.1",
+  "minSz": "0.1"
+ },
+ "ATOM": {
+  "tickSz": "0.001",
+  "listTime": "1573557408000",
+  "ctVal": "1",
+  "lotSz": "1",
+  "minSz": "1"
+ },
+ "AVAX": {
+  "tickSz": "0.001",
+  "listTime": "1600840800000",
+  "ctVal": "1",
+  "lotSz": "0.1",
+  "minSz": "0.1"
+ },
+ "BNB": {
+  "tickSz": "0.01",
+  "listTime": "1671778428049",
+  "ctVal": "0.01",
+  "lotSz": "1",
+  "minSz": "1"
+ },
+ "BONK": {
+  "tickSz": "0.000000001",
+  "listTime": "1704695217299",
+  "ctVal": "100000",
+  "lotSz": "1",
+  "minSz": "1"
+ },
+ "CRV": {
+  "tickSz": "0.0001",
+  "listTime": "1599214371000",
+  "ctVal": "1",
+  "lotSz": "1",
+  "minSz": "1"
+ },
+ "DOT": {
+  "tickSz": "0.0001",
+  "listTime": "1598350371000",
+  "ctVal": "1",
+  "lotSz": "1",
+  "minSz": "1"
+ },
+ "ENA": {
+  "tickSz": "0.00001",
+  "listTime": "1758094200364",
+  "ctVal": "10",
+  "lotSz": "1",
+  "minSz": "1"
+ },
+ "ETC": {
+  "tickSz": "0.001",
+  "listTime": "1573557408000",
+  "ctVal": "10",
+  "lotSz": "0.01",
+  "minSz": "0.01"
+ },
+ "FARTCOIN": {
+  "tickSz": "0.00001",
+  "listTime": "1734685200393",
+  "ctVal": "1",
+  "lotSz": "1",
+  "minSz": "1"
+ },
+ "FIL": {
+  "tickSz": "0.0001",
+  "listTime": "1565431971000",
+  "ctVal": "0.1",
+  "lotSz": "1",
+  "minSz": "1"
+ },
+ "FLOKI": {
+  "tickSz": "0.00000001",
+  "listTime": "1676876100607",
+  "ctVal": "100000",
+  "lotSz": "1",
+  "minSz": "1"
+ },
+ "GRT": {
+  "tickSz": "0.00001",
+  "listTime": "1608458400000",
+  "ctVal": "10",
+  "lotSz": "1",
+  "minSz": "1"
+ },
+ "HBAR": {
+  "tickSz": "0.00001",
+  "listTime": "1692165300823",
+  "ctVal": "100",
+  "lotSz": "0.1",
+  "minSz": "0.1"
+ },
+ "HYPE": {
+  "tickSz": "0.001",
+  "listTime": "1740121200506",
+  "ctVal": "0.1",
+  "lotSz": "1",
+  "minSz": "1"
+ },
+ "ICP": {
+  "tickSz": "0.001",
+  "listTime": "1620982800000",
+  "ctVal": "0.01",
+  "lotSz": "1",
+  "minSz": "1"
+ },
+ "IMX": {
+  "tickSz": "0.00001",
+  "listTime": "1637218222034",
+  "ctVal": "1",
+  "lotSz": "1",
+  "minSz": "1"
+ },
+ "INJ": {
+  "tickSz": "0.001",
+  "listTime": "1701345300667",
+  "ctVal": "0.1",
+  "lotSz": "1",
+  "minSz": "1"
+ },
+ "JUP": {
+  "tickSz": "0.0001",
+  "listTime": "1706717100211",
+  "ctVal": "10",
+  "lotSz": "1",
+  "minSz": "1"
+ },
+ "LDO": {
+  "tickSz": "0.0001",
+  "listTime": "1675321369323",
+  "ctVal": "1",
+  "lotSz": "1",
+  "minSz": "1"
+ },
+ "LINK": {
+  "tickSz": "0.001",
+  "listTime": "1582888608000",
+  "ctVal": "1",
+  "lotSz": "0.1",
+  "minSz": "0.1"
+ },
+ "LTC": {
+  "tickSz": "0.01",
+  "listTime": "1573557408000",
+  "ctVal": "1",
+  "lotSz": "0.1",
+  "minSz": "0.1"
+ },
+ "NEAR": {
+  "tickSz": "0.001",
+  "listTime": "1608544800000",
+  "ctVal": "10",
+  "lotSz": "0.1",
+  "minSz": "0.1"
+ },
+ "ONDO": {
+  "tickSz": "0.0001",
+  "listTime": "1722940203957",
+  "ctVal": "10",
+  "lotSz": "1",
+  "minSz": "1"
+ },
+ "OP": {
+  "tickSz": "0.00001",
+  "listTime": "1654055717137",
+  "ctVal": "1",
+  "lotSz": "1",
+  "minSz": "1"
+ },
+ "PENDLE": {
+  "tickSz": "0.0001",
+  "listTime": "1758093984811",
+  "ctVal": "1",
+  "lotSz": "1",
+  "minSz": "1"
+ },
+ "PEPE": {
+  "tickSz": "0.0000000001",
+  "listTime": "1683086101049",
+  "ctVal": "10000000",
+  "lotSz": "0.1",
+  "minSz": "0.1"
+ },
+ "PUMP": {
+  "tickSz": "0.000001",
+  "listTime": "1752514200381",
+  "ctVal": "1000",
+  "lotSz": "1",
+  "minSz": "1"
+ },
+ "PYTH": {
+  "tickSz": "0.00001",
+  "listTime": "1700492100712",
+  "ctVal": "10",
+  "lotSz": "1",
+  "minSz": "1"
+ },
+ "RENDER": {
+  "tickSz": "0.001",
+  "listTime": "1723105800136",
+  "ctVal": "1",
+  "lotSz": "1",
+  "minSz": "1"
+ },
+ "SAND": {
+  "tickSz": "0.00001",
+  "listTime": "1617354000000",
+  "ctVal": "10",
+  "lotSz": "1",
+  "minSz": "1"
+ },
+ "SEI": {
+  "tickSz": "0.00001",
+  "listTime": "1763105401238",
+  "ctVal": "10",
+  "lotSz": "1",
+  "minSz": "1"
+ },
+ "SHIB": {
+  "tickSz": "0.000000001",
+  "listTime": "1620550800000",
+  "ctVal": "1000000",
+  "lotSz": "0.1",
+  "minSz": "0.1"
+ },
+ "STX": {
+  "tickSz": "0.0001",
+  "listTime": "1676969758164",
+  "ctVal": "10",
+  "lotSz": "0.1",
+  "minSz": "0.1"
+ },
+ "SUI": {
+  "tickSz": "0.0001",
+  "listTime": "1683258900891",
+  "ctVal": "1",
+  "lotSz": "1",
+  "minSz": "1"
+ },
+ "TAO": {
+  "tickSz": "0.01",
+  "listTime": "1726808400182",
+  "ctVal": "0.01",
+  "lotSz": "1",
+  "minSz": "1"
+ },
+ "TIA": {
+  "tickSz": "0.0001",
+  "listTime": "1698776700675",
+  "ctVal": "1",
+  "lotSz": "1",
+  "minSz": "1"
+ },
+ "TRUMP": {
+  "tickSz": "0.0001",
+  "listTime": "1737264604112",
+  "ctVal": "0.1",
+  "lotSz": "1",
+  "minSz": "1"
+ },
+ "TRX": {
+  "tickSz": "0.00001",
+  "listTime": "1573557408000",
+  "ctVal": "1000",
+  "lotSz": "0.01",
+  "minSz": "0.01"
+ },
+ "UNI": {
+  "tickSz": "0.001",
+  "listTime": "1600317000000",
+  "ctVal": "1",
+  "lotSz": "1",
+  "minSz": "1"
+ },
+ "VIRTUAL": {
+  "tickSz": "0.0001",
+  "listTime": "1733911200140",
+  "ctVal": "1",
+  "lotSz": "1",
+  "minSz": "1"
+ },
+ "WIF": {
+  "tickSz": "0.0001",
+  "listTime": "1713173100603",
+  "ctVal": "1",
+  "lotSz": "1",
+  "minSz": "1"
+ },
+ "WLD": {
+  "tickSz": "0.0001",
+  "listTime": "1690199721595",
+  "ctVal": "1",
+  "lotSz": "1",
+  "minSz": "1"
+ },
+ "XLM": {
+  "tickSz": "0.00001",
+  "listTime": "1587463971000",
+  "ctVal": "100",
+  "lotSz": "0.1",
+  "minSz": "0.1"
+ },
+ "XTZ": {
+  "tickSz": "0.0001",
+  "listTime": "1587463971000",
+  "ctVal": "1",
+  "lotSz": "1",
+  "minSz": "1"
+ }
+}

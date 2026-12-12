@@ -1,0 +1,27 @@
+{
+  "title": "PA Next 2026 / minute replay v1, frozen hypotheses",
+  "clock": "UTC+08 Feb 1 to Nov 30 00:00 exclusive for decisions, 24 hours reserved for exits. January warmup. Stocks regular hours ending 15 min early.",
+  "periods": [
+    "2026-02-01",
+    "2026-05-01",
+    "2026-07-01",
+    "2026-09-01",
+    "2026-11-30"
+  ],
+  "pool": "one account, 56 crypto and 28 equity-linked USDT swaps. List time and data availability required. Stocks 15min; crypto 60min. Select on confirmed bars only.",
+  "hypotheses": [
+    "trend: impulse close beyond previous 20-bar extreme and aligned trailing four-bar averages. First strong retest within six bars. Anchor at pullback extreme. Objective measured extension of impulse above/below its extreme.",
+    "range: previous 20 bars efficiency <=0.30, width >3 median bars. Strong failed breach of one side closes back inside outer quarter. First target midpoint then other edge."
+  ],
+  "signal": "strong = directional close in final third. Reject both-side breaks, conflicts, >30% discontinuities or incomplete features. Next 15 min stop entry with positive volume. No re-entry within same signal. Countdown by bar. Cost-adjusted room and one-slot per risk group from room-v1.",
+  "execution": "7bp per side, 14bp stress on identical transactions; include archived funding at boundary with minute open as proxy. Same minute collisions adverse first. Gaps execute at first open for stops, targets no better than planned. Use only completed 15-minute closes to tighten from next minute. Close at 24h or stock deadline. No widening. No manual trades.",
+  "exits": [
+    "fixed: single structure target and stop",
+    "split: close half at midpoint of planned reward (range uses midpoint of box); then protect fee-adjusted breakeven and half of remaining net advance",
+    "guard: same split, also tighten to half initial loss at 0.5R and protect cost at 1R of closed net advance before partial"
+  ],
+  "portfolio": "500 USDT illustrative, 0.25% realized capital per risk, 18% notional per new slot, 1x, 10bp gap reserve, two executable equal lots using reference product sizes. Max 5 including reservations. Daily realized -0.75% freezes new entries till next UTC+8 day. Simulated only.",
+  "primary": "guard with both signals in one queue. Other variants for paired diagnostics. A deployment pass cannot be established by this experiment.",
+  "gate": "At least 30 fills and positive base and stress sums per block and separately per market. Positive stress net on each symbol pool. No additional parameter search. Record worst loss, close-to-exit giveback, threshold breaches and loss after profit.",
+  "baseline": "replay the prior 60m core+extra signal files from Sept15 to Nov30 exclusive on minutes. Same five slots. Separate attribution for minutes and limits."
+}
