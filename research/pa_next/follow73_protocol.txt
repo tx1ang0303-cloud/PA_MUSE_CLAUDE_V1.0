@@ -1,0 +1,32 @@
+PA73 | PA71 B 24h after entry | protocol fixed before new outcomes.
+All original 84 swaps, shared five-slot rules, sizing and stops remain on the PA71
+clock. No widening, addition, or live actions. All outcomes net of costs and funding.
+B trigger level = high (short: low) of the 18 completed four-hour candles BEFORE
+the breakout signal candle. Use successive nonoverlapping four-hour blocks starting
+at the execution bar. Missing intervals invalidate that block, zero turnover bars
+are not traded. Never use the execution bar's extreme before the fill as proof.
+Failure: first two consecutive completed four-hour closes back inside that level
+with current net mark negative, no prior cut, no scheduled PA71 defense or
+break-even protection. Exit half at next traded open, original stop has priority.
+If original defense would already apply, no additional trim. One cut maximum.
+Continuation decision at hour 20, four hours BEFORE the original expiry. Require
+the two most recent completed blocks to have higher highs and higher lows for longs
+(invert for shorts), a directional last block closing in its favorable half,
+close beyond the order trigger and mark at least 0.5 times initial price risk
+after costs. A tighter stop must be feasible at least one tick from the close,
+or existing tighter valid protection suffices. On admission protect half the
+best net 4h close from hour 20 on. Ratchet at subsequent 4h closes. Preserve
+all PA71 net-1R and 2R/4R exits; if a new requested dynamic stop is already
+through the mark, keep valid stop and schedule the remainder out at next print.
+Original engine left unchanged for control reproductions and pre-qualification.
+No change in remaining deadline if hour-20 conditions fail. Extended max 72h.
+Arms: original 24h; fail only; protect at 20h without extension; extend and protect;
+both failure and protected extension (primary). No parameter search.
+Compare same fills/size, then independently allocate five slots with pending priority.
+PA71 full, early and later year blocks, recent 91d, six older crypto blocks and
+common 15m and 1m clocks. Baseline 14bp each way, high cost 19bp plus 5bp stop,
+15m delayed admissions, all 589 rolling 91-day restarts under both costs.
+Require positive, no worse full/recent returns, drawdown, marked peak giveback,
+no incremental losses on original matched fills or stress limit breach, across
+both costs. Disclose holdout-period failures, 1m differences, extension losses
+and uncertainty. Histories reused; cannot verify future profit or actual fills.

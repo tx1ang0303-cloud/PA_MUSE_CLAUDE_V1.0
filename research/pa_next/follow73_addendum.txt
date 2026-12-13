@@ -1,0 +1,12 @@
+PA73 addendum / exploratory only, written after reading five-arm outcomes.
+The extend-only control gains in the main and recent blocks, but allows more
+absolute peak giveback. The failure cut introduces new losses. Test one more
+policy to isolate protection after hour 20, with no early failure reduction.
+Use the same continuation eligibility and 72-hour limit. On each tradable bar
+starting with qualification, protect half of highest observed modeled net
+profit since entry instead of just the latest completed four-hour blocks.
+Submit a tighter simulated stop only with one tick of room and include one
+tick of remaining size as additional cushion beyond half. If the new request
+has already been crossed, keep the last feasible stop and exit at next print.
+Funding and jumps can still cause misses. No further threshold selection.
+All windows and costs, no same-candle execution, no deployment decision.
