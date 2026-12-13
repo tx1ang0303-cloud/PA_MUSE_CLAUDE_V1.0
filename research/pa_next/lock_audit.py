@@ -56,7 +56,7 @@ def verify_book(orders, fills, quotes, shots, mode, lag):
             if r["status"] != "fill":
                 require(not raw and int(intent[k]["filled"]) == 0)
                 if r["status"] == "cross_minute":
-                    require(mode in ("return", "early") and shot["at"] % 60000 < lag)
+                    require(shot["at"] % 60000 < lag)
                 else:
                     require(price is None)
                 continue

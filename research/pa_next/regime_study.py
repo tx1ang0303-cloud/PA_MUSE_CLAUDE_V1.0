@@ -57,6 +57,8 @@ def replay(
     not_before=None,
     net_guard=None,
     entry_test=None,
+    wait_minutes=None,
+    take_bounce=False,
 ):
     s = plan.symbol
     e = walk(
@@ -78,6 +80,8 @@ def replay(
         not_before=not_before,
         net_guard=net_guard,
         entry_test=entry_test,
+        wait_minutes=wait_minutes,
+        take_bounce=take_bounce,
     )
     if e:
         e.update(

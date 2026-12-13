@@ -53,7 +53,16 @@ def run(
     arrivals_test=None,
     preferred=None,
     rank_key=None,
+    paired_depth=False,
 ):
+    if (
+        type(paired_depth) is not bool
+        or paired_depth
+        and (execution is None or arrivals_test is None)
+    ):
+        raise ValueError(
+            "paired depth needs both arrival clocks and an execution replay"
+        )
     if rank_key is not None and (preferred is not None or arrivals_test is not None):
         raise ValueError("choose only one admission order")
     if preferred is not None and arrivals_test is not None:
@@ -147,7 +156,7 @@ def run(
                 shock
                 and budget is not None
                 and journal is not None
-                and execution is None
+                and (execution is None or paired_depth)
             )
             selected, sizes, reject = arrivals_test(
                 now, block, held, capital, meta, limits, guards, pending

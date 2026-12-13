@@ -19,6 +19,7 @@ def quotes(
     *,
     rules=("staged", "instant", "reject"),
     timing=None,
+    rollover=False,
 ):
     rows = json.loads(depth.read_text())
     shots = {}
@@ -60,6 +61,7 @@ def quotes(
                 and shot["symbol"] == s
                 and (
                     shot["at"] // 60000 == at // 60000
+                    or (rollover and r["leg"] in ("entry", "exit"))
                     or (r["leg"] == "entry" and r.get("through"))
                 )
             )
@@ -91,7 +93,17 @@ def price(shot, d, q, limit=None):
 
 
 class Execution:
-    def __init__(self, shots, rule, bp, lag, *, rules=("staged", "instant", "reject")):
+    def __init__(
+        self,
+        shots,
+        rule,
+        bp,
+        lag,
+        *,
+        rules=("staged", "instant", "reject"),
+        rollover=False,
+    ):
+        self.rollover = rollover
         if (
             type(lag) is not int
             or type(bp) is not int
@@ -123,6 +135,8 @@ class Execution:
                 shot["symbol"] == p.symbol
                 and (
                     shot["at"] // 60000 * 60 == t
+                    or self.rollover
+                    and leg in ("entry", "exit")
                     or opening
                     and self.rule in ("return", "early")
                 )
@@ -162,6 +176,13 @@ class Execution:
             if opening:
                 require(p.side * (offer - px) <= px * 1e-12)
             else:
+                if leg == "exit" and shot["at"] // 60000 * 60 != t:
+                    require(
+                        self.rollover
+                        and shot["at"] // 60000 * 60 == t + 60
+                        and e["exit_end"] == t + 60
+                    )
+                    updated["exit_end"] = t + 120
                 left -= qty
             updated[
                 {

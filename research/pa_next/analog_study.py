@@ -180,7 +180,18 @@ def select(db, n, rule):
     )
 
 
-def account(db, tape, v, bp, start, *, handler=None, execution=None):
+def account(
+    db,
+    tape,
+    v,
+    bp,
+    start,
+    *,
+    handler=None,
+    execution=None,
+    observe=None,
+    paired_depth=False,
+):
     budget = FloorBudget()
     journal = Journal(tape, db.series, bp)
     batch = [p for p in v.seq if p.end >= start]
@@ -195,6 +206,8 @@ def account(db, tape, v, bp, start, *, handler=None, execution=None):
         budget=budget,
         journal=journal,
         arrivals_test=handler,
+        paired_depth=paired_depth,
+        observe=observe,
         execution=execution,
         rank_key=None if handler else v.rank,
     )
@@ -209,6 +222,8 @@ def account(db, tape, v, bp, start, *, handler=None, execution=None):
 
 
 def run_one(n, tape, db, folder, *, rules=RULES, selector=select, reference=None):
+    bounds = getattr(db, "bounds", BOUNDS)[n]
+    restarts = getattr(db, "starts", starts)(n)
     d = folder / n
     d.mkdir(parents=True)
     report = {}
@@ -230,7 +245,7 @@ def run_one(n, tape, db, folder, *, rules=RULES, selector=select, reference=None
             ],
         )
         for bp in FEES:
-            for start in starts(n):
+            for start in restarts:
                 t, orders, h, c, money, cash = account(db, tape, v, bp, start)
                 basic = concentration(t)
                 rolls.append(
@@ -243,12 +258,12 @@ def run_one(n, tape, db, folder, *, rules=RULES, selector=select, reference=None
                         slots=c["peak_slots"],
                     )
                 )
-                if start != BOUNDS[n][0]:
+                if start != bounds[0]:
                     continue
                 _, _, peaks, risk = verify_positions(
-                    t, v.entries, tape, db.series, bp, cash, bounds=BOUNDS[n]
+                    t, v.entries, tape, db.series, bp, cash, bounds=bounds
                 )
-                w = weekly(cash, BOUNDS[n])
+                w = weekly(cash, bounds)
                 same(w.sum(), basic["net"])
                 # Paired intervals are filled after all policies have run.
                 base[label, bp] = w
@@ -295,8 +310,34 @@ def run_one(n, tape, db, folder, *, rules=RULES, selector=select, reference=None
     (d / "summary.json").write_text(json.dumps(report, allow_nan=False, indent=1))
 
 
-def stock(tape, db, src, folder, *, rules=RULES, selector=select, modes=MODES):
-    dest = folder / "stock"
+def depth_execution(tape, db, v, shots, bp, lag, modes, bounds, rollover):
+    engines = {
+        m: Execution(shots, m, bp, lag, rules=modes, rollover=rollover) for m in modes
+    }
+    reference = dict(v.entries)
+
+    def simulate(p, e, qty):
+        result = engines[v.modes[p.key]](p, e, qty)
+        if result and result["exit_end"] != e["exit_end"]:
+            # Only a final fill can move. Never silently skip a settlement.
+            _, funding = tape.prices(db.series[p.key], p.symbol)
+            require(
+                rollover
+                and result["exit_end"] == e["exit_end"] + 60 <= bounds[1]
+                and not (funding[:, 0] == e["exit_end"]).any()
+            )
+            reference[p.key] = dict(reference[p.key], exit_end=result["exit_end"])
+        return result
+
+    return simulate, engines, reference
+
+
+def stock(
+    tape, db, src, folder, *, rules=RULES, selector=select, modes=MODES, sample="late"
+):
+    dest = folder / ("stock" if sample == "late" else "stock_" + sample)
+    bounds = getattr(db, "bounds", BOUNDS)[sample]
+    rollover = getattr(db, "rollover", False)
     dest.mkdir()
     shots = quotes(
         src / "depth.json",
@@ -305,25 +346,24 @@ def stock(tape, db, src, folder, *, rules=RULES, selector=select, modes=MODES):
         tape.meta,
         db.events,
         rules=modes,
+        rollover=rollover,
     )
     lookup = {
         (k, m, l, t): z for (k, m, l), runs in shots.items() for t, z in runs.items()
     }
     rows = []
     for label in rules:
-        v = selector(db, "late", label)
+        v = selector(db, sample, label)
         for bp in FEES:
             for lag in DELAYS:
-                engines = {m: Execution(shots, m, bp, lag, rules=modes) for m in modes}
-
-                def simulate(p, e, qty):
-                    return engines[v.modes[p.key]](p, e, qty)
-
+                simulate, engines, reference = depth_execution(
+                    tape, db, v, shots, bp, lag, modes, bounds, rollover
+                )
                 t, d, h, c, money, cash = account(
-                    db, tape, v, bp, BOUNDS["late"][0], execution=simulate
+                    db, tape, v, bp, bounds[0], execution=simulate
                 )
                 _, _, _, risk = verify_positions(
-                    t, v.entries, tape, db.series, bp, cash, bounds=BOUNDS["late"]
+                    t, reference, tape, db.series, bp, cash, bounds=bounds
                 )
                 log = []
                 for m, engine in engines.items():

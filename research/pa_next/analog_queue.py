@@ -21,6 +21,7 @@ def compare(n, tape, db, out, *, rules=QUEUE, selector=None):
     out.mkdir(parents=True, exist_ok=True)
     require(not any(out.iterdir()))
     plans = db.plans
+    bounds = getattr(db, "bounds", BOUNDS)[n]
     delay = ProbeDelay([], None)
     delay.windows.update(db.windows)
     pending = db.pending
@@ -50,10 +51,10 @@ def compare(n, tape, db, out, *, rules=QUEUE, selector=None):
                     projected_cap=use and not selector and label.startswith("sized"),
                 )
                 t, _, _, c, cash, records = account(
-                    db, tape, v, 14, BOUNDS[n][0], handler=handler
+                    db, tape, v, 14, bounds[0], handler=handler
                 )
                 _, _, _, risk = verify_positions(
-                    t, v.entries, tape, db.series, 14, records, bounds=BOUNDS[n]
+                    t, v.entries, tape, db.series, 14, records, bounds=bounds
                 )
                 basic = concentration(t)
                 for k, value in dict(

@@ -195,7 +195,8 @@ def extract(args):
     return hashes
 
 
-def compact(inputs, raw):
+def compact(inputs, raw, *, symbols=None):
+    universe = COINS + STOCKS if symbols is None else symbols
     specs = json.loads((inputs / "specs.json").read_text())
     paths = json.loads((raw / "local.json").read_text())
     spans = defaultdict(list)
@@ -212,7 +213,7 @@ def compact(inputs, raw):
     from entry_sources import verify
     from retest_source import candles
 
-    jobs = [(s, specs, paths, spans, raw) for s in COINS + STOCKS]
+    jobs = [(s, specs, paths, spans, raw) for s in universe]
     result = {}
     hashes = {}
     require(
@@ -226,7 +227,7 @@ def compact(inputs, raw):
             hashes.update(v)
             print("instrument", i + 1, len(hashes), flush=True)
     require(all(digest(Path(v)) == hashes[k] for k, v in paths.items()))
-    for s in COINS + STOCKS:
+    for s in universe:
         with np.load(raw / (s + ".npz")) as z:
             for k in z.files:
                 x = z[k]
@@ -237,11 +238,19 @@ def compact(inputs, raw):
                         indexes, np.flatnonzero(np.diff(x[indexes, 0]) != 60) + 1
                     ):
                         first, last = int(x[block[0], 0]), int(x[block[-1], 0]) + 60
-                        more = candles(raw, s, first, last, 60)
-                        x[block] = verify(
-                            more, 60, first, last, float(specs[s]["ctVal"])
-                        )
-                        tag = f"{s}_60_{first}_{last}.npy"
+                        if s in COINS + STOCKS:
+                            more = candles(raw, s, first, last, 60)
+                            x[block] = verify(
+                                more, 60, first, last, float(specs[s]["ctVal"])
+                            )
+                            tag = f"{s}_60_{first}_{last}.npy"
+                        else:
+                            from path_sources import api
+
+                            x[block], file = api(
+                                raw, s, first, last, float(specs[s]["ctVal"])
+                            )
+                            tag = file.name
                         hashes[tag] = digest(raw / tag)
                 expected = np.unique(
                     np.concatenate(

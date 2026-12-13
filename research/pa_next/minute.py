@@ -77,7 +77,26 @@ def walk(
     not_before=None,
     net_guard=None,
     entry_test=None,
+    wait_minutes=None,
+    take_bounce=False,
 ):
+    if type(take_bounce) is not bool or take_bounce and wait_minutes != 15:
+        raise ValueError("bounce requires a 15-minute wait trial")
+    pause = None
+    if wait_minutes is not None:
+        from rebound import Rebound
+
+        if (
+            owner != "system"
+            or stage_rule != "reserve"
+            or overlay != "staged"
+            or premise is None
+            or not_before != p.end
+            or net_guard is not None
+            or entry_test is not None
+        ):
+            raise ValueError("invalid rebound scope")
+        pause = Rebound(wait_minutes, p.side, premise, tick, take_bounce=take_bounce)
     if entry_test is not None and (
         entry_test not in ("exact", "pullback")
         or order != "capped"
@@ -290,9 +309,18 @@ def walk(
             close(remaining, op)
             reason = "time"
             break
-        if stages and stages.next_open(
-            t, op, entry, remaining, first, gross, cost, carry
-        ):
+        cut_now = False
+        if pause:
+            cut_now, new_stop = pause.opening(
+                stages, t, op, entry, remaining, first, gross, cost, carry, stop
+            )
+            updates += int(new_stop != stop)
+            stop = new_stop
+        elif stages:
+            cut_now = stages.next_open(
+                t, op, entry, remaining, first, gross, cost, carry
+            )
+        if cut_now:
             close(0.5, op)
             trim_px = op
         valid_open = not opening or not passive
@@ -362,6 +390,10 @@ def walk(
                 if stage_rule == "reserve"
                 else 0.0,
             )
+            if pause:
+                pause.closed(
+                    t + 60, c, mark - cost - c * remaining * FEE, first, stages
+                )
             if guard and first is None and remaining == 1:
                 new = guard.observe(
                     t + 60,
@@ -507,4 +539,6 @@ def walk(
             stress_peak15=stages.high / planned,
             floor_r=stages.floor / planned if stages.floor is not None else None,
         )
+    if pause:
+        event.update(pause.result(t + 60))
     return event

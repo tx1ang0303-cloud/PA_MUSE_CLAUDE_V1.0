@@ -223,7 +223,7 @@ def cash_check(n, label, bp, x, d, tape, data, *, selector=select):
         v = float(r["change"])
         led[r["key"]] += v
         ticks[t] += v
-        week[(t - BOUNDS[n][0]) // 604800] += v
+        week[(t - getattr(data, "bounds", BOUNDS)[n][0]) // 604800] += v
     require(
         len(led) == len(trades) == x["n"] and set(led) == {r["key"] for r in trades}
     )

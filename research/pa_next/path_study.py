@@ -144,12 +144,12 @@ def select(db, n, label):
     )
 
 
-def evidence(tape, db, dest):
+def evidence(tape, db, dest, *, modes=MODES):
     dest.mkdir(parents=True)
     clocks = []
     sample = []
     for k, p in db.plans.items():
-        for m in MODES:
+        for m in modes:
             e = db.events[m].get(k)
             clocks.append(
                 dict(
@@ -171,7 +171,7 @@ def evidence(tape, db, dest):
                 b = prices[prices[:, 0].searchsorted(t)]
                 require(b[0] == t and b[5] > 0)
                 through = ""
-                if leg == "entry" and m in ("return", "early"):
+                if leg == "entry" and "return" in modes and m in ("return", "early"):
                     from decimal import Decimal
 
                     through = str(
