@@ -65,6 +65,15 @@ def verify_prints(r, a, ct):
 def trigger(row, ticks, plan):
     d = int(plan["side"])
     how = row["kind"]
+    if how == "entry" and row.get("through"):
+        px = float(row["through"])
+        require(
+            row["rule"] in ("return", "early") and d * (float(plan["entry"]) - px) > 0
+        )
+        for t, i, p, q in ticks:
+            if d * (p - px) <= 0:
+                return t
+        raise ValueError("no traded penetration " + row["key"])
     if how in ("time", "gap_stop", "crossed_guard"):
         return ticks[0][0]
     if how == "entry":

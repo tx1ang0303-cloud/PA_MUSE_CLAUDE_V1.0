@@ -17,7 +17,7 @@ from verify_minute import require
 from window_costs import concentration
 
 
-def compare(n, tape, db, out):
+def compare(n, tape, db, out, *, rules=QUEUE, selector=None):
     out.mkdir(parents=True, exist_ok=True)
     require(not any(out.iterdir()))
     plans = db.plans
@@ -26,8 +26,14 @@ def compare(n, tape, db, out):
     pending = db.pending
     lock = lock_clock(pending)
     conversions = {}
-    for label in QUEUE:
-        v = select(db, n, "adaptive" if label.lower().endswith("adaptive") else "union")
+    for label in rules:
+        v = (
+            selector(db, n, label)
+            if selector
+            else select(
+                db, n, "adaptive" if label.lower().endswith("adaptive") else "union"
+            )
+        )
         pairs, attempts, fills = [], [], []
         for seed in range(30):
             r = dict(seed=seed)
@@ -38,8 +44,10 @@ def compare(n, tape, db, out):
                     plans,
                     delay if use else None,
                     locks=lock,
-                    forecasts=v.grades if use and label != "union" else None,
-                    projected_cap=use and label.startswith("sized"),
+                    forecasts=v.grades
+                    if use and label != "union" and not selector
+                    else None,
+                    projected_cap=use and not selector and label.startswith("sized"),
                 )
                 t, _, _, c, cash, records = account(
                     db, tape, v, 14, BOUNDS[n][0], handler=handler
@@ -84,10 +92,13 @@ def compare(n, tape, db, out):
         ):
             export(out / (label + "_" + tag + ".csv"), values)
         conversions[label] = conversion(
-            attempts, fills, {k: asdict(v) for k, v in pending.items()}, v.entries
+            attempts,
+            fills,
+            {k: asdict(z) for k, z in getattr(v, "pending", pending).items()},
+            v.entries,
         )
         print(n, label, len(attempts), conversions[label]["filled"], flush=True)
-    checks = queue(out, {}, labels=QUEUE)
+    checks = queue(out, {}, labels=rules)
     for name, x in checks.items():
         x["conversion"] = conversions[name]
         x["accepted"] = bool(x["screen"] and conversions[name]["filled"] > 0)

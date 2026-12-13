@@ -34,6 +34,20 @@ def quotes(
             require("signal_trigger" not in r)
         verify_prints(r, rec["ticks"], float(meta[s]["ctVal"]))
         at = trigger(r, rec["ticks"], table[k])
+        pullback = (
+            "return" in rules
+            and r["rule"] in ("return", "early")
+            and r["leg"] == "entry"
+        )
+        require(bool(r.get("through")) == pullback)
+        if pullback:
+            from decimal import Decimal
+
+            require(
+                (Decimal(table[k]["entry"]) - Decimal(r["through"]))
+                * int(table[k]["side"])
+                == Decimal(str(meta[s]["tickSz"]))
+            )
         require(at == rec["trigger"] and at // 60000 * 60 == int(r["time"]))
         key = (k, r["rule"], r["leg"])
         require(key not in shots)
@@ -44,7 +58,10 @@ def quotes(
             require(
                 shot["at"] == at + lag
                 and shot["symbol"] == s
-                and shot["at"] // 60000 == at // 60000
+                and (
+                    shot["at"] // 60000 == at // 60000
+                    or (r["leg"] == "entry" and r.get("through"))
+                )
             )
             shots[key][lag] = shot
     expected = {
@@ -104,7 +121,11 @@ class Execution:
             validate(shot)
             require(
                 shot["symbol"] == p.symbol
-                and shot["at"] // 60000 * 60 == t
+                and (
+                    shot["at"] // 60000 * 60 == t
+                    or opening
+                    and self.rule in ("return", "early")
+                )
                 and (shot["at"] - self.lag) // 60000 * 60 == t
             )
             qty = q / 2 if leg in ("first", "trim") else left
@@ -113,7 +134,9 @@ class Execution:
             age = shot["at"] - shot["last"]
             require(age > 0)
             status = "fill"
-            if age > 1000:
+            if opening and shot["at"] // 60000 * 60 != t:
+                status = "cross_minute"
+            elif age > 1000:
                 status = "stale"
             elif opening and shot["at"] >= p.expiry * 1000:
                 status = "late"

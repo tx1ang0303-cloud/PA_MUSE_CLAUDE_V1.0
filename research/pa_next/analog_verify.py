@@ -190,12 +190,12 @@ def verify_model(tape, db, root, out):
     print("forecast rows", len(checks), flush=True)
 
 
-def cash_check(n, label, bp, x, d, tape, data):
+def cash_check(n, label, bp, x, d, tape, data, *, selector=select):
     def read(s):
         return loadcsv(d / f"{label}_{bp}_{s}.csv")
 
     trades, hist, orders, records = map(read, ("trades", "slots", "orders", "cash"))
-    v = select(data, n, label)
+    v = selector(data, n, label)
     seq, events = v.seq, v.entries
     plans = loadcsv(d / f"{label}_plans.csv")
     require(

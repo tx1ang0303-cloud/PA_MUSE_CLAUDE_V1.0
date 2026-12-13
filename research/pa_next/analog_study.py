@@ -189,7 +189,7 @@ def account(db, tape, v, bp, start, *, handler=None, execution=None):
         tape.meta,
         db.caps,
         db.guards,
-        db.pending,
+        getattr(v, "pending", db.pending),
         cost(v.entries, bp),
         shock=True,
         budget=budget,
@@ -208,14 +208,14 @@ def account(db, tape, v, bp, start, *, handler=None, execution=None):
     return t, d, h, c, money, journal.entries
 
 
-def run_one(n, tape, db, folder):
+def run_one(n, tape, db, folder, *, rules=RULES, selector=select, reference=None):
     d = folder / n
     d.mkdir(parents=True)
     report = {}
     rolls = []
     base = {}
-    for label in RULES:
-        v = select(db, n, label)
+    for label in rules:
+        v = selector(db, n, label)
         export(
             d / (label + "_plans.csv"),
             [
@@ -289,12 +289,13 @@ def run_one(n, tape, db, folder):
                         n, key, len(v.seq), len(t), round(basic["net"], 4), flush=True
                     )
     for (label, bp), w in base.items():
-        report[f"{label}_{bp}"]["paired"] = resample(w - base["union", bp])
+        ref = reference(label) if reference else "union"
+        report[f"{label}_{bp}"]["paired"] = resample(w - base[ref, bp])
     export(d / "starts.csv", rolls)
     (d / "summary.json").write_text(json.dumps(report, allow_nan=False, indent=1))
 
 
-def stock(tape, db, src, folder):
+def stock(tape, db, src, folder, *, rules=RULES, selector=select, modes=MODES):
     dest = folder / "stock"
     dest.mkdir()
     shots = quotes(
@@ -303,17 +304,17 @@ def stock(tape, db, src, folder):
         db.table,
         tape.meta,
         db.events,
-        rules=MODES,
+        rules=modes,
     )
     lookup = {
         (k, m, l, t): z for (k, m, l), runs in shots.items() for t, z in runs.items()
     }
     rows = []
-    for label in RULES:
-        v = select(db, "late", label)
+    for label in rules:
+        v = selector(db, "late", label)
         for bp in FEES:
             for lag in DELAYS:
-                engines = {m: Execution(shots, m, bp, lag, rules=MODES) for m in MODES}
+                engines = {m: Execution(shots, m, bp, lag, rules=modes) for m in modes}
 
                 def simulate(p, e, qty):
                     return engines[v.modes[p.key]](p, e, qty)

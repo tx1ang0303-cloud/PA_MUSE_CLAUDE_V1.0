@@ -76,7 +76,18 @@ def walk(
     overlay="none",
     not_before=None,
     net_guard=None,
+    entry_test=None,
 ):
+    if entry_test is not None and (
+        entry_test not in ("exact", "pullback")
+        or order != "capped"
+        or retest
+        or not_before is None
+        or (entry_test == "pullback" and not_before <= p.end)
+        or overlay != "staged"
+    ):
+        raise ValueError("invalid staged entry experiment")
+    passive = order == "limit" or retest or entry_test == "pullback"
     if not_before is not None and (
         type(not_before) is not int
         or not p.end <= not_before < p.expiry
@@ -235,11 +246,11 @@ def walk(
                     return None
                 confirmed = True
                 continue
-            if retest and d * (op - half) >= 0:
+            if (retest or entry_test == "pullback") and d * (op - half) >= 0:
                 return None
-            if order == "limit" or retest:
+            if passive:
                 if d * (p.entry - adverse) < tick * (1 - 1e-8):
-                    if retest and d * (fav - half) >= 0:
+                    if (retest or entry_test == "pullback") and d * (fav - half) >= 0:
                         return None
                     continue
                 # No passive improvement. If the order was not filled at the open,
@@ -254,7 +265,11 @@ def walk(
                     continue
                 if order == "capped":
                     # Worst accepted execution, rounded toward the trigger. No later retry.
-                    entry = grid(p.entry * (1 + d * 0.0005), tick, -d)
+                    entry = (
+                        p.entry
+                        if entry_test == "exact"
+                        else grid(p.entry * (1 + d * 0.0005), tick, -d)
+                    )
                     if d * (op - entry) > 0:
                         return None
                 else:
@@ -267,11 +282,7 @@ def walk(
         if mode == "swing":
             tail.append((t, adverse))
         # Time exits execute on the next observed trade after the deadline.
-        if (
-            exit_next
-            or d * (op - stop) <= 0
-            and (not opening or order == "limit" or retest)
-        ):
+        if exit_next or d * (op - stop) <= 0 and (not opening or passive):
             close(remaining, op)
             reason = "crossed_guard" if exit_next else "gap_stop"
             break
@@ -284,7 +295,7 @@ def walk(
         ):
             close(0.5, op)
             trim_px = op
-        valid_open = not opening or (order != "limit" and not retest)
+        valid_open = not opening or not passive
         if valid_open and d * (op - p.target) >= 0:
             # If entry and target gapped together, close at the opening print.
             close(remaining, op if opening else p.target)
@@ -299,12 +310,7 @@ def walk(
             level = half if mode != "fixed" and first is None else p.target
             ambiguous = (
                 ambiguous
-                or (
-                    opening
-                    and order != "limit"
-                    and not retest
-                    and d * (op - p.entry) < 0
-                )
+                or (opening and not passive and d * (op - p.entry) < 0)
                 or d * (fav - level) >= 0
             )
             close(remaining, stop)

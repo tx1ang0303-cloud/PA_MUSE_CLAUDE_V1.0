@@ -54,8 +54,13 @@ def verify_book(orders, fills, quotes, shots, mode, lag):
             same(size, intent[k]["qty"])
             outcomes[r["status"]] += 1
             if r["status"] != "fill":
-                require(not raw and price is None and int(intent[k]["filled"]) == 0)
+                require(not raw and int(intent[k]["filled"]) == 0)
+                if r["status"] == "cross_minute":
+                    require(mode in ("return", "early") and shot["at"] % 60000 < lag)
+                else:
+                    require(price is None)
                 continue
+            require(shot["at"] % 60000 >= lag)
             left[k] = size
         else:
             require(k in left)
