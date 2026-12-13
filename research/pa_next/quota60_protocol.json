@@ -1,0 +1,15 @@
+{
+  "version": 60,
+  "question": "Can live chronological sizing in the six shadow books avoid rejecting orders after earlier sizing disagreements disappear, while maintaining the PA59 first-gain floor, two equal pieces, exact tick/lot grids, daily locks and 0.25%/1.25% shock limits? Offline only. No leverage, manual, broker or production changes. Never add to an existing position or loosen its stop.",
+  "evidence": "D ch31 PDF 462-465. Design for combined risk before entry. Keep PA59 training and veto flags unchanged. Main comparison is fixed NY primary PA59 closed_veto. Test NY reserve, recent 91 days, two additional clocks, shared clock and fresh panel independently and the previously inspected 55-plan idle period as a diagnostic.",
+  "method": "Settle only available receipts at each timestamp in six identical order histories, each with its own fee and stop-cost cash. Lock the most restrictive permitted exposure across all scenarios and the original simulated order ceiling at that timestamp. Keep the common bid at this step only. Recompute later orders using actual subsequent cash. No enlargement versus the plain independent policy caps. Do not rely on knowing which orders later fill, exit, win or lose. Check using independent replays and truncation.",
+  "arms": {
+    "prior": "PA59 closed_veto, reproduced including PA59 blanket minima",
+    "stream": "PRIMARY. Same legacy stream and veto procedure using sequential instead of blanket minima under each original per-time cap, then upper-bounded by common legacy stream after the veto.",
+    "direct": "Veto before making legacy first_gain reservations. Keep original per-case legacy (pre first_gain) limits.",
+    "reserve": "As direct, allocate room for a second future plan after first realized gain, dividing headroom by at least two instead of one. If even that is too small but one legal pair fits normal limits, allow only the smallest pair.",
+    "bounded": "Same reservation method limited by actual prior PA59 veto orders. No extra or larger loss or giveback allowed per execution.",
+    "minimum": "Same upper bound as bounded. Trade only minimum two lots once the peak cash changes above 500 in any scenario."
+  },
+  "validation": "Simulate 7/14/19bp plus 0/5bp stop debit at the time incurred, funding, full independent cash and mark-to-market, all 23 monthly starts plus recent, calendar months, rolling 1 and 3 months. Specify which caps bind and any changed-exposure loss against prior, including newly enabled trades. Compare terminal profit, worst trade, debit, giveback, flips, drawdown and protective breaches. Full-period winners and losses can mask adverse concentration. Audit deletions and independently reproduce balances and decision constraints. Do not merge panels or count overlapping windows as independent evidence. Require actual gains across time/transfer, no worse loss, no retracement or protection failure before promotion."
+}
