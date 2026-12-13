@@ -49,14 +49,18 @@ def extension():
     )
 
 
-def revise(db, book, seq, s, trial, tag, records):
+def revise(db, book, seq, s, trial, tag, records, *, eligible_keys=None):
     new = {}
     for p in seq:
         k = p.key
         if (
             int(s[k]["rank"]) > 12
             or k not in book.bank["halves"]
-            or not any(int(s[k][a]) for a in ARMS)
+            or not (
+                any(int(s[k][a]) for a in ARMS)
+                if eligible_keys is None
+                else k in eligible_keys
+            )
         ):
             continue
         e = simulate(p, db.table[k], book.tape, trial)

@@ -96,6 +96,13 @@ def qualify(seq, s, t, mode, arm):
 
 def replay(db, book, seq, s, t, mode, arm):
     block = qualify(seq, s, t, mode, arm)
+    return allocate(db, book, block, s, t, mode, lambda p: ranking(s[p.key], arm))
+
+
+def allocate(db, book, block, s, t, mode, priority):
+    """Chronological execution shared by research arms with different forecasts."""
+    if mode not in MODES or not callable(priority):
+        raise ValueError("unknown replay or ranking")
     engine = Tape(db, book)
     meta = book.tape.meta
     books = {c: Balance() for c in CASES}
@@ -105,7 +112,8 @@ def replay(db, book, seq, s, t, mode, arm):
     log = []
     for now, batch in groupby(block, key=lambda p: p.end):
         held = engine.advance(now, books)
-        order = sorted(batch, key=lambda p: ranking(s[p.key], arm))
+        require(now >= t)
+        order = sorted(batch, key=priority)
         done = False
         for pos, p in enumerate(order):
             k = p.key
@@ -148,7 +156,7 @@ def replay(db, book, seq, s, t, mode, arm):
                     "market": p.market,
                     "batch": len(order),
                     "position": pos + 1,
-                    "value": -ranking(signal, arm)[0],
+                    "value": -priority(p)[0],
                     "cause": reason,
                     "qty": r["qty"],
                     "held": r["held"],
