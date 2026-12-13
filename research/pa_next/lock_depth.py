@@ -10,7 +10,16 @@ from lock_sample import legs
 from verify_minute import require, same
 
 
-def quotes(depth, seq, table, meta, events, *, rules=("staged", "instant", "reject")):
+def quotes(
+    depth,
+    seq,
+    table,
+    meta,
+    events,
+    *,
+    rules=("staged", "instant", "reject"),
+    timing=None,
+):
     rows = json.loads(depth.read_text())
     shots = {}
     by_order = defaultdict(list)
@@ -19,6 +28,10 @@ def quotes(depth, seq, table, meta, events, *, rules=("staged", "instant", "reje
         k = r["key"]
         s = r["symbol"]
         require(s == table[k]["symbol"] and table[k]["market"] == "stock")
+        if timing is not None:
+            same(r["signal_trigger"], timing[r["rule"]][k].entry)
+        else:
+            require("signal_trigger" not in r)
         verify_prints(r, rec["ticks"], float(meta[s]["ctVal"]))
         at = trigger(r, rec["ticks"], table[k])
         require(at == rec["trigger"] and at // 60000 * 60 == int(r["time"]))

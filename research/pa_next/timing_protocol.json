@@ -1,0 +1,16 @@
+{
+  "parent": "6c02e9e794373375acc6af2c82b95f3c265103b3",
+  "paper": true,
+  "scope": "Two PA30 accounts and original PA29 focus admissions before observing outcomes. 2022-04-08 to 2023-07-01 crypto and 2024-07-08 to 2026-12-11 combined. 500 USDT separately, five slots incl working orders; staged exits as in original, no recent exit variants.",
+  "premise": "Brooks Trends 24.3, 8.1, Reversals 3.6. Timing a prequalified higher-timeframe pullback with its last three closed 5-minute bars. No attempt to reverse higher-timeframe side.",
+  "lower": "Use exactly 15 contiguous confirmed 1m bars preceding the signal, all positive volume. The most recent complete 5m closes with the underlying trend, beyond the prior 5m close and midpoint, in the favorable half of its own range. Require a positive body on the original breakout anchor (bearish for shorts), and anchor close in its favorable half. Mirror shorts. All numeric tests fixed before execution.",
+  "policies": {
+    "focus": "PA29, unmodified.",
+    "filter": "Only qualifying signals, unmodified entry.",
+    "fifteen": "Same qualification, trigger one tick through the high/low of all three 5m bars.",
+    "five": "Primary, same qualification, trigger one tick through last 5m bar.",
+    "hybrid": "Keep original if unqualified or invalid. Otherwise prefer five when both per-unit net target amounts after 7/14/19 bp and the capped quality grade improve strictly. Compare before reserving, not a cancel-replace."
+  },
+  "safety": "Only timing changes. Same direction, 15m validity, structural stop, two targets, capital, volume caps and cohort/cluster budgets. No worse trigger. Require valid grid, positive original stop distance >=0.0042 times sum of new trigger and stop, target one room at least four times stressed costs, original quality and stressed budgets. If new trigger is invalid reject it. First real touch only. Adverse collar and fees unchanged. Only the independent asynchronous test can replace a working intent.",
+  "gate": "Both accounts positive at 7/14/19bp, net higher at 14bp, all starts positive, excluding best in each market present positive, weekly 4-week block lower 95% positive both absolute and paired, no increase in largest loss, cumulative losses, drawdown, loss streak or realized giveback. Zero green-to-loss, giveback and negative final net after a first profit half. Require no cash floor or budget breach. No operational authority. All tests retrospective; no claim of generalization."
+}

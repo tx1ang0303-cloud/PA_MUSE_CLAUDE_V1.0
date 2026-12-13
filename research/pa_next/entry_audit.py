@@ -22,9 +22,9 @@ def sums(a):
     return math.fsum(float(r["net"]) for r in a)
 
 
-def queue(d, grades):
+def queue(d, grades, *, labels=("focus", "defend", "upgrade")):
     results = {}
-    for policy in ("focus", "defend", "upgrade"):
+    for policy in labels:
 
         def read(kind):
             return loadcsv(d / (policy + "_" + kind + ".csv"))
@@ -103,8 +103,13 @@ def queue(d, grades):
     return results
 
 
-def sample(d, q, prior=None, depth=None, *, exit_only=False):
+def sample(d, q, prior=None, depth=None, *, exit_only=False, timing=False):
     policies = POLICIES
+    if timing:
+        from timing import POLICIES as TIMES
+
+        require(not exit_only)
+        policies = TIMES
     if exit_only:
         from harvest import MODES
 
@@ -137,7 +142,12 @@ def sample(d, q, prior=None, depth=None, *, exit_only=False):
             return loadcsv(d / (name + "_" + k + ".csv"))
 
         orders, fills, book, groups = map(read, ("orders", "trades", "book", "runs"))
-        allowed = {r["key"]: int(r["stamp"]) for r in grades if exit_only or int(r[p])}
+        if timing:
+            allowed = {r["key"]: int(r["end"]) for r in grades if r[p]}
+        else:
+            allowed = {
+                r["key"]: int(r["stamp"]) for r in grades if exit_only or int(r[p])
+            }
         if exit_only and p == "drive":
             allowed = {r["key"]: int(r["stamp"]) for r in grades if int(r["strong"])}
         require(
@@ -185,7 +195,7 @@ def sample(d, q, prior=None, depth=None, *, exit_only=False):
                 fills,
                 read("quotes"),
                 shots,
-                p if exit_only else "staged",
+                p if exit_only or timing else "staged",
                 int(lag),
             )
             require(
@@ -200,7 +210,7 @@ def sample(d, q, prior=None, depth=None, *, exit_only=False):
             )
             same(days[-1]["nav"], 500 + z["net"])
             same(days[-1]["cash"], 500 + z["net"])
-        if exit_only and p == policies[0]:
+        if (exit_only or timing) and p == policies[0]:
             for k in (
                 "cash",
                 "orders",
@@ -218,7 +228,7 @@ def sample(d, q, prior=None, depth=None, *, exit_only=False):
                     old.read_bytes() == (d / (name + "_" + k + ".csv")).read_bytes()
                 )
                 checks["reference"] += 1
-        if not fresh and p == "focus":
+        if not fresh and p == "focus" and not timing:
             for k in (
                 "cash",
                 "orders",
@@ -274,7 +284,7 @@ def sample(d, q, prior=None, depth=None, *, exit_only=False):
             floors=not any(r["breaches"] for r in selected)
             and not any(int(r["breaches"]) for r in filt),
         )
-        if exit_only:
+        if exit_only or timing:
             tests.update(
                 after_sale=all(v["first_loss"] == 0 for v in selected),
                 no_cash_return=x["back"] <= 1e-8,
@@ -294,6 +304,12 @@ def sample(d, q, prior=None, depth=None, *, exit_only=False):
             )
         gates[p] = dict(
             total=len(ticks), wins=starts_win, tests=tests, passed=all(tests.values())
+        )
+    if timing:
+        return dict(
+            checks=checks,
+            gates=gates,
+            queue=queue(q, grades, labels=("focus", "five", "hybrid")),
         )
     if exit_only:
         return dict(checks=checks, gates=gates)

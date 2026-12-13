@@ -85,10 +85,23 @@ class Arrivals:
         return chosen, sizes, counts
 
 
-def paired(src, bank, out):
+def trial_delay(windows):
+    # Reuse only prices. A key can denote different triggers across trials.
+    delay = CheckCapacity([], None)
+    delay.windows.update(windows)
+    return delay
+
+
+def paired(src, bank, out, *, timing=None):
     periods, pending, events, pools = load(src, bank)
     seq, caps, guards = pools["focus"]
-    ledger = cost(events["staged"], 14)
+    entries = events["staged"]
+    labels = ("focus", "defend", "upgrade")
+    if timing is not None:
+        from timing_bank import prepared
+
+        choices, timed_events, states = prepared(src, bank, timing)
+        labels = ("focus", "five", "hybrid")
     bounds = (START, END) if periods[seq[0].key] == "historic" else (OLD_START, OLD_END)
     plans = {p.key: p for p in seq}
     require(
@@ -102,16 +115,26 @@ def paired(src, bank, out):
     out.mkdir()
     with StudyTape(src) as tape:
         tape.prices = lru_cache(None)(tape._fetch)
-        grades = evidence(src, seq, periods, tape.meta)
-        delay = CheckCapacity([], None)
+        grades = evidence(src, seq, periods, tape.meta) if timing is None else None
+        windows = {}
         for p in seq:
             a, _ = tape.prices(periods[p.key], p.symbol)
             i, j = a[:, 0].searchsorted([p.end - 900, p.expiry])
-            delay.windows[p.key] = a[i:j]
-        for policy in ("focus", "defend", "upgrade"):
-            subset = [
-                p for p in seq if policy == "upgrade" or grades[p.key].allow(policy)
-            ]
+            windows[p.key] = a[i:j]
+        for policy in labels:
+            delay = trial_delay(windows)
+            if timing is not None:
+                plans, entries, pending = (
+                    choices[policy],
+                    timed_events[policy],
+                    states[policy],
+                )
+                subset = list(plans.values())
+            else:
+                subset = [
+                    p for p in seq if policy == "upgrade" or grades[p.key].allow(policy)
+                ]
+            ledger = cost(entries, 14)
             rows, requests, fills = [], [], []
             for seed in range(30):
                 z = dict(seed=seed)
@@ -137,7 +160,7 @@ def paired(src, bank, out):
                     )
                     _, _, _, risk = verify_positions(
                         t,
-                        events["staged"],
+                        entries,
                         tape,
                         periods,
                         14,
@@ -202,4 +225,6 @@ def paired(src, bank, out):
 if __name__ == "__main__":
     import sys
 
-    paired(*map(Path, sys.argv[1:]))
+    source, bank, out, *folders = map(Path, sys.argv[1:])
+    require(len(folders) <= 1)
+    paired(source, bank, out, timing=folders[0] if folders else None)

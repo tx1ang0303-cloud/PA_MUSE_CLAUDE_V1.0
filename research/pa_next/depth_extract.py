@@ -68,7 +68,7 @@ def trigger(row, ticks, plan):
     if how in ("time", "gap_stop", "crossed_guard"):
         return ticks[0][0]
     if how == "entry":
-        px = float(plan["entry"])
+        px = float(row.get("signal_trigger", plan["entry"]))
     else:
         px = float(row["px"])
     side = d if how in ("entry", "first", "target") else -d

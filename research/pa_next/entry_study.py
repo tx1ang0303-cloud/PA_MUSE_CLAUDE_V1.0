@@ -72,7 +72,7 @@ def attribution(before, after):
     )
 
 
-def simulate(src, bank, out, *, depth=None, alternatives=None):
+def simulate(src, bank, out, *, depth=None, alternatives=None, timing=None):
     fresh = depth is None
     periods, pending, events, pools = load(src, bank)
     seq, caps, guards = pools["focus"]
@@ -82,6 +82,22 @@ def simulate(src, bank, out, *, depth=None, alternatives=None):
     bounds = (START, END) if fresh else (OLD_START, OLD_END)
     policies = POLICIES
     book_rules = ("staged", "instant", "reject")
+    timings = None
+    if timing is not None:
+        from timing import POLICIES as ENTRY_TIMES
+        from timing_bank import prepared
+
+        require(alternatives is None)
+        timings, paths, states = prepared(src, bank, timing)
+        require(
+            paths["focus"] == {k: v for k, v in events["staged"].items() if k in plans}
+        )
+        require(
+            timings["focus"] == plans
+            and all(states["focus"][k] == pending[k] for k in plans)
+        )
+        policies = book_rules = ENTRY_TIMES
+        events = paths
     if alternatives is not None:
         from harvest import MODES
 
@@ -103,28 +119,42 @@ def simulate(src, bank, out, *, depth=None, alternatives=None):
     rolling = []
     with StudyTape(src) as tape:
         tape.prices = lru_cache(None)(tape._fetch)
-        grades = evidence(src, seq, periods, tape.meta)
-        export(
-            out / "evidence.csv",
-            [
-                e.export()
-                if alternatives is None
-                else dict(e.export(), strong=drive[e.key])
-                for e in grades.values()
-            ],
-        )
+        if timings is not None:
+            (out / "evidence.csv").write_bytes((timing / "decisions.csv").read_bytes())
+        else:
+            grades = evidence(src, seq, periods, tape.meta)
+            export(
+                out / "evidence.csv",
+                [
+                    e.export()
+                    if alternatives is None
+                    else dict(e.export(), strong=drive[e.key])
+                    for e in grades.values()
+                ],
+            )
         if not fresh:
-            shots = quotes(depth, seq, rows, tape.meta, events, rules=book_rules)
+            shots = quotes(
+                depth, seq, rows, tape.meta, events, rules=book_rules, timing=timings
+            )
         for bp in FEES:
             for lag in (0,) if fresh else (0, *DELAYS):
                 for policy in policies:
-                    mode = policy if alternatives is not None else "staged"
-                    ledger = cost(events[mode], bp)
-                    subset = (
-                        seq
-                        if alternatives is not None
-                        else [p for p in seq if grades[p.key].allow(policy)]
+                    mode = (
+                        policy
+                        if alternatives is not None or timings is not None
+                        else "staged"
                     )
+                    ledger = cost(events[mode], bp)
+                    if timings is not None:
+                        plans = timings[policy]
+                        subset = list(plans.values())
+                        pending = states[policy]
+                    else:
+                        subset = (
+                            seq
+                            if alternatives is not None
+                            else [p for p in seq if grades[p.key].allow(policy)]
+                        )
                     if policy == "drive":
                         subset = [p for p in seq if drive[p.key]]
                     name = f"{policy}_{bp}_{lag}"
