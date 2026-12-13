@@ -82,6 +82,8 @@ def walk(
     trial=None,
 ):
     trial_guard = None
+    half_guard = None
+    mirror = None
     if trial is not None:
         from bar_protection import Protection
 
@@ -98,6 +100,15 @@ def walk(
             from mid_guard import BeforeSale
 
             trial_guard = BeforeSale(trial, p, tick)
+        elif isinstance(trial, str) and trial.startswith("slice_"):
+            from slice_guard import SYNC, Reference, Slice
+
+            if trial in SYNC:
+                if not isinstance(trace, Reference) or trace.key != p.key:
+                    raise ValueError("missing paired stop tape")
+                mirror, trace = trace, None
+
+            half_guard = trial_guard = Slice(trial, p, tick, unit(p))
         else:
             trial_guard = Protection(trial, p.end, p.side, p.entry, tick)
     if type(take_bounce) is not bool or take_bounce and wait_minutes != 15:
@@ -359,6 +370,10 @@ def walk(
             cut_now, new_stop = pause.opening(
                 stages, t, op, entry, remaining, first, gross, cost, carry, stop
             )
+            if mirror:
+                new_stop = mirror.tighten(True, t, d, new_stop)
+            elif trace is not None and hasattr(trace, "record_open"):
+                trace.record_open(t, new_stop)
             updates += int(new_stop != stop)
             stop = new_stop
         elif stages:
@@ -379,6 +394,16 @@ def walk(
                 close(0.5, op if opening else half)
                 first_sale = t
             first = t
+        if half_guard and first is None and remaining == 1:
+            px = half_guard.reduce(t, op, adverse, stop)
+            if px is not None:
+                if pause.waiting:
+                    pause.finish(t, "partial_stop")
+                stages.pending = False
+                stages.reduced = t
+                close(0.5, px)
+                trim_px = px
+                ambiguous = ambiguous or d * (fav - half) >= 0
         if d * (adverse - stop) <= 0:
             level = half if mode != "fixed" and first is None else p.target
             ambiguous = (
@@ -477,6 +502,8 @@ def walk(
                     new,
                     pause_peak=bool(wave and wave.strong),
                 )
+            if half_guard:
+                half_guard.milestone = first is not None
             if trial_guard:
                 new = trial_guard.close(
                     t + 60,
@@ -490,6 +517,8 @@ def walk(
                     bool(first_sale),
                     new,
                 )
+            if mirror:
+                new = mirror.tighten(False, t + 60, d, new)
             if d * (new - stop) < 0:
                 raise AssertionError("widening stage")
             if trace is not None:

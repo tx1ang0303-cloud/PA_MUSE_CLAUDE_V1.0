@@ -205,7 +205,17 @@ class Accounts:
         return result
 
 
-def simulate(src, results, sample, fee, *, variants=TESTS, choose=subset, origins=MONTHS):
+def simulate(
+    src,
+    results,
+    sample,
+    fee,
+    *,
+    variants=TESTS,
+    choose=subset,
+    origins=MONTHS,
+    exit_book=None,
+):
     require(variants[0] == "union" and len(variants) == len(set(variants)))
     require(origins and origins == MONTHS[-len(origins) :])
     dest = results / (sample + "_" + str(fee))
@@ -229,20 +239,20 @@ def simulate(src, results, sample, fee, *, variants=TESTS, choose=subset, origin
     with StudyTape(src) as tape:
         for label in variants:
             seq = choose(db, sample, label)
+            events = exit_book[label] if exit_book is not None else db.events["runner"]
+            require(events.keys() == db.events["runner"].keys())
             v = SimpleNamespace(
                 seq=seq,
                 pending=db.pending,
                 rank=None,
-                entries={
-                    p.key: db.events["runner"][p.key]
-                    for p in seq
-                    if p.key in db.events["runner"]
-                },
+                entries={p.key: events[p.key] for p in seq if p.key in events},
             )
             idx = {
                 "sample": sample,
                 "variant": label,
-                "trial": "runner_cap",
+                "trial": "runner_cap"
+                if exit_book is None or label == "union"
+                else label,
                 "fee": fee,
             }
             batch = Accounts(idx, book, starts[0])

@@ -303,14 +303,25 @@ def keep(p, r, label):
     return r["family"] == label
 
 
-def economics(tx, db, fee):
+def economics(tx, db, fee, *, paths=None):
     g, paid = independent_cost(tx, fee)
-    carry = float(tx["risk"]) * db.events["runner"][tx["key"]]["carry_r"]
+    events = db.events["runner"] if paths is None else paths
+    carry = float(tx["risk"]) * events[tx["key"]]["carry_r"]
     same(g - paid - carry, tx["net"])
     return g, paid, carry
 
 
-def review(src, root, dest, *, variants=TESTS, admit=keep, strict=False, origins=MONTHS):
+def review(
+    src,
+    root,
+    dest,
+    *,
+    variants=TESTS,
+    admit=keep,
+    strict=False,
+    origins=MONTHS,
+    exit_book=None,
+):
     require(variants[0] == "union" and len(variants) == len(set(variants)))
     require(origins and origins == MONTHS[-len(origins) :])
     dest.mkdir()
@@ -350,6 +361,12 @@ def review(src, root, dest, *, variants=TESTS, admit=keep, strict=False, origins
                         counts.update(periods=len(horizon))
                 for label in variants:
                     tag = {"sample": sample, "variant": label}
+                    events = (
+                        exit_book[label]
+                        if exit_book is not None
+                        else db.events["runner"]
+                    )
+                    require(events.keys() == db.events["runner"].keys())
                     (row,) = select(accounts, variant=label)
                     groups[label].append(row)
                     tx = select(trades, variant=label)
@@ -412,7 +429,7 @@ def review(src, root, dest, *, variants=TESTS, admit=keep, strict=False, origins
                                 same(modern[k]["entry_time"], base[k]["entry_time"])
                     for x in tx:
                         ledger(x, tape, db)
-                        economics(x, db, fee)
+                        economics(x, db, fee, paths=events)
                     if fee != 14:
                         continue
                     trace = select(plans, variant=label)
@@ -444,7 +461,10 @@ def review(src, root, dest, *, variants=TESTS, admit=keep, strict=False, origins
                                 map(
                                     fsum,
                                     zip(
-                                        *(economics(x, db, fee) for x in fills),
+                                        *(
+                                            economics(x, db, fee, paths=events)
+                                            for x in fills
+                                        ),
                                         strict=True,
                                     ),
                                 )

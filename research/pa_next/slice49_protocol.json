@@ -1,0 +1,15 @@
+{
+  "revision": 49,
+  "goal": "Staged protection before the first actual sale, no escalation, positive net after costs with no expansion or giveback. Offline system orders only.",
+  "inputs": "PA48 original, additional and jointly ranked account panels. Test both frozen positive_free and all union triggers separately. Combined positive_free is primary. Control is the same entry policy and PA48 runner. Fees 7/14/19 bps per side plus actual funding. Prior results already inspected, including the eight red finishes. Not a blind holdout.",
+  "clock": "Completed traded minute only. No order in the activation minute. Guard the first half at the next opening or stop touch until a real reduction. No add, no looser stop, same expiry and no wider budget. Gap through a stop uses open. Original opening exits or real trims take precedence. Adverse before favorable intrabar.",
+  "primary": "slice_flat: before TP1, on net green by a tick above 14 bp per side and paid debit plus reserve, arm a protective stop for half at net flat. Recompute without loosening. Only the remaining half follows the staged management after a protective reduction.",
+  "comparisons": {
+    "mid_immediate": "fast whole position at 14 bp + reserve, PA47",
+    "slice_buffer": "same partial, 19 bp per side and 5 bp extra",
+    "slice_step": "slice_flat plus all remaining protected at half the highest stressed minute-close profit once it reaches 0.25R, using 19bp plus 5bp and paid debit + reserve. Until ordinary sale or original price milestone.",
+    "slice_trail": "same stressed step without first-half stop"
+  },
+  "account": "Single ledger. Each variant restricted to control reservations at the same clock and still subject to own budget and legal lot sizing. Also replay each control fill with original units for attribution. No leverage enlargement.",
+  "acceptance": "PA48 strict checks unchanged, also inspect every start and cost for negative change to previously losing or profitable positions, any giveback or green to red, and TP1. Report first half stopped separately. Exclude any candidate failing any gate. No live action."
+}

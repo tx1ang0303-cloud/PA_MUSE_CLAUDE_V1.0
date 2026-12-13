@@ -1,0 +1,6 @@
+{
+  "revision": 49,
+  "inspection": "Across all possible triggered paths the initial half-flat run held the residual past the original exit in 60/1203 combined, 28/543 additional and 47/1000 original paths. A partial stop consumes a defensive reduction slot and can alter the subsequent stop. The primary test stands.",
+  "extension": "Also evaluate slice_sync (14bp) and slice_sync_buffer (19bp + 5bp). Apply only contemporary tighter PA48 runner stops, including its opening pause decision. Consume no future reference trade, future cash, future peaks or terminal timestamps. The new residual must close by the original exit. Same panels, gates, costs, reservations. Check every triggered path, not just filled orders.",
+  "correction": "Stop updating the experimental 0.25R overlay at the first price milestone even if an earlier sale consumed its quantity. Preserve any previously tightened stop."
+}
