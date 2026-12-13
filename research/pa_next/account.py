@@ -21,6 +21,7 @@ from allocation import (
 from bounded_queue import BoundedQueue
 from edge_budget import ceilings, swap_limit
 from minute import unit
+from paper_size import PaperSize
 from safety import exposure, group, positive
 
 
@@ -28,15 +29,17 @@ def day(t):
     return (t + 28800) // 86400
 
 
-def amounts(p, spec, capital, old=None, *, notional=None):
+def amounts(p, spec, capital, old=None, *, notional=None, sizing=PaperSize.CURRENT):
+    if type(sizing) is not PaperSize:
+        raise ValueError("Expected offline batch sizing")
     # Both pieces must be executable in equal lots. Before any simulated fill.
     m, lot, least = map(lambda key: Decimal(spec[key]), ("ctVal", "lotSz", "minSz"))
     if min(m, lot, least) <= 0 or capital <= 0:
         raise ValueError("invalid sizing basis")
     margin = m * money(p.entry) * Decimal("1.001")
     risk = m * money(unit(p))
-    loss_cap = money(capital) * Decimal("0.0025")
-    margin_cap = money(capital) * Decimal("0.18")
+    loss_cap = money(capital) * money(sizing.single)
+    margin_cap = money(capital) * money(sizing.nominal)
     if notional is not None:
         if not positive(notional):
             return None
@@ -98,7 +101,12 @@ def choose(
     single_attempt=False,
     forecasts=None,
     projected_cap=False,
+    sizing=PaperSize.CURRENT,
 ):
+    if type(sizing) is not PaperSize or (
+        sizing is not PaperSize.CURRENT and policy != "batch"
+    ):
+        raise ValueError("Alternate sizes require offline batch replay")
     if type(projected_cap) is not bool or (projected_cap and forecasts is None):
         raise ValueError("missing projected cost estimates")
     if forecasts is not None and (not shock or not isinstance(forecasts, dict)):
@@ -201,7 +209,7 @@ def choose(
                 if not positive(cap):
                     counts["late_ineligible"] += 1
                     continue
-        a = amounts(p, specs[p.symbol], capital, notional=cap)
+        a = amounts(p, specs[p.symbol], capital, notional=cap, sizing=sizing)
         if a is None:
             counts["below_minimum"] += 1
             continue

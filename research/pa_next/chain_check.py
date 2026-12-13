@@ -9,6 +9,7 @@ import numpy as np
 from account import day
 from chain_inputs import END, START
 from edge_study import flows
+from paper_size import profile
 from safety import group
 from stage_verify import path
 from verify_minute import require, same
@@ -101,6 +102,7 @@ def verify_positions(
 
 
 def validate(trades, orders, history, budget, records, plans, meta, policy):
+    sizing = profile(budget)
     changes = defaultdict(float)
     for r in records:
         changes[r["time"]] += r["change"]
@@ -165,8 +167,11 @@ def validate(trades, orders, history, budget, records, plans, meta, policy):
             p = plans[r["key"]]
             same(cash, r["capital"])
             margin, planned, small, large = amounts(r, p, meta[p.symbol])
-            require(max(planned, small, large) <= cash * mult * 0.0025 + 1e-8)
-            require(large <= level["per_slot"] + 1e-8 and margin <= cash * 0.18 + 1e-8)
+            require(max(planned, small, large) <= cash * mult * sizing.single + 1e-8)
+            require(
+                large <= level["per_slot"] + 1e-8
+                and margin <= cash * sizing.nominal + 1e-8
+            )
             active[p.key] = (large, margin, group(p.symbol))
             maximum = max(maximum, large / cash)
             risk += large

@@ -214,7 +214,7 @@ def accounts(
             tests = dict(
                 positive=all(r["net"] > 0 for r in selected),
                 starts=wins[14] == len(starts(n)),
-                lower=x["lower"] > 0,
+                lower=x["lower"] is not None and x["lower"] > 0,
                 robust=all(
                     x["markets"][m]["excluding_best"] > 0
                     for m in (("crypto", "stock") if n in books else ("crypto",))
@@ -227,7 +227,8 @@ def accounts(
             if label != baseline(label):
                 tests.update(
                     improved=x["net"] > base["net"],
-                    paired=x["paired"]["lower"] > 0,
+                    paired=x["paired"]["lower"] is not None
+                    and x["paired"]["lower"] > 0,
                     loss=x["debit"] >= base["debit"] - 1e-8,
                     worst=x["worst"] >= base["worst"] - 1e-8,
                     drawdown=x["dd"] <= base["dd"] + 1e-10,

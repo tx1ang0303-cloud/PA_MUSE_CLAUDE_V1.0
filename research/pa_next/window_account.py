@@ -8,6 +8,7 @@ from account import amounts, choose, day
 from allocation import quality
 from edge_budget import ceilings
 from edge_budget import shock_rate as shock_rate
+from paper_size import PaperSize, profile
 from verify_minute import require
 
 
@@ -55,6 +56,15 @@ def run(
     rank_key=None,
     paired_depth=False,
 ):
+    sizing = profile(budget)
+    if sizing is not PaperSize.CURRENT and (
+        not shock
+        or journal is None
+        or arrivals_test is not None
+        or rank_key is not None
+        or preferred is not None
+    ):
+        raise ValueError("Size study requires a reconciled batch and shock budget")
     if (
         type(paired_depth) is not bool
         or paired_depth
@@ -124,7 +134,7 @@ def run(
             costs["daily_freeze"] += len(block)
             continue
         held = [z.slot(now) for z in active.values()]
-        limits = ceilings(block, held, caps, capital) if shock else caps
+        limits = ceilings(block, held, caps, capital, sizing=sizing) if shock else caps
         if budget is not None:
             constrained = budget.restrict(now, block, held, dict(limits), capital)
             require(all(0 <= constrained[p.key] <= limits[p.key] for p in block))
@@ -149,6 +159,7 @@ def run(
                 limits,
                 side_limits=guards,
                 input_order=ranked,
+                sizing=sizing,
             )
             require(not swaps)
         else:
@@ -196,7 +207,11 @@ def run(
             q = q0
             if e:
                 lot = amounts(
-                    p, meta[p.symbol], capital, notional=min(z.cap, limits[k])
+                    p,
+                    meta[p.symbol],
+                    capital,
+                    notional=min(z.cap, limits[k]),
+                    sizing=sizing,
                 )
                 require(lot is not None)
                 q, risk, margin = lot

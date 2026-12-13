@@ -221,7 +221,17 @@ def account(
     return t, d, h, c, money, journal.entries
 
 
-def run_one(n, tape, db, folder, *, rules=RULES, selector=select, reference=None):
+def run_one(
+    n,
+    tape,
+    db,
+    folder,
+    *,
+    rules=RULES,
+    selector=select,
+    reference=None,
+    estimate=resample,
+):
     bounds = getattr(db, "bounds", BOUNDS)[n]
     restarts = getattr(db, "starts", starts)(n)
     d = folder / n
@@ -272,7 +282,7 @@ def run_one(n, tape, db, folder, *, rules=RULES, selector=select, reference=None
                     **basic,
                     **risk,
                     **money,
-                    **resample(w),
+                    **estimate(w),
                     signals=len(v.seq),
                     counts=c,
                     early=sum(v.modes[x["key"]] == "early" for x in t),
@@ -305,7 +315,7 @@ def run_one(n, tape, db, folder, *, rules=RULES, selector=select, reference=None
                     )
     for (label, bp), w in base.items():
         ref = reference(label) if reference else "union"
-        report[f"{label}_{bp}"]["paired"] = resample(w - base[ref, bp])
+        report[f"{label}_{bp}"]["paired"] = estimate(w - base[ref, bp])
     export(d / "starts.csv", rolls)
     (d / "summary.json").write_text(json.dumps(report, allow_nan=False, indent=1))
 

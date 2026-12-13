@@ -14,6 +14,7 @@ from balance_study import StudyTape
 from compare import export, loadcsv
 from edge_budget import shock_rate
 from edge_study import flows
+from paper_size import profile
 from payoff_study import prepare
 from stage_verify import path
 from verify_minute import require, same
@@ -79,7 +80,11 @@ class AccountBudget:
         floor = self.floor()
         total = min(cash * 0.0125, cash - floor if floor is not None else cash * 0.0125)
         allowed = max(0.0, total - open_risk)
-        each = min(cash * 0.0025 * fraction, allowed / slots) if slots else 0.0
+        each = (
+            min(cash * profile(self).single * fraction, allowed / slots)
+            if slots
+            else 0.0
+        )
         self.rows.append(
             dict(
                 time=t,

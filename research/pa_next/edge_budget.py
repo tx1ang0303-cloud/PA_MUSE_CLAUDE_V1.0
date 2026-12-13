@@ -3,6 +3,7 @@
 from math import isfinite
 
 from allocation import quality
+from paper_size import PaperSize
 
 
 def shock_rate(plan, gap):
@@ -19,12 +20,14 @@ def shock_rate(plan, gap):
     )
 
 
-def ceilings(block, held, caps, capital):
+def ceilings(block, held, caps, capital, *, sizing=PaperSize.CURRENT):
+    if type(sizing) is not PaperSize:
+        raise ValueError("Unknown offline sizing profile")
     if not isfinite(capital) or capital <= 0 or len(held) > 5 or not block:
         raise ValueError("bad capital or occupancy")
     used = sum(shock_rate(x.request.plan, 0.01) * x.margin for x in held)
     slots = max(1, min(5 - len(held), len(block)))
-    budget = max(0.0, min(capital * 0.0025, (capital * 0.0125 - used) / slots))
+    budget = max(0.0, min(capital * sizing.single, (capital * 0.0125 - used) / slots))
     return {p.key: min(caps[p.key], budget / shock_rate(p, 0.01)) for p in block}
 
 
