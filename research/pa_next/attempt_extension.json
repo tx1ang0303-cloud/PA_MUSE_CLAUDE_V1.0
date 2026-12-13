@@ -1,0 +1,6 @@
+{
+  "notes": "Added after first probe on PA38 inputs. Cross-instrument stress, not prospective. No design or gate changes. No tuning after results. Do not count repeated quotes or overlapping periods as independent samples.",
+  "parent": "ca29af540bb7c7b46416f8a734f288044fadfb23d74509012b27d1d73cd9a461",
+  "selection": "33 crypto instruments from all historic PA34 inputs outside PA38 specs (no symbol selection by outcome). Past from 2022-08-08 Beijing to 2023-07-01 to avoid known early bar discrepancies; exclude signals from 74h before the 2022-12-18 settlement irregularity through 2022-12-20. Middle unchanged. Late after August 2024 archive warm-up from 2024-08-08; all remaining 17 eligible May PA38 stock candidates (ranks >10) join this shared account from 2026-06-01. No replacement. Carry original start months with empty warm-up in restart tests. No speculative returns credited to missing archive days.",
+  "review": "Original 12 variants, three policies for paired queue. Check double against earlier separated controls plus PA38 aligned on same validation instruments. Maintain original debit/drawdown/profit retention gates. One additional pooled shadow account uses single 500 USDT through periods without reset including overlapping cohorts to expose selection and floor effects. Only force no new entries across uncovered gaps. No live authorization."
+}

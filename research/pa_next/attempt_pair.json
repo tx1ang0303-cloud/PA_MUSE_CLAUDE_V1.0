@@ -1,0 +1,4 @@
+{
+  "scope": "Exploratory combined rule after the separate results, no holdout. Only double_pair, no new thresholds. PA38 capped pause on the first eligible discretionary loss trim plus PA39 bar guard. Never widen, keep existing stop, time exit, and single half-size reduction. No live authority.",
+  "diagnostic": "Compare the same 60 simulated baseline double fills, fixed quantities and entry times before later budget effects. Separate net, positive-to-loss, losses, worst and giveback from reallocation. Counterfactual only. Require full account gates."
+}

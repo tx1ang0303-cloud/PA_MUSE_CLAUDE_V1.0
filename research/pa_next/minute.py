@@ -92,7 +92,7 @@ def walk(
             or overlay != "staged"
             or premise is None
             or not_before != p.end
-            or net_guard is not None
+            or (net_guard is not None and not (net_guard == "bar" and take_bounce))
             or entry_test is not None
         ):
             raise ValueError("invalid rebound scope")

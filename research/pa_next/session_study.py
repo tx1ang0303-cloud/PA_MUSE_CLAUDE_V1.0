@@ -54,14 +54,16 @@ def starts(n):
     ]
 
 
-def build(tape, src):
+def build(tape, src, *, rows=None, modes=MODES):
+    require("plain" in modes and set(modes) <= set(MODES) | {"bar", "pair"})
     plans = {}
     table = {}
     pending = {}
-    events = {m: {} for m in MODES}
+    events = {m: {} for m in modes}
     windows = {}
     seen = set()
-    for r in loadcsv(src / "signals.csv"):
+    for row in loadcsv(src / "signals.csv") if rows is None else rows:
+        r = dict(row)
         if not int(r["coverage"]):
             continue
         p = ranking(r, "floor")
@@ -84,7 +86,7 @@ def build(tape, src):
         require(z.cap >= 90 and arm == p.end)
         if not z.hit:
             continue
-        for m in MODES:
+        for m in modes:
             e = replay(
                 p,
                 r,
@@ -95,14 +97,18 @@ def build(tape, src):
                 rule="reserve",
                 overlay="staged",
                 not_before=arm,
-                net_guard="trail" if m == "early" else None,
+                net_guard="trail"
+                if m == "early"
+                else "bar"
+                if m in ("bar", "pair")
+                else None,
                 entry_test="exact" if m == "zero" else None,
                 wait_minutes=15
-                if m == "bounce"
+                if m in ("bounce", "pair")
                 else int(m[4:])
                 if m.startswith("wait")
                 else None,
-                take_bounce=m == "bounce",
+                take_bounce=m in ("bounce", "pair"),
             )
             if e:
                 require(
@@ -112,24 +118,19 @@ def build(tape, src):
                     and e["exit_end"] <= WINDOWS[n][1]
                 )
                 events[m][k] = e
-    require(
-        events["plain"].keys() == events["early"].keys()
-        and events["zero"].keys() <= events["plain"].keys()
-    )
-    require(
-        events["plain"].keys()
-        == events["wait15"].keys()
-        == events["wait30"].keys()
-        == events["bounce"].keys()
-    )
+    for m in modes:
+        if m == "zero":
+            require(events[m].keys() <= events["plain"].keys())
+        else:
+            require(events[m].keys() == events["plain"].keys())
     return SimpleNamespace(
         plans=plans,
         table=table,
         windows=windows,
         events=events,
         pending=pending,
-        states={m: pending for m in MODES},
-        arm={(k, m): p.end for k, p in plans.items() for m in MODES},
+        states={m: pending for m in modes},
+        arm={(k, m): p.end for k, p in plans.items() for m in modes},
         series={k: r["period"] for k, r in table.items()},
         caps={k: v.cap for k, v in pending.items()},
         guards={

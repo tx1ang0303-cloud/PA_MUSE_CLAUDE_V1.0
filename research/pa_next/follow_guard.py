@@ -5,7 +5,7 @@ from math import isfinite
 from exits import grid, ratchet
 
 FEE = 0.0019
-MODES = ("flat", "trail")
+MODES = ("flat", "trail", "bar")
 
 
 class NetGuard:
@@ -52,12 +52,14 @@ class NetGuard:
             - left * self.trigger * 0.0005
         )
         net = realized + left * (d * (close - entry) - FEE * close)
+        sample = self.mode != "bar" or stamp % 900 == 0
         if not self.armed:
-            if net < 2 * self.tick * left:
+            if not sample or net < 2 * self.tick * left:
                 return old
             self.armed = stamp
-        self.high = max(self.high, net)
-        if self.mode == "trail":
+        if sample:
+            self.high = max(self.high, net)
+        if self.mode in ("trail", "bar"):
             self.floor = 0.5 * self.high
         price = (entry + d * (self.floor - realized) / left) / (1 - d * FEE)
         # If a prior partial profit alone covers the floor at every positive price,

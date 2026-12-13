@@ -14,14 +14,16 @@ from session_study import MODES, QUEUE, STOCK, WINDOWS, select
 from verify_minute import require, same
 
 
-def joint(src, tape, db, out):
+def joint(
+    src, tape, db, out, *, modes=MODES, rules=QUEUE, selector=select, samples=STOCK
+):
     shots = quotes(
         src / "depth.json",
         list(db.plans.values()),
         db.table,
         tape.meta,
         db.events,
-        rules=MODES,
+        rules=modes,
         rollover=True,
     )
     lookup = {
@@ -33,10 +35,10 @@ def joint(src, tape, db, out):
     all_rows = []
     transactions = []
     compares = []
-    for n in STOCK:
+    for n in samples:
         bounds = WINDOWS[n]
-        for label in QUEUE:
-            v = select(db, n, label)
+        for label in rules:
+            v = selector(db, n, label)
             for lag in DELAYS:
                 for seed in range(30):
                     row = dict(sample=n, rule=label, lag=lag, seed=seed)
@@ -49,7 +51,7 @@ def joint(src, tape, db, out):
                             locks=lock,
                         )
                         execute, engines, ref = depth_execution(
-                            tape, db, v, shots, 14, lag, MODES, bounds, True
+                            tape, db, v, shots, 14, lag, modes, bounds, True
                         )
                         t, d, h, c, money, cash = account(
                             db,
@@ -134,7 +136,7 @@ def joint(src, tape, db, out):
                         converted=count,
                     )
                     all_rows.append(row)
-    require(len(all_rows) == len(STOCK) * len(QUEUE) * len(DELAYS) * 30)
+    require(len(all_rows) == len(samples) * len(rules) * len(DELAYS) * 30)
     export(out / "joint.csv", all_rows)
     export(out / "joint_swaps.csv", compares)
     export(out / "joint_fills.csv", transactions)

@@ -1,0 +1,5 @@
+{
+  "basis": "First 12 accounts already observed, both on original and additional symbols. Exploratory only. No independent holdout.",
+  "rule": "double_bar only. Same primary two-or-more attempts and staged halves. Keep cash-cost guard with 19bp fee stress, positive funding and 5bp buffer. Only arm and update its half-peak reference on closed 15m boundaries. After arming, solve the same bar floor after cost and inventory changes each traded minute. Native stage protections and stops remain active and never widen. No restart tuning or threshold search.",
+  "compare": "double against double_early and double_bar individually. Reprice all stock paths and rerun with the same hard gates. No rule can be released on these exploratory results."
+}

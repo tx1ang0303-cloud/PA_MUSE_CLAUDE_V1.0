@@ -135,13 +135,15 @@ def guard(p, event, a, f, tick, kind):
             - max(0.0, paid)
             - left * p.entry * (reserve + 0.0005)
         )
+        if kind == "bar" and stamp % 900 != 0:
+            continue
         if armed or net >= 2 * tick * left:
             armed = armed or stamp
             high = max(high, net)
     require(event["net_armed"] == armed)
     require(not event["net_changed"] or armed and armed <= event["net_changed"] < j)
     same(high, event["net_peak"])
-    same(high * 0.5 if kind == "trail" else 0.0, event["net_floor"])
+    same(high * 0.5 if kind in ("trail", "bar") else 0.0, event["net_floor"])
 
 
 def conversion(pairs, fills, pending, events):
