@@ -1,0 +1,48 @@
+PA79 | fixed before computing regime outcomes
+Reference A Advanced Trend Analysis, pp.64,90 and ch.19 pp.269-272
+Fig.19.1. Numerical criteria below are research choices, not book quotes.
+Use PA78 prices, original ranking, 8h pending lifetime, sizing, five shared
+slots, daily freeze, stop and phased exits. Keep original, outside and
+joint universes independent. Evaluate drive as primary rank universe and
+ref as a sensitivity check. No deployment, manual orders or exchange I/O.
+State is immutable at the 4h signal. Long rules, mirror shorts. Retrieve
+19 consecutive 4h bars through signal from closed 15m inputs. Pre-signal
+6 bars = 2 blocks of 3. One vote for each:
+1 last block has a strictly higher high AND higher low.
+2 at least four of the six bullish bodies.
+3 at least three of the five adjacent full-range intersections strictly
+below half the shorter range. Zero ranges do not qualify.
+4 among the last six bars INCLUDING the signal a bullish middle candle
+with previous high strictly below the following low.
+5 bullish signal body >= half the range and close in the top quarter.
+Priority: missing turnover in any of 19 aggregated bars or final two 15m
+prints is unknown (no adaptive entry). Rejection requires >=2 prior
+confirmed pushes, signal range >= twice median of prior 18, and either
+upper wick >= one third of range or adverse final 15m body closing below
+the previous low. A large bar alone does not establish a reversal.
+Otherwise 4-5 votes strong, 2-3 ordinary, 0-1 balance. Do not use future
+prints to change state. Do not initiate countertrend trades.
+Original guard: all original orders. First: PA78 wait for a resumption.
+Veto: skip unknown and rejection only. Selective: veto plus require an
+actual test and recovery (PA78 test) for balance. Adapt (PRIMARY): same
+as selective, plus require PA78 first for ordinary. Reverse (negative
+control): same as selective but wait for first on strong, not ordinary.
+Gating cannot force late or retroactive fills. Free books reallocate
+vacancies. In drive also evaluate the PA78 reservation protocol to isolate
+incremental losses and missed winners. Keep delay and 1m panels. Run all
+589 daily 91d restarts for drive in free and reserved with both costs.
+Full (679 days), prior-year and later, recent (91 days), common and
+22 earlier windows as PA78. Separate extra joint crypto calendar checks:
+available local full months 2022-03, 2022-11, 2023-01, 2023-07, 2024-07
+and 2025-01. First 21 days warmup only. Never use future coverage to
+select favorable outcomes. Report zero fills. These slices were not in
+PA78 performance windows; input histories may have been seen previously.
+Compare net of taking versus declining identical eligible control fills by
+state, and actual account results after reallocation. Three-month circular
+blocks, 22 complete months, 20k draws, seed 79. Check last 91d and full,
+normal and stress on all three pools: positive, no lower net and no higher
+DD or aggregate giveback, no new or deeper losses, no post-2R loss and
+no risk breach. Report top-three concentration, market contributions,
+worst roll, differences vs reversed assignment. An unchanged result,
+reduced trade count or absence of new orders by design does not prove
+positive edge. Historical reuse and execution approximations remain.

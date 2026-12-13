@@ -84,18 +84,27 @@ class Filtered(Book):
         )
 
 
-def mirror(cases, original, data, specs, rates, opts, lo, hi):
+def mirror(cases, original, data, specs, rates, opts, lo, hi, *, policies=None):
+    # Optional mapping selects an existing execution policy for each entry screen.
+    if policies is None:
+        policies = {k: k for k in ARMS}
+    require(
+        set(policies) == set(cases)
+        and policies["guard"] == "guard"
+        and all(v in ARMS for v in policies.values())
+    )
+    variants = tuple(k for k in policies if k != "guard")
     rule = Entry(**opts)
     guard = Book(specs, rule, trade_type=Position)
     books = {
         "guard": guard,
-        **{k: Filtered(specs, Entry(gate=k, **opts)) for k in ARMS[1:]},
+        **{k: Filtered(specs, Entry(gate=policies[k], **opts)) for k in variants},
     }
     seq = defaultdict(list)
     offers = defaultdict(list)
     for arm, book in books.items():
         book.indices = defaultdict(int)
-        for p in resolve(cases[arm], original, arm, rule.delay, hi):
+        for p in resolve(cases[arm], original, policies[arm], rule.delay, hi):
             require(lo <= p.origin)
             if arm == "guard":
                 seq[p.t + rule.delay].append(p)
@@ -127,7 +136,7 @@ def mirror(cases, original, data, specs, rates, opts, lo, hi):
                 guard.admit(p)
         # Before this bar, only previously issued permits and dated gates exist.
         if t % BAR == 0:
-            for k in ARMS[1:]:
+            for k in variants:
                 if books[k].live:
                     books[k].sync(guard.live, t)
             for k, q in sorted(offers.get(t, ()), key=lambda x: (-x[1].score, x[1].s)):
@@ -139,7 +148,7 @@ def mirror(cases, original, data, specs, rates, opts, lo, hi):
                 if b.live:
                     b.step(t, data, b.indices, rates, t + rule.bar == hi)
             if guard.frozen:
-                for k in ARMS[1:]:
+                for k in variants:
                     if books[k].live:
                         books[k].sync(guard.live, t + rule.bar)
         if (t + rule.bar + 28800) % DAY == 0:
