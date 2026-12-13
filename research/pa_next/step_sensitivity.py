@@ -76,11 +76,20 @@ def simulate(db, tape, seq, entries, fee, start, caps=()):
     )
 
 
-def examine(root, paths, books, dest, expected=None):
+def examine(
+    root,
+    paths,
+    books,
+    dest,
+    expected=None,
+    *,
+    filename="paths53.json",
+    variants=("runner", "step_both", "step_cover", "step_follow"),
+):
     frozen()
     dest.mkdir()
     db = read(root / "pa48" / "combined")
-    arms = json.loads((paths / "combined" / "paths53.json").read_text())
+    arms = json.loads((paths / "combined" / filename).read_text())
     arms["runner"] = db.events["runner"]
     flags = idx(loadcsv(root / "first" / "combined" / "signals52.csv"), "key")
     wide = eligible(flags, "selected", "primary", ORIGINS[0])
@@ -99,7 +108,7 @@ def examine(root, paths, books, dest, expected=None):
                         db, tape, original, arms["runner"], fee, t
                     )
                     _, cap52, _ = simulate(db, tape, selected, arms["runner"], fee, t)
-                    for arm in ("runner", "step_both", "step_cover", "step_follow"):
+                    for arm in variants:
                         tag = {"variant": arm, "fee": fee, "start": iso(t)}
                         for style, caps in (("solo", ()), ("dual", (cap48, cap52))):
                             net, _bids, stats = simulate(

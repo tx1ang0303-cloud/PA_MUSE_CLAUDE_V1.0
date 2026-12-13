@@ -61,11 +61,21 @@ def reference(pa52, scope, sample, trial):
                     same(here[k][field], r[field])
 
 
-def checks(books, paths, sample, starts, flags, scope):
+def checks(
+    books,
+    paths,
+    sample,
+    starts,
+    flags,
+    scope,
+    *,
+    controls="runner",
+    experiments=variants,
+):
     r = books["accounts"]
-    require(len(r) == len(COSTS) * len(list(variants())))
-    ctr = pick(r, variant="runner")
-    original = pick(books["starts"], variant="runner")
+    require(len(r) == len(COSTS) * len(list(experiments())))
+    ctr = pick(r, variant=controls)
+    original = pick(books["starts"], variant=controls)
     expected = {
         k
         for k, f in flags.items()
@@ -76,7 +86,7 @@ def checks(books, paths, sample, starts, flags, scope):
         expected = {k for k in expected if int(flags[k]["positive"])}
     if scope.endswith("both"):
         expected = {k for k in expected if int(flags[k]["both"])}
-    for arm, mode in variants():
+    for arm, mode in experiments():
         tag = {"variant": arm, "ledger": mode}
         table = {key: pick(rows, **tag) for key, rows in books.items()}
         require(len(table["starts"]) == len(starts) * 3)
@@ -90,7 +100,7 @@ def checks(books, paths, sample, starts, flags, scope):
             (row,) = filtered["accounts"]
             start = filtered["starts"][0]
             tx = idx(filtered["trades"], "key")
-            base = idx(pick(books["trades"], variant="runner", fee=fee), "key")
+            base = idx(pick(books["trades"], variant=controls, fee=fee), "key")
             same(len(expected), row["plans"])
             require(tx.keys() <= expected and len(filtered["starts"]) == len(starts))
             for field in [
@@ -146,7 +156,7 @@ def checks(books, paths, sample, starts, flags, scope):
                     same(leg[name], x[name])
                 same(x["net"], realized(leg, fee, False) * float(x["risk"]))
                 same(x["stress"], realized(leg, fee) * float(x["risk"]))
-            if arm == "runner":
+            if arm == controls:
                 continue
             if mode == "bounded":
                 require(
@@ -190,7 +200,7 @@ def checks(books, paths, sample, starts, flags, scope):
                 "new",
             ):
                 same(row[field], fsum(float(z[field]) for z in allocation.values()))
-        if arm != "runner":
+        if arm != controls:
             result = test_gates(
                 table["accounts"],
                 ctr,

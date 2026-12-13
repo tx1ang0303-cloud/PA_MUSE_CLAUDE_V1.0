@@ -113,6 +113,22 @@ def fold(src, prior, folder, plans, scope, pool, origins, dest):
     db = read(prior)
     bank = json.loads((plans / "paths53.json").read_text())
     bank["runner"] = db.events["runner"]
+    simulate_accounts(src, db, folder, bank, scope, pool, origins, dest)
+
+
+def simulate_accounts(
+    src,
+    db,
+    folder,
+    bank,
+    scope,
+    pool,
+    origins,
+    dest,
+    *,
+    controls="runner",
+    experiments=variants,
+):
     starts, end = origin(scope, pool, origins)
     flags = idx(loadcsv(folder / "signals52.csv"), "key")
     chosen = eligible(flags, scope, pool, starts[0])
@@ -133,8 +149,8 @@ def fold(src, prior, folder, plans, scope, pool, origins, dest):
     with StudyTape(src) as tape:
         for bp in COSTS:
             ref, hist = {}, {}
-            for arm, mode in variants():
-                control = arm == "runner"
+            for arm, mode in experiments():
+                control = arm == controls
                 tag = {
                     "variant": arm,
                     "ledger": mode,

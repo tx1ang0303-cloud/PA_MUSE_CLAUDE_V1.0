@@ -1,0 +1,6 @@
+{
+  "version": 54,
+  "stage": "post hoc; never replace the primary or relax acceptance. Initial combined both at 14bp: immediate intervention removed flips but left 0.161 USDT, losing money under added exit cost. Halfway rule kept second targets but left two reversals. Regular cost protection can be negative at 19bp.",
+  "modes": "fade_mix: pay 14 bp per side first green if thin OR halfway once affordable. fade_safe: halfway only with one tick clearance over exact 19 bp both sides plus 5 bp on actual stop price, covering adverse funding and reserve; do not rely on funding income. fade_late: same protection, one additional traded minute delay, discard stale. No change after an actual first sale and no change to partial fill rules. No fitting or other parameter adjustments.",
+  "diagnostics": "Compare same PA53 baseline and keep full earlier matrix identical. Sweep every fixed fill from 0 to 5bp unmodeled exit charges via analytic cost headroom, not by resizing. Alert if near-zero profits become losses. Separate PA53 dual-screen order cap from simultaneous PA48+PA52 caps. For short and long, judge ordinary and stressed losses distinctly."
+}
