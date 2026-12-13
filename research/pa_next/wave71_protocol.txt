@@ -1,0 +1,34 @@
+PA71 / daily leaders and swing management / exploratory research only
+Frozen prior to computation. Same 84 PA70 swap histories. Surviving universe and
+reused periods. Beijing time. Early Feb-Dec 2025. Later Jan 1-Dec 11 2026.
+Recent 91 days Sep 12-Dec 11. Full starts Feb 1 2025, last day Dec 11 2026.
+All decisions on fully closed candles, use 15m execution bars without interpolation.
+Every midnight take prior-day turnover ranks 1-24 separately per market with 14
+continuous daily bars plus one starting close. Rank 14-day signed price movement
+divided by sum of daily true ranges. Require minimum 8 names in market. Long strength
+positive, 3-day return positive, latest 3 days higher high and higher low than
+preceding three days. Short mirror. Top direction quartile leaders, same-direction
+remaining peers control. Common quality = directional percentile + efficiency
+magnitude + signal close location in signed range. Prefer higher then symbol.
+Main P: completed 4h pullback reaches EMA20 and closes back above; prior 4h
+close above its EMA, EMA rising over six bars, bullish close in upper half.
+Control M: identical setup on nonleaders. B: leaders 4h close beyond prior 18
+bars' high with same direction, slope and close-location rules. Shorts mirrored.
+4h bars align to local midnight, require 120 prior bars for EMA. Positive volume.
+Stop entry one tick over signal bar, initial hard stop beyond three-bar structure,
+distance >=1.2% of entry. One proposal per kind per symbol per day. Valid up to 8h.
+Replace weaker unfilled orders only. No chasing gaps over 5bp. Worst ordering at
+ambiguous stop. No stop widening. Opposite positions may not hedge same symbol.
+Main exit: hold at most 7 days. If a 4h bar closes at least 0.5R against the trade
+before protection, trim half at next tradable open. At 1R protect estimated net
+break-even and at 2R take half of original size (if already reduced, exit the
+remainder); lock at least half of peak modeled net after 2R. Exit remainder at 4R,
+stop or time. Stop changes effective next 15m bar. Sell in two executable lots.
+Compare no early break-even floor until 2R, 24h time limit, and fixed stop/4R.
+14bp each side and historic rates on open size, stress 19bp with 5bp stop slip.
+All accounts start at 500. Respect group cap 5 incl pending, no forced exposure.
+Preserve sizing PA70 0.25% planned stress per order, total 1.25%, nominal 90%,
+freeze new orders on 0.75% day loss. Require both yearly periods, last 91 days,
+stress, ex-best month and ex-best symbol net positive. Also test no post-2R
+net losses, no losses beyond budget, no marked profit giveback. Failures disclosed.
+No parameter search, no promotion on reused data.

@@ -1,0 +1,18 @@
+PA71 follow-up, fixed after first-stage results and before older data and robustness returns.
+The primary P failed. No change to original rules. B 24h is a selected control.
+Apply B 24h across all periods, plus high costs (19/5), delay admission one 15m bar
+without extending expiry (cancel if crossed entry or invalidation while waiting),
+same stop effective next 15m, and independently use 1m bars on Jan 2025-Nov 2026
+where raw full paths are available. Do not rank or retune controls on validation.
+Retained older archive windows, intersecting historical monthly caches and PA70
+specs. Sparse data outside windows ignored. 2022 Apr-Aug with March warmup;
+2023 Feb-Apr with January warmup; 2023 Aug with July warmup; 2023 Dec through
+Jan 2024 with November warmup; 2024 Feb-May with Jan warmup; Sep-Dec 2024
+with August warmup. Crypto only, no backfilling equities. Six independent restarts
+at 500. Warm-up and complete month sources must be present for each included symbol,
+late listings allowed when present. No inclusion based on outcomes. Compare both
+base and stress; report all available periods and failures, including negative ones.
+For first-stage calendar risk estimate joint circular three-month block bootstrap
+from 22 complete months with fixed seed, plus centered family maximum over 18
+predeclared cases. Also paired exit tests on identical original fills.
+No claim of untouched live data. No automated deployment.
