@@ -1,0 +1,13 @@
+PA75 exploratory supplement, frozen AFTER reading the five original outcomes.
+Rejecting the third or later push eliminated a substantial amount of net
+profits, mostly crypto. Measure the exact complement 'drive' admitting only
+signals with >=2 prior confirmed advancing highs. Also evaluate 'split' with
+this filter on crypto only, leaving stocks unchanged. Same clocks, exit logic,
+costs, sizing, reference, no threshold tuning. These are post hoc on the
+three panels, no claim of statistical confirmation.
+Additionally replay all seven on previously untested (for these rules) early
+slices for disjoint symbols. All existing original early block definitions
+with at least eight disjoint contracts available throughout the corresponding
+archive and warm month. No stock data on those early blocks. Report both new
+slices and previously inspected evidence. No fitting on them. Report all gate
+results. Historical reuse outside this strategy is possible.

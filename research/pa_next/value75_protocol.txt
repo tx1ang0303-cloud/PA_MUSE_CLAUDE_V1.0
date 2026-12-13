@@ -1,0 +1,39 @@
+PA75 | preregistration before any new gate PnL or new-universe outcomes
+Use the unchanged PA73 extend entry, portfolio and exit engine (PA74 ref).
+Daily strength, 4h B trigger/stop, five reserved slots, replacement only of
+lower-quality pending after cost and risk checks. No distinction between
+accepted opportunities after admission, no new risk, no added leverage.
+
+Evaluate all screens on CLOSED 15m/4h bars at the original order timestamp.
+Use signed long coordinates for shorts. Data include signal and 120 consecutive
+earlier 4h bars, sufficient to compute the prior range and older obstacles.
+The last 18 PRE-signal bars give range high L, low B. T is first of:
+L+(L-B), 2R beyond planned entry E, or nearest unbroken older swing high
+beyond entry. A swing high exceeds two bars either side and no later bar
+has reached it. Round T toward entry. If T impossible, no room.
+space: at T, gross move less stressed cost of 19bp on both notionals and
+5bp admission slippage must cover the planned loss at original stop including
+5bp entry and exit slippage and 19bp each side. No use of future funding,
+no claim the target is reachable or that this is expected profit.
+firm: both last 15m bars traded and closed beyond L, and final close beyond
+L by at least 43bp of planned entry (19+19+5). No later follow-through.
+wave: skip third or later upward attempt. Start at the last lowest low of
+the 18 PRE-signal bars, count confirmed (2 on each side) strict local highs
+after it, each strictly above all previous highs since that low. Include
+signal for confirmation only. Require fewer than two such prior highs.
+ref: admit all. space, firm and wave: each alone. both (PRIMARY): space AND
+firm. No tuning. Keep sizes and exits rule-identical. Fixed baseline replay:
+decompose forgone wins, avoided losses, common amount changes and newly admitted
+ideas. Compare independent accounts, not ex post subsets.
+
+84 originals, 107 different instruments previously used outside PA71-74,
+and joint universe of 191 with ranks recomputed and still only five slots.
+Base and stressed fees, independent full/2025/2026/recent 91d, 15m delay,
+common 15m and 1m through Nov 30, 589 rolling 91d starts for each universe,
+12 earlier crypto blocks for original. Use equal end dates per comparison.
+For repeated histories report 22 complete months and paired circular blocks
+of three months, 20,000 samples, seed 75. No claim of untouched future data.
+Acceptance needs positive net, no worse returns, DD, peak giveback, worse
+common losses or new losing trades, no loss after 2R, no budget breaches on
+full/recent base and stress for every panel. Include failures and sensitivity.
+No production connections or manual-position changes.
