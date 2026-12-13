@@ -1,0 +1,45 @@
+PA86. Historical simulation only. Frozen before the first PA86 portfolio run.
+Motivation: PA85 found the recent clock account depended on one entry date.
+Al Brooks Ranges ch. 2 uses follow-through versus return into the range.
+Peer context is an experimental extension. Never filter on realized direction
+returns or a symbol list selected by profitability.
+
+Base opportunities, risk, five shared slots, ordering and exits as PA85 clock.
+Also rerun guard. For each submitted decision at t, use different symbols
+in its own pool and market. Except for existing guard/clock behavior, do
+not mix crypto with stock. Do not use SOXL SOXS TQQQ SQQQ TMF USO UVXY as
+voters. For SOXS and SQQQ invert the direction of the vote requested. For
+TMF USO UVXY use no peers. These conventions follow the previous PA study
+BREADTH, not an assessment of realized product exposure.
+
+At t, or t-24h as a stale control, take exactly the last 25 completed 4h bars
+of each peer. Require all 400 consecutive 15m rows, positive turnover in
+each 4h group, and positive turnover in the last quarter-hour. Aggregate
+only traded quarters. Take the last same-direction breakout among the six
+4h closes BEFORE the final close (ages one to six). Require close strictly
+beyond the high/low of its previous 18 closed 4h bars. One observation per
+symbol per direction. Held if the current close remains strictly beyond that
+old level. Advanced if also strictly beyond the breakout's closing price.
+Repeat separately for opposite direction. Require at least three peer
+breakouts to classify, else sparse. Strict majority no longer held = failed.
+Strict majority advanced = follow. Otherwise mixed. No P&L inputs, new
+positions, discretionary sizing or changes after order submission.
+
+veto PRIMARY: skip failed. lag: same veto using t-24h. outside: require
+strict majority holding or sparse. follow: only follow. failed: only failed.
+lead: sparse only. uncrowded: skip follow. rival: skip opposite follow.
+combined: veto plus rival. Keep all falsification tests. Skip before
+admission, rerank remaining pending candidates under unchanged constraints.
+Compare removed winners/losers on fixed clock fills and full reallocation.
+No adaptive tuning, no hindsight filtering of a known profitable date.
+
+Three pools, two costs, delay, common minute execution, older crypto slices.
+Check 589 overlapping daily 91d restarts for each arm/pool/cost. Also
+measure removing best opening date from fixed fills per window, direction
+and overlap concentration. Count good windows where net and ex-best-entry-
+day net are both positive. Block resample 22 complete months as in PA85.
+All main 12 pool x horizon x cost cells against each reference must yield
+positive and no lower net, no higher drawdown or summed giveback, no new or
+worsened loss, no loss after 2R and no budget breach. Additionally require
+positive net excluding the best opening date, including under stress.
+History has been inspected before, these are retrospective checks.

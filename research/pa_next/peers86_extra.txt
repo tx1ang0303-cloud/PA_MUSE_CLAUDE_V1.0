@@ -1,0 +1,21 @@
+PA86 additional falsification, entered after seeing the main account results.
+The failed-only arm made money in all three full pools but only six trades
+in the recent joint book. Test transfer. Do not tune thresholds or use
+these results to override the initial gates. Same confirmed signals and
+ALL eleven arms, base/stress. No tuning on subsequent outcomes.
+1. In each original/outside/joint calendar book reassign each opportunity
+to a panel using only peer prices from the OTHER disjoint pool. For joint
+books also require replication of the failure label in both panels (strict
+agreement diagnostic only, no orders from it). Never change signal ranking
+universe or slot count in these tests. Check full and recent separately.
+2. Pair the ten earlier calendar slices available in both pools, combine
+symbols first then recompute rankings in the union, signals, peer labels
+and shared account. Recompute all arms with both local union votes and
+cross-panel votes separately. Report per-slice results and sums of the
+distinct restarts, never splice NAV histories. Prices have been seen in
+other research. These are recombinations, not untouched holdouts.
+3. For original clock join by exact symbol and decision timestamp, compare
+lost gains and avoided losses by arm on unchanged fills. Report portfolio
+feedback separately. Keep each window's best entry day visible. No filters
+based on future net returns. Cross-check the associated exit and funding
+ledger, replay controls and 91-day restarts against previous code.
