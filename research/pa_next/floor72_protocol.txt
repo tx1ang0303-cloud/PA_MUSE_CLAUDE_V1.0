@@ -1,0 +1,27 @@
+PA72 | net giveback on the frozen PA71 B/24h, offline only.
+Known prior: 305 of 662 PA71 fills have a positive net high and a negative exit;
+49 of those have a net high above half the initial fill-to-stop risk amount.
+These histories have been examined. No independent future observations or tuning.
+Keep all original orders, 24h timeout, loss reduction, 1R and 2R actions,
+tick sizes, funding and costs, account sizing, priorities and 5 slots.
+Net mark means already closed cash plus modeled liquidation of open size
+including both fees and funding. One initial risk amount = filled units
+times initial price stop distance. Count highs, pre-exit positive real closes
+and a next tradable opening above all costs separately. No intra-bar rescue.
+Base: original PA71. Stair (primary): after a real bar closes with net profit
+at least 0.5 initial risk, trail 1/4 of the best closed net mark; from 1.0
+onward trail 1/2. Break control: once at +0.5 on a close protect net zero.
+Strict control: after a positive real close sufficient for 2 ticks on remaining
+quantity, trail half of best net close. Always retain any tighter original stop,
+round protectively, include modeled stop slippage. Changes effective next bar.
+No averaging down, extra entries, wider stops, order interface or live actions.
+Compare all four at identical fills and independently competing for the same 5
+slots. Full and PA71 calendar restarts, 91 days, 6 earlier crypto-only windows,
+common 15m and 1m with both cost levels, 15m admission delay and daily rolling
+91-day starts at both costs for all policies. Measure sign flips, retained peaks,
+new losses, worse losses, turnover, drawdown, shifts in upside and lost opportunities.
+Freeze before testing outcomes of new policies. Do not call a policy improved on
+fewer flips alone. Require positive fee-adjusted PnL, no worse total, drawdown
+or matched loss, lower total marked giveback and fewer positive-to-negative exits
+in full/recent including high costs. Report gaps and earlier failures. No guarantee
+of zero realized loss or zero unrealized giveback, no deployment on this sample.

@@ -9,7 +9,8 @@ from wave71_trade import Trade
 
 
 class Book:
-    def __init__(self, specs, rule):
+    def __init__(self, specs, rule, *, trade_type=Trade):
+        self.trade_type = trade_type
         self.live = {}
         self.specs = specs
         self.rule = rule
@@ -70,7 +71,7 @@ class Book:
             return
         if old:
             self.cancel(old.p.s, p.t + self.rule.delay, "replace")
-        h = Trade(p, self.rule, float(info["tickSz"]), sizing)
+        h = self.trade_type(p, self.rule, float(info["tickSz"]), sizing)
         self.live[p.s] = h
         require(
             len(self.live) <= 5
@@ -141,8 +142,8 @@ class Book:
                     self.cancel(s, t + self.rule.bar, "daily")
 
 
-def run(ps, data, specs, rates, rule, lo, hi):
-    book = Book(specs, rule)
+def run(ps, data, specs, rates, rule, lo, hi, *, trade_type=Trade):
+    book = Book(specs, rule, trade_type=trade_type)
     seq = defaultdict(list)
     for p in ps:
         if lo <= p.t and p.t + rule.delay < hi:
