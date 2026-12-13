@@ -1,0 +1,13 @@
+{
+  "version": 59,
+  "scope": "Offline only. Same PA58 two exits, trading windows, fixed risk, ranking, 500 USDT, no leverage/production/manual changes. Test whether disagreement between old PA48 training labels and actual PA58 earnings caused idle months. No changes to minute entry, wave or PA trigger itself. Book D chapter 25 motivates comparing actual payoffs on success and failure.",
+  "fit": "Fit only on original PA48 training panel, rank<=12 and n>=15. Use the exact same 11 inputs, ridge penalty n/4 and 100-observation minimum, monthly local clocks. Only already settled paths strictly before cutoff. Freeze from 2026-09-13 including the last 91 days. No score from outside names or other sessions. Matched target = two-stage actual net R after 14bp each way and funding. Clip training to [-2,2] only. Admit if projected net>0 and predicted failure below historical average, plus unchanged turn_only geometry. Enforce old and new time limits independently.",
+  "arms": {
+    "legacy": "PA48 intrabar cost failure and old returns, reproduce PA58.",
+    "current": "Matched returns and recalculated intrabar cost failure. Optimistic high/low only in historical label.",
+    "closed": "PRIMARY matched returns, replace optimistic cost test by no positive minute close including final settlement. No entry-bar highs for estimating covered costs.",
+    "equation": "Predict probability of reaching a genuine first take-profit, not a trim. Using same ridge fit, split clipped historical net by TP1 or not, within continuation/rejection. At least 5 examples each, require gain conditional on hit positive, miss negative, probability exceeds break-even, plus closed cost failure below average.",
+    "rescue": "Keep legacy and allow only additional opportunities that both closed and equation support. Joint reallocation, no protected quota for legacy."
+  },
+  "validation": "Primary comparison NY main first_gain. Compare all arms on NY reserve, lower turnover fresh separate, both extra clocks separate, and combined. Full and recent restarts, same six costs agree on reservations within arm, independent entry mix across arms, do not sum panels. Report larger losses including new losses vs old as well as aggregate drawdown, realized debit, early floor violations and giveback. Account gain decomposition and concentration. Cross-check old account, windows, monthly and per-trade ledger vs PA58. Verify forecast causality and folds. Absolute stability requires gains in all requested periods and panels, no profit erosion, no increased losses and no breaches. Test deletion and concentration for NY primary. No rule selection from these outcomes."
+}
