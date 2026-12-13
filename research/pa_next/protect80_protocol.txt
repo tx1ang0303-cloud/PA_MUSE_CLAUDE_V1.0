@@ -1,0 +1,38 @@
+PA80 | fixed before new outcomes
+D Advanced Swing Analysis (user scan), printed 432-433, 439-441 Fig 29.2.
+Use the price-action idea, not a claim of exact discretionary mapping.
+Unmodified PA79 free guard, entries, order ranking, timeouts, protected
+extension, fees and limits. Five slots across stock and crypto including
+pending. Do not use future bars, manual positions, deployment or leverage.
+Study pre-1R protection, prior to defense/trim, activation or a queued exit.
+Long description, mirror shorts. Last 6 consecutive complete traded 15m
+bars strictly after entry interval, require positive turnover on every
+component (minute execution: all 15 minute prints). Missing resets. Take
+the most recent highest high among first five. It must occur in first
+three, i.e. at least two intervening bars. Require a pullback (an intervening
+low below that high bar low or an intervening down close vs previous
+close) and a net profitable close now, including fees and carry.
+Trail event: bullish close through prior high, top half. Move the stop to
+one tick below the intervening low only if a full modeled stop fill there
+would cover all accrued costs, the stop improves and has >=1 tick room.
+May repeat, never widen. No same-bar execution.
+Reject event: current high reaches prior high, bearish close back below
+prior high in bottom half. Queue half for next traded opening, original
+gap stop takes priority. Apply modeled slippage. After partial and only
+after first surviving execution close try to protect whole trade net
+breakeven via PA76 guard (crossed queues exit). Retain original end rules.
+Independent arms: guard (unaltered), trail only, reject only, blend
+(PRIMARY, both), split (crypto trail only, stock reject only), inverse
+(crypto reject only, stock trail only). Also slow (both on 1h bars with
+same completeness, gap and six-bar geometry). Controls never use intervention.
+Fixed original fills and sizes and full books including slot reallocation.
+Prior full, early, later, recent, common with minute stress and normal,
+delay, 22 earlier blocks and six joint calendar tails, drive and wider ref.
+Every drive daily restart, 91 days x589, both costs and 3 pools. 22 month
+circular 3-month block bootstrap with 20k draws, seed 80. Pair vs guard:
+positive, no lower net, no higher account DD or total giveback, no new
+or worsened losses, no post-2R net loss or budget breach, in full and
+recent, both costs, all pools. Also check winners impaired, turnover,
+market contribution, loss after fractional exit, fixed-fill attribution,
+net after top three, and matched effect of signal subsets. Reuse and
+exploration risk must remain visible. No forward profitability assumption.

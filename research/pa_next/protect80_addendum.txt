@@ -1,0 +1,18 @@
+PA80 close addendum | exploratory after inspecting PA80, before new results
+Test the first touch of the same 15m net-covered swing line as trail.
+Here the line is a signal only. The PA79 protective stop stays active.
+At the first touch (including gap) freeze that line and stop looking for
+further opportunities. Wait until the end of the current 15m interval.
+Cancel on missing/empty components, prior exit, defense, trim, extension,
+or a 1R flag by then. Compare:
+wait: sell on the next traded open regardless of sign (delay control);
+confirm (primary): only if the bar also closes at or beyond the line;
+green: same, with current net mark still positive after paid costs.
+If no action keep PA79 for the rest of this trade. If action, close all
+at next traded open with slip and accrued funding. Gap through the old
+stop has identical fill. No same-bar credit, stop widening or averaging.
+Compare against unchanged guard and PA80 trail. Drive across all original
+windows, prior calendar slices, joint tails, costs, delay and minute checks.
+Independent five-slot books and same-fill replay. Same full/recent gates.
+This is diagnostic follow-up, no selection on profitable cases; no rolling
+or forward validation claim for this addendum. All prior checks stand.
