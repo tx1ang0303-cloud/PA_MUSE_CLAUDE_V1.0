@@ -31,6 +31,11 @@ def outside_collar(p, opening, tick):
 
 def prepare(src, out):
     rows, ranked, _ = scan(src)
+    prepare_rows(src, out, rows, ranked)
+
+
+def prepare_rows(src, out, rows, ranked):
+    """Use the same entry, pending and exit engine for a different session calendar."""
     export(out / "rank.csv", ranked)
     export(out / "signals.csv", rows)
     state = {}
