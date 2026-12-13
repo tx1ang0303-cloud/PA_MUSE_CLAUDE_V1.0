@@ -108,12 +108,17 @@ def walk(
             if half != p.partial or stage_rule != "reserve" or overlay != "staged":
                 raise ValueError("runner requires a staged system order")
             extension = step_guard = trial_guard = Runner(trial, p, tick)
-        elif trial in ("proof66_protect", "proof66_turn"):
+        elif trial in ("proof66_protect", "proof66_turn", "quote68_tick"):
             from proof66_entry import Combined
 
             if half != p.partial or stage_rule != "reserve" or overlay != "staged":
                 raise ValueError("combination requires a staged order")
-            step_guard = trial_guard = Combined(p, tick, trial)
+            if trial == "quote68_tick":
+                from quote68_lock import Tight
+
+                step_guard = trial_guard = Tight(p, tick)
+            else:
+                step_guard = trial_guard = Combined(p, tick, trial)
         elif isinstance(trial, str) and trial.startswith("cohort_"):
             from cohort_guard import AfterTarget
 
@@ -174,7 +179,7 @@ def walk(
     # Offline PA47/66 delayed orders retain the original expiration.
     proof = entry_test in ("proof66_post", "proof66_recapture")
     if proof and (
-        trial not in ("cushion_cost", "proof66_protect", "proof66_turn")
+        trial not in ("cushion_cost", "proof66_protect", "proof66_turn", "quote68_tick")
         or not p.gate
         or type(not_before) is not int
         or not_before <= p.end
