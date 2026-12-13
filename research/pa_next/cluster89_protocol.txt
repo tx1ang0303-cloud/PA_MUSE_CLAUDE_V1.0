@@ -1,0 +1,47 @@
+PA89. Offline fixed plan before first PA89 returns. PA88 dates, historic
+data and outcomes are already known. No permission to deploy.
+Brooks Ranges ch.31 PDF 575-582 fig 31.1: distinguish subsequent valid
+trades from simply adding to existing risk. Treating different contracts
+as overlapping risk is an engineering hypothesis. No averaging or leverage.
+
+Use PA88 guard, clock, divide and confirm as unchanged controls. All new
+rules use divide entries. Preserve defense, 1R, partial at 2R, follow,
+4R and time expiry, 5 slots including pending, original 0.25/1.25/90%
+stress and nominal limits and daily stop. No PA88 extra cost cushion.
+At application time inspect all other reserved slots (including other
+pending instructions issued on this timestamp). Use 168 closed UTC hour
+returns ending at plan time t including that hour. Close is last traded
+15m close at the hour end, require volume at both exact 15m endpoints,
+a continuous intervening 15m grid and positive prices. Use pairwise
+matched simple returns. If at least 48 pairs and both vary, compute
+Pearson times both trade signs. Threshold >=0.70 inclusive. Inverse
+products are measured by prices, never recoded by ticker. Unknown
+is treated as linked for same market, unlinked for different markets;
+record unknown separately. No returns after t, including for delayed cases.
+Use direct links of candidate only. Not a connected-component cap.
+No retrospective culling of previously accepted orders on changes to rho.
+Observe alone (none linked), pair PRIMARY (at most one linked prior),
+batch (at most one same market same decision time), side (at most one
+same market and same raw side), protected (pair but do not count an
+open trade already protected to net >=0 at stop including slip and
+paid carry with 1R triggered, no pending exit), half (if linked,
+cap application at half of normal single budget), ladder (if linked,
+cap single risk at 1/(1+number linked)), loss (no other linked open
+trade with a negative marked net at previous close), together
+(only take if at least one linked slot already exists; include a seed
+by requiring a same-market same-timestamp additional plan in the known
+proposal batch as an alternative). Do not use later fills for seed.
+Also compare clock entries with pair cap, and confirm with pair cap.
+For a cap conflict, permit a one-for-one swap only for a strictly
+lower scoring unfilled eligible order if the resulting book obeys
+the cap. For global capacity choose lowest score among eligible,
+then ticker. Same-symbol pending replacement takes precedence.
+No eviction before sizing succeeds. For half and ladder re-evaluate
+links after any pending replacement. Never resize an existing position.
+
+Both costs, delay, common minute, earlier, three pools and joint older
+slices; rolling 589 overlapping 91-day restarts. PA88 gates vs guard,
+clock and unmodified source. Additionally require positive excluding
+two best entry days, no net loss after 1R and report residual giveback.
+Measure profit and loss by peak simultaneous risk, entry-day clusters,
+actual vs foregone trades, bottom and top days. Include all outcomes.

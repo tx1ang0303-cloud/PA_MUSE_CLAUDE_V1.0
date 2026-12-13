@@ -1,0 +1,21 @@
+Exploratory PA89 addition, after seeing the entry-day attribution.
+Only historical data; all results retained. A day ending with only one
+fill is unknowable in advance. Instead test if the same four-hour close
+already has a second qualified stock breakout. Use every raw admissible
+stock breakout BEFORE first-per-day pruning and before portfolio admission,
+regardless of its subsequent outcome or fill. For this study "peer" means
+a different name at that same signal close. Paired version needs >=48
+consecutive-endpoint hourly return pairs of the last 168 and signed Pearson
+>=.70 as in PA89. Unknown correlation is not corroboration. Use no actual
+entry count, dates, list of favorable symbols, or future candles.
+If corroborated allow the direct PA88 breakout. Otherwise suppress it and
+admit the first valid PA88 retest only if it later occurs and its original
+breakout was uncorroborated. Match retest by exact name, side, origin.
+Drop retests lacking an admissible raw origin. Compute tags on full causal
+history before slicing daily resets; no warm orders. For older archives
+use available proposal history only. Crypto always uses parent clock.
+Variants: tandem any simultaneous name, aligned confirmed positive signed
+correlation, reverse swap direct/retest choices from aligned as control,
+aligned_pair add original PA89 pair cap to aligned. All compare to divide,
+confirm, guard, clock under PA89 checks. No changes to exit, risk or cost.
+The same-day hypothesis is post hoc. These results are not independent.
