@@ -1,0 +1,21 @@
+PA77 supplementary study. Frozen AFTER seeing the first PA77 comparison.
+Its profitable-watch requirement did not cover direct failed breakouts.
+Study all drive entries separately, not conditional on a profit or loss
+before this test. Do not change a single rule or result in the main study.
+Keep the PA76 guard control and same priority, cost, quantity, stop,
+slot and sizing rules. Compute all panels and all daily restarts as above.
+Use only complete 15m candles excluding the bar of entry. Missing rows or
+inactive close reset the consecutive count. Eligibility ends on original
+defense, queued exit, partial, extension or 1R. Test signed close strictly
+back inside the old 4h breakout level; reset on any recovery to or beyond
+the line. No lookahead and no intrabar low as a decision.
+single: on one such close, cut half at next traded open with slippage.
+double (main): same only after two consecutive closes inside. A recovery
+resets the sequence; later separate failures still eligible.
+combined: double plus PA77 confirm harvest. Earliest valid decision wins.
+Original opening gap stop always first. No second trim, loosening or adding.
+No immediate breakeven after a defensive cut. Keep original 1R/2R/4R plan.
+Compare change at identical guard fills, prior winner vs loser, then rerun
+independent books. Audit all entries and first eligible clocks, slippage,
+partial and subsequent cash. Same PA77 acceptance, overlapping windows
+and limitations. A lower net loss on selected trades is not validation.

@@ -1,0 +1,48 @@
+PA77 | specified before any PA77 variant or episode results
+Question: is the immediate PA76 harvest selling a routine pullback?
+Basis D pp.90-91 & 94-95 Fig 5.2. New numerical choices are hypotheses.
+PA76 and its PA75 inputs are frozen. Evaluate all 3 pools separately,
+drive as main, broader ref as robustness. Compare against guard; report
+immediate half as well. No changes to entries, timeouts, rank, original
+risk, account gates, fees, sizing, stock/crypto shared five slots, or
+manual orders. Never relax an existing stop, add size or revise a signal.
+Repeat PA76 full / two subperiods / last 91 days / common and minute
+costs / delay / old blocks, plus 589 daily drive restarts x 2 costs.
+Five arms:
+guard: PA76 executable control. half: PA76 immediate protection.
+The first watch matches the PA76 half trigger exactly: a completed valid
+15m adverse close through the prior low (shorts mirrored), weak body and
+weak half, still net positive, earlier net close >=0.50 original R, no
+prior 1R, trim, defense order, crossed exit or extension. First episode
+only. Record signed room over breakout and entry, line touch, fees and
+carry paid so far. No access to future carry or trade outcomes.
+Read exactly the next whole 15m candle. Missing row or inactive closing
+print means no new action. A follow-through requires a second adverse
+body in the weak half closing strictly through the first adverse extreme.
+Normal defense, 1R, active extension, trim or queued exit take precedence.
+wait: if still eligible and net positive at this next close, reduce.
+confirm (PRIMARY): as wait, only on follow-through. No later retries.
+Each reduction executes on the next traded open with normal stress slip,
+after original gap stop priority. Protect whole-trade net zero as of
+the first execution bar close after the partial, same as PA76 half.
+runner: same immediate half as PA76; defer the additional net-zero floor
+until the first follow-through close (the single next 15m only, even if
+no longer profitable). Without that follow-through rely on original
+protection only. This arm tests the cost of the earlier stop separately.
+Keep 1R, 2R and 4R, remaining time exits, original stops and one trim cap.
+All 5 variants also for ref. Independent replay at frozen guard entries
+and sizes, plus fully reallocated accounts. Classify original guard
+watches by next candle, no-action cases included. Only use label for
+explanation, never as a forward signal at watch. Compare confirm-wait,
+wait-half and runner-half on the identical initial risk. Include fees,
+funding, book interactions, favorable and unfavorable tail examples.
+Use matched 22 complete months, circular length-3 blocks, 20k draws,
+seed 77. Report positive counts, worst roll, and net after removing the
+largest three closed winners as a concentration diagnostic, no refills.
+No weaker gates than PA76. For each arm require positive, no lower net,
+no larger account DD or aggregate profit surrender than guard, no new
+loss orders, no worsened net losses on shared or fixed fills, no post-2R
+net loss and no initial risk breaches in all 12 full/recent cost panels.
+Separately disclose any protection misses, negative windows, higher costs,
+minute sensitivity and effective number of decisions. Unchanged outcomes
+do not prove improvement. Never deploy from this retrospective study.
