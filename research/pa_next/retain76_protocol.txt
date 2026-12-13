@@ -1,0 +1,45 @@
+PA76 | frozen before looking at any new exit path results
+Reference: PA75 drive, unmodified entries, target sizes, two equal minimum
+order units, portfolio gates and original clocks. Always report separate
+84-original, 107-outside and joint-191 ranks and five-slot portfolios.
+Count the accessible former profits among ALL winners and losers before
+considering the intervention. Never condition on the outcome. Compare
+positive intrabar mark, completed positive 15m close and the NEXT traded
+open following that close, after fees, intervening funding and modeled
+exit slippage. Test the same 0, 0.25, 0.5 and 0.75 original price-risk
+thresholds on each observation. Threshold diagnostics are not fills.
+Skip partial 15m bars before the first full post-fill interval for signal
+geometry. Require all original clock rows and a traded closing print.
+Missing or inactive windows reset the prior-candle comparison.
+For every new rule: if a proposed stronger stop no longer has one tick of
+room, keep the valid prior stop and queue exit at next traded open. No
+same-bar fill on a close decision. No widening. Do not add to positions.
+arm base: unchanged PA75, including template assumptions about gaps.
+arm guard: apply the executable-price check only, also before hour 20.
+arm stair: guard plus mechanical ratchet, on a completed 15m close, at net
++0.25R aim for -0.5R, +0.5R aim for net zero, +0.75R aim for +0.25R.
+Net R uses original filled units times entry-to-initial-stop distance.
+arm turn: same steps only on a later adverse 15m close through the prior
+traded bar low, negative body, close in lower half (mirror shorts).
+Use highest prior confirmed net close and require still positive now.
+arm half (PRIMARY): the first such adverse close after confirmed +0.5R
+with current net still positive. At next traded open, original stop first,
+take half with stress slippage. Try to protect net whole-trade breakeven
+from the first completed execution bar after the partial, including the
+realized half, fees, paid carry and estimated liquidation cost. If previously
+reduced, never sell an extra half. At 2R exit remainder after prior cut as
+in PA75. All overlays begin only before 1R, no earlier trim/queued defense,
+no prior extension. Preserve preexisting 1R, 2R, 4R timers and initial stop.
+Reassess pre-1R stepped floors at subsequent valid 15m closes, never loosen.
+Controls on full PA75 ref signal set: base, guard, half. Test original 12 and
+disjoint 10 earlier crypto blocks. Fixed original fills and sizes vs guard,
+then independent books. Use all PA75 date and cost panels and 1m execution
+on the common interval. On the drive set run every daily 91-day restart
+for each arm with both costs. 22 complete months, paired circular blocks
+of 3 months, 20000 draws, seed 76. Distinguish protection after a threshold
+from guaranteed cash and omitted trades from trade-level improvements.
+Pass only if positive and no worse net return, account DD and aggregate
+giveback in full/recent normal/stressed for ALL pools; no worse net losses
+or extra losing orders vs guarded control, no post-2R losses, no breaches
+of the pre-entry risk cap. Disclose protection misses, harm to winners,
+early and minute results. Historical reuse, no deployment or manual changes.
