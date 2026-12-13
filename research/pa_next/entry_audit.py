@@ -114,7 +114,9 @@ def sample(
     impulse=False,
     bridge=False,
     follow=False,
+    reach=False,
 ):
+    require(not reach or follow)
     require(not follow or (timing and not impulse))
     policies = POLICIES
     if timing:
@@ -126,6 +128,11 @@ def sample(
 
         require(not exit_only)
         policies = TIMES
+        if reach:
+            from reach import ACCOUNT, QUEUE
+
+            policies = tuple(ACCOUNT)
+            ARRIVALS = tuple(QUEUE)
     if exit_only:
         from harvest import MODES
 
@@ -228,7 +235,7 @@ def sample(
                 fills,
                 read("quotes"),
                 shots,
-                p if exit_only or timing else "staged",
+                ACCOUNT[p][0] if reach else p if exit_only or timing else "staged",
                 int(lag),
             )
             require(

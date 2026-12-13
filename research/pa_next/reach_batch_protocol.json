@@ -1,0 +1,11 @@
+{
+  "parent": "6263c00c6f1e89961aa5d7165927adc0a51b2382e3de8047f6d3c51b88dbc340",
+  "status": "EXPLORATORY added after initial queue results. Reuse same three periods. No change to original trials or acceptance gates.",
+  "reason": "Signals excluded or admitted through other vacancies and resizing accounted for part of net differences. Isolate a single end-of-batch replacement from capacity churn.",
+  "method": "All generated at one closed-bar timestamp in each batch. Process ordinary candidates in arrival order with all limits first. Keep original winners and sizes, rank only rejected candidates by original grade then symbol. At most one cancel request per batch. Keep all guards, 60 second wait, original expiry and price. No request retry, no re-use of failed slot, no gap fill. Verify exactly which identities and sizes can change in each batch. Do not assume changing earlier batches cannot affect later equity.",
+  "arms": {
+    "endAll": "Original PA33 focus entry, dual score rules.",
+    "endNear": "Original PA33 focus entry, also require an upgrade in distance classification.",
+    "endTrail": "PA33 trailC, also require an upgrade in distance classification."
+  }
+}

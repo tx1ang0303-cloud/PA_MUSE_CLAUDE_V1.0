@@ -25,7 +25,10 @@ from window_costs import concentration
 
 
 class Arrivals:
-    def __init__(self, seed, plans, delay, grades=None, *, gate="defend", locks=None):
+    def __init__(
+        self, seed, plans, delay, grades=None, *, gate="defend", locks=None, final=False
+    ):
+        self.final = final
         self.locks = locks
         self.seed, self.plans, self.delay = seed, plans, delay
         self.grades = grades
@@ -40,13 +43,32 @@ class Arrivals:
 
             for p in block:
                 bound(p, self.grades)
-        upgrade = (
-            {p: self.grades[p.key].allow(self.gate) for p in block}
-            if self.grades is not None and swap
-            else None
-        )
+        upgrade = None
+        if self.grades is not None and swap:
+            if self.gate in ("press", "near"):
+                from reach import permissions
+
+                upgrade = permissions(block, self.grades, self.gate)
+            else:
+                upgrade = {p: self.grades[p.key].allow(self.gate) for p in block}
         if swap:
             self.delay.log.clear()
+        final = self.final and swap
+        if final:
+            from reach import shortlist, unchanged
+
+            before, original, _, _ = choose(
+                now,
+                order,
+                held,
+                cash,
+                meta,
+                "fifo",
+                limits,
+                input_order=True,
+                side_limits=guards,
+            )
+            order = shortlist(order, before)
         chosen, sizes, swaps, counts = choose(
             now,
             order,
@@ -61,7 +83,10 @@ class Arrivals:
             dual=swap,
             shock=swap,
             upgrade=upgrade,
+            single_attempt=final,
         )
+        if final:
+            unchanged(chosen, sizes, before, original, self.delay.log)
         require(
             len(chosen) + len(held) <= 5 and len(swaps) == counts.get("confirmed", 0)
         )
@@ -100,7 +125,19 @@ def trial_delay(windows):
     return delay
 
 
-def paired(src, bank, out, *, timing=None, impulse=False, follow=False):
+def paired(
+    src,
+    bank,
+    out,
+    *,
+    timing=None,
+    impulse=False,
+    follow=False,
+    reach=False,
+    final=False,
+):
+    require(not final or reach)
+    require(not reach or follow)
     require(not follow or (timing is not None and not impulse))
     periods, pending, events, pools = load(src, bank)
     seq, caps, guards = pools["focus"]
@@ -151,25 +188,34 @@ def paired(src, bank, out, *, timing=None, impulse=False, follow=False):
             if timing is None
             else None
         )
+        if reach:
+            from reach import FINAL, QUEUE, bound, grades_for
+
+            trials = FINAL if final else QUEUE
+            labels = tuple(trials)
+            grades = grades_for(tape, seq, periods)
         windows = {}
         for p in seq:
             a, _ = tape.prices(periods[p.key], p.symbol)
             i, j = a[:, 0].searchsorted([p.end - 900, p.expiry])
             windows[p.key] = a[i:j]
         for policy in labels:
+            mode, promotion = trials[policy] if reach else (policy, None)
             delay = trial_delay(windows)
             locks = None
-            if follow and policy != "focus":
+            if follow and mode != "focus":
                 delay = ProbeDelay([], None)
                 delay.windows.update(windows)
                 locks = lock_clock(states["focus"])
             if timing is not None:
                 plans, entries, pending = (
-                    choices[policy],
-                    timed_events[policy],
-                    states[policy],
+                    choices[mode],
+                    timed_events[mode],
+                    states[mode],
                 )
                 subset = list(plans.values())
+                if reach and policy == "onlyPress":
+                    subset = [p for p in subset if bound(p, grades).allow("press")]
             else:
                 subset = [
                     p for p in seq if policy == "upgrade" or grades[p.key].allow(policy)
@@ -183,9 +229,10 @@ def paired(src, bank, out, *, timing=None, impulse=False, follow=False):
                         seed,
                         plans,
                         handler,
-                        grades if policy == "upgrade" else None,
-                        gate="impulse" if impulse else "defend",
+                        grades if policy == "upgrade" or promotion else None,
+                        gate=promotion or ("impulse" if impulse else "defend"),
                         locks=locks,
+                        final=final,
                     )
                     budget, journal = FloorBudget(), Journal(tape, periods, 14)
                     t, d, h, c = run(

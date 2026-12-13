@@ -87,7 +87,10 @@ def choose(
     dual=False,
     shock=False,
     upgrade=None,
+    single_attempt=False,
 ):
+    if type(single_attempt) is not bool or (single_attempt and not shock):
+        raise ValueError("single attempt requires the guarded, delayed paper queue")
     if upgrade is not None and not shock:
         raise ValueError("upgrade requires shock and delayed checks")
     if type(shock) is not bool or (
@@ -153,6 +156,8 @@ def choose(
     if input_order and policy not in ("fifo", "bounded"):
         raise ValueError("arrival replay only supports fifo and bounded")
     for p in block if input_order else sorted(block, key=order):
+        if single_attempt and counts["requests"]:
+            break
         stamp = queue.snapshot.now
         if side_limits is not None:
             bucket = exposure(p.market, p.symbol, p.side)

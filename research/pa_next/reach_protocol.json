@@ -1,0 +1,32 @@
+{
+  "parent": "e2367e0cfd5f52002aa55616743d5baec65946d0",
+  "scope": "Offline only. Historical hypothesis test on reused PA33 opportunities. Do not change production, historical OHLC, protected/manual positions or execution. Three independent histories, 500 USDT each, crypto and equity swaps share 5 slots including reservations. Same account, risk, session, original trigger, adverse price cap, 15-minute validity, cash and stage controls as PA33.",
+  "idea": "Brooks Ranges figures 7.4, 7.5 and 8.3. At signal close compare the distance to a continuation order with one more move the size of the previous completed 15-minute bar. This horizon and the thresholds are engineering hypotheses, not claims by the author. Use only the 15 continuous one-minute candles immediately before the signal. No later candles or outcome-dependent tuning.",
+  "tests": "Let g = signed remaining trigger distance (strictly positive), s = 15m high - low, b = signed change last close minus first open. Mirror for shorts. near requires g<=s. body requires g<=b. press requires body plus close in favorable half. target requires press and b also reaches the first target from this close. Missing, invalid or nontraded evidence cannot promote or displace an incumbent.",
+  "account": {
+    "focus": "PA33 original",
+    "confirm": "PA33 first touch close proof",
+    "trailC": "PA33 close proof plus 50% buffered net guard",
+    "trailF": "PA33 original plus same guard",
+    "near": "near, original path",
+    "body": "body, original path",
+    "press": "PRIMARY press, original path",
+    "target": "target, original path",
+    "pressC": "press, confirm path",
+    "pressT": "press, trailC path",
+    "pressF": "press, trailF path",
+    "nearT": "near, trailC path"
+  },
+  "queue": {
+    "focus": "baseline",
+    "confirm": "baseline",
+    "trailC": "baseline",
+    "qNear": "near upgrade, focus path",
+    "qPress": "PRIMARY press upgrade, focus path",
+    "qConfirm": "press upgrade, confirm path",
+    "qTrail": "press upgrade, trailC path",
+    "onlyPress": "filter press first, ordinary dual replacement on remaining focus plans"
+  },
+  "replace": "Per 30 identical seed orders, compare FIFO and replacement. Upgrades use classifications fixed at the signal. Only fail-to-pass upgrades. Additionally retain all higher score, dual cash targets at 7/14/19bp, risk, margin, 1/2% gap, expiry and capacity checks, 60s delay, freeze on ambiguity. Also compare to matched original replacement across the same seeds, not just FIFO. No ignoring zero-action periods.",
+  "gates": "Retain follow_protocol.json tests. For a promoted queue require actual new fills in every period and no deterioration vs original replacement in net, gross losses, max drawdown or giveback across matched seeds. Distinguish replacement reservations vs subsequent supersession and actual fills. Check per-plan direct conversion and economic outcomes separately, repeated permutations are not independent samples. No claims of forward performance."
+}

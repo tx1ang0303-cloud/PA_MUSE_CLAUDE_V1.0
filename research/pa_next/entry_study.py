@@ -90,7 +90,9 @@ def simulate(
     timing=None,
     impulse=False,
     follow=False,
+    reach=False,
 ):
+    require(not reach or follow)
     require(not follow or (timing is not None and not impulse and alternatives is None))
     fresh = depth is None
     periods, pending, events, pools = load(src, bank)
@@ -146,6 +148,10 @@ def simulate(
             and all(states["focus"][k] == pending[k] for k in plans)
         )
         policies = book_rules = ENTRY_TIMES
+        if reach:
+            from reach import ACCOUNT, bound, grades_for
+
+            policies = tuple(ACCOUNT)
         events = paths
     if alternatives is not None:
         from harvest import MODES
@@ -168,7 +174,10 @@ def simulate(
     rolling = []
     with StudyTape(src) as tape:
         tape.prices = lru_cache(None)(tape._fetch)
-        if timings is not None:
+        if reach:
+            grades = grades_for(tape, seq, periods)
+            export(out / "evidence.csv", [e.export() for e in grades.values()])
+        elif timings is not None:
             (out / "evidence.csv").write_bytes((timing / "decisions.csv").read_bytes())
         else:
             grades = (
@@ -197,11 +206,15 @@ def simulate(
                         if alternatives is not None or timings is not None
                         else "staged"
                     )
+                    if reach:
+                        mode, gate = ACCOUNT[policy]
                     ledger = cost(events[mode], bp)
                     if timings is not None:
-                        plans = timings[policy]
+                        plans = timings[mode]
                         subset = list(plans.values())
-                        pending = states[policy]
+                        if reach:
+                            subset = [p for p in subset if bound(p, grades).allow(gate)]
+                        pending = states[mode]
                     else:
                         subset = (
                             seq
