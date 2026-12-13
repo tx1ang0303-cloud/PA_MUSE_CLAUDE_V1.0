@@ -1,0 +1,44 @@
+PA83 | frozen before any new entry outcomes
+User source: Al Brooks Trading Price Action Trading Ranges ch2-3 pp61,81,
+83-85 Figs 3.1,3.2. Engineering hypotheses for early trend entries.
+Keep both PA82 drive controls (guard, clock), true held and failed paths,
+5 common slots incl pending, higher-only replacement after risk checks,
+daily halt, 0.25% single, 1.25% total stress, 90% nominal. No manual
+position changes, no leverage or exchange actions. No averaging down.
+Construct independent hourly opportunities, WITHOUT consulting the later
+4h close or filtering for presence of a subsequent 4h plan. Mirror shorts.
+At each HH+1/2/3 after a Beijing 4h boundary use only completed 15m bars.
+Require a contiguous 120 full 4h prefix followed by the elapsed bars,
+the last four 15m bars traded. Use the available daily momentum leader as
+of decision (same top quarter, same direction). Require bullish partial
+4h body and last completed hour, partial close in upper half and above
+the highest high of 18 COMPLETED 4h bars. The provisional EMA20 updated
+once from last 4h EMA with the current close must exceed EMA 6 bars back.
+Count prior successive record 2-left/2-right highs after the last lowest
+low of those 18 bars, using only confirmed points. Since the current high
+exceeds them all, no earlier pivot needs the incomplete candle to confirm.
+Buy a tick beyond partial high with stop one tick beyond lowest low of
+partial and two preceding 4h bars, same 1.2% minimum, tick rounding and
+same ranking score. No retroactive fills. Direct early orders last exactly
+8h, delay by 15m for sensitivity with original crossing exclusions. Keep
+the normal segmented protection, 20h evaluation, 24h/72h timing and fees.
+Raw = first eligible early with >=2 pushes. Burst additionally requires
+last hourly body >= half its range and larger than median absolute body
+of prior 12 hours, close in top quarter, all 12 hours have volume.
+Follow PRIMARY = burst plus final two 15m closes above the level with
+second > first. Tight = follow with stop at 3-hour adverse extreme one
+tick beyond, rounded out to min 1.2%, clipped to original stop, same
+risk budget. Launch = follow pattern but fewer than two prior pushes.
+Blend = follow and launch together. Every new arm also includes clock
+as fallback. One candidate per decision day per symbol, first qualifying
+timestamp wins even if not filled. A later signal cannot erase one already
+selected. Do not rank on future day data. Expiry before new admissions.
+Controls and early arms in three pools, full/early/later/recent, delay,
+common minute and stress, earlier crypto slices, 589 daily rolling 91-day
+restarts at both costs. 20k circular 3-month blocks, seed 83, 22 months.
+Compare net after simulated fees, funding, DD, giveback, stock and crypto,
+ex top 3, and matched symbol/decision-day/side decisions vs both controls.
+Measure missing follow-through by final 4h close for attribution only.
+Require positive and no less net, no higher DD or total giveback, no new
+or deeper loss, no net loss after 2R or budget violation across 12 primary
+panels vs both controls. Reused data, no claim of out-of-sample status.

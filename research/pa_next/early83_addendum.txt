@@ -1,0 +1,18 @@
+PA83 | exploratory after examining the early accounts
+Test early breakout defense on the burst path. Actual decisions on traded
+bars only. Keep identical prices, clocks and stop anchors. At the first
+aligned 4h boundary following an early order only, if already filled,
+not yet defended, not protected, no queued close and not reduced, close
+back on or inside the old 18-bar level and loss after costs: queue a
+defense. Mirror short. Half PRIMARY sells half at the first subsequent
+tradeable open; all exits completely; second requires a further complete
+15m observation still losing and back across the same level before queuing
+the half exit. If already scheduled for a standard half-defense, retain it
+once for half and second; all may replace that half with a full exit.
+Skip when the decision bar is inactive. Pending orders keep original TTL.
+No double sale. 5bp adverse slippage on new exits under stress. Funding
+at the execution open applies to prior quantity. If a gap crosses the stop,
+use gap exit. Measure independent accounts vs burst, guard, clock, count
+rescued and hurt trades, earlier crypto panels, both minute controls.
+Roll primary and full exit across all 589 windows, both costs, all pools.
+Add causal attribution of the 4h failure cohort separately. No live use.
