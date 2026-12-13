@@ -183,10 +183,10 @@ def describe(p, tick, start, end, prior, today, minutes, *, owner):
     }
 
 
-def extract(src, tape, db):
+def extract(src, tape, db, *, dates=None):
     from opening_range import calendar
 
-    dates = list(calendar())
+    dates = list(calendar()) if dates is None else list(dates)
     lookup = {t: i for i, (t, _) in enumerate(dates)}
     with np.load(src / "sessions.npz") as z:
         bars = dict(z)

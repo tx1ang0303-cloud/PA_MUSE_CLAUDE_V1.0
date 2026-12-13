@@ -25,7 +25,7 @@ BOUND = [
 ]
 
 
-def previous_sessions():
+def previous_sessions(first=(2023, 9, 1)):
     # NYSE cash clock as in PA46. ICE holiday release 2021-12-27.
     closed = {
         "20220117",
@@ -56,7 +56,7 @@ def previous_sessions():
         "20240704",
     }
     early = {"20221125", "20230703", "20231124", "20240703"}
-    t = datetime(2023, 9, 1, 9, 30, tzinfo=ZoneInfo("America/New_York"))
+    t = datetime(*first, 9, 30, tzinfo=ZoneInfo("America/New_York"))
     while t.timestamp() < RIGHT:
         date = t.strftime("%Y%m%d")
         if t.weekday() < 5 and date not in closed:

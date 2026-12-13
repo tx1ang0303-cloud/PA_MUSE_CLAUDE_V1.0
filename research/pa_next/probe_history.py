@@ -23,24 +23,24 @@ def ym(t):
     return datetime.fromtimestamp(t, TZ).strftime("%Y-%m")
 
 
-def make_rows(src):
+def make_rows(src, *, first=(2023, 9, 1), left=LEFT, bounds=BOUND):
     meta = json.loads((src / "specs.json").read_text())
     with np.load(src / "sessions.npz") as group:
         bars = {s: group[s] for s in sorted(meta)}
     history = {s: deque(maxlen=10) for s in meta}
     rows, stats = [], []
-    for t, close in previous_sessions():
+    for t, close in previous_sessions(first):
         now = {}
         for s, a in bars.items():
             m = a[slice(*a[:, 0].searchsorted([t, close]))]
             if len(m):
                 require(np.array_equal(m[:, 0], np.arange(t, close, 900)))
                 now[s] = m
-        if t >= LEFT:
+        if t >= left:
             leaders = sorted(
                 (-sum(x[0] for x in v), s) for s, v in history.items() if len(v) == 10
             )
-            month_end = next(j for j in BOUND if j > t)
+            month_end = next(j for j in bounds if j > t)
             for rank, (vol, s) in enumerate(leaders[:24], 1):
                 typical = median(x[1] for x in history[s])
                 reason = "missing_today"
@@ -90,11 +90,11 @@ def make_rows(src):
     return sorted(rows, key=lambda r: (r["end"], r["symbol"])), stats
 
 
-def freeze(src, dest):
+def freeze(src, dest, *, first=(2023, 9, 1), left=LEFT, bounds=BOUND, history=900):
     dest.mkdir()
     shutil.copyfile(src / "eligible.json", dest / "specs.json")
     shutil.copyfile(src / "provenance.csv", dest / "provenance.csv")
-    days = list(previous_sessions())
+    days = list(previous_sessions(first))
     groups = defaultdict(list)
     for r in loadcsv(src / "provenance.csv"):
         if r["status"] in ("ok", "aligned"):
@@ -118,8 +118,8 @@ def freeze(src, dest):
             for start, end in days:
                 if ym(start) != month:
                     continue
-                first = int((start - raw[0, 0]) / 60)
-                block = raw[first : first + (end - start) // 60]
+                index = int((start - raw[0, 0]) / 60)
+                block = raw[index : index + (end - start) // 60]
                 if ym(end - 60) != month:
                     following = ym(end - 60)
                     if following not in months:
@@ -135,7 +135,7 @@ def freeze(src, dest):
         offsets[s] = np.column_stack((funding[s][:, 0], np.concatenate(lags)))
     np.savez_compressed(dest / "sessions.npz", **quotes)
     np.savez_compressed(dest / "offsets.npz", **offsets)
-    rows, stats = make_rows(dest)
+    rows, stats = make_rows(dest, first=first, left=left, bounds=bounds)
     data = {}
     for s in sorted(quotes):
         blocks = []
@@ -144,12 +144,13 @@ def freeze(src, dest):
             if x["symbol"] != s:
                 continue
             t = x["end"]
-            a = max(last, t - 900)
+            a = max(last, t - history)
             b = t + 72 * 3600 + 60
             if b <= a:
                 continue
             raw = np.load(src / (s + "_" + ym(t) + ".npy"), mmap_mode="r")
             i = int((a - raw[0, 0]) / 60)
+            require(i >= 0)
             block = raw[i : i + (b - a) // 60]
             require(np.array_equal(block[:, 0], np.arange(a, b, 60)))
             blocks.append(block.copy())
