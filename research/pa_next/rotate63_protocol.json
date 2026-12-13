@@ -1,0 +1,16 @@
+{
+  "parent": "bc5762c222982b7f1e5a2ce392b2092b1f2a63c0",
+  "scope": "PA63 offline. Reference database and outcomes, including several reserve trade results, already inspected in PA62 and before this protocol. This is retrospective mechanism research, not a blind test. No new models or symbol-specific parameters.",
+  "primary": "PA62 aligned NY bounded. Separate same tests for original, extend, aligned_more, history, extra, fresh, shared. One account including both markets, five slots including reservations. Direct comparison to the primary even for new losses, never sum pool returns.",
+  "rules": "Rank 1-12 retain exact PA62 bounded bid ceilings. Preserve original stop, staged protective sale, TP1 half, runner, 15-minute expiry, funding and fees. Rank 13-24 must independently satisfy pattern, legacy and closed gates. No carried signal, only a newly closed candidate. Held positions/reservations or contemporaneous primary batch prevent any fallback. At most one fallback per timestamp and exactly the smallest legal two-leg quantity, within historical quote capacity. Reject incompatible products, mixed fee profit states and over-budget sizes. No borrowing, no changed leverage or wider stops.",
+  "controls": {
+    "base": "PA62 bounded primary reference.",
+    "merge": "Fresh standby permitted whenever flat and no primary batch. Even before first profit.",
+    "earned": "Also require all six settled balance books strictly above initial equity and enough remaining room after the protected floor.",
+    "after": "Also require that the preceding primary batch, in the same fitted model vintage, made no order and lacked risk room for a minimum pair. Reset on next primary, accepted order or vintage change. No transfer of that primary order.",
+    "vote": "Same as after, plus a positive annual stress forecast and the matching dead-risk test.",
+    "upgrade": "Main experiment. Same as vote and standard closed forecast per unit of stress risk strictly above the best blocked opportunity. No tuning."
+  },
+  "ordering": "Score based on the standard historical rating times original price-risk unit divided by 2% gap stress risk. Highest projected return per stress unit first, then liquidity rank and stable key. Use only contemporaneous forecasts and plan. Empty pending slots cannot be valued from later fills.",
+  "checks": "Replay each cost path 7/14/19 bp each side plus 0/5 bp at stops with the same quantities. Initial 500 USDT, 0.25% single and 1.25% aggregate stress, settled peak half protection. Clear order only after settlement or expiry. Check 1/3 month restarts, independent recent 91 days, prefix independence, omitted winners, cash and minute marks, same-order losses and giveback. Any added/enlarged loss, peak surrender, inadequate evidence or instability blocks promotion. No manual orders, account access or deployment."
+}
