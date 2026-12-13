@@ -94,7 +94,12 @@ def walk(
             or p.expiry != p.end + 900
         ):
             raise ValueError("protection is restricted to bounded system trials")
-        trial_guard = Protection(trial, p.end, p.side, p.entry, tick)
+        if isinstance(trial, str) and trial.startswith("mid_"):
+            from mid_guard import BeforeSale
+
+            trial_guard = BeforeSale(trial, p, tick)
+        else:
+            trial_guard = Protection(trial, p.end, p.side, p.entry, tick)
     if type(take_bounce) is not bool or take_bounce and wait_minutes != 15:
         raise ValueError("bounce requires a 15-minute wait trial")
     wave = None
