@@ -101,6 +101,12 @@ def walk(
             from mid_guard import BeforeSale
 
             trial_guard = BeforeSale(trial, p, tick)
+        elif isinstance(trial, str) and trial.startswith("cushion_"):
+            from cushion_guard import Cushion
+
+            if half != p.partial or stage_rule != "reserve" or overlay != "staged":
+                raise ValueError("cost floor needs a staged order")
+            step_guard = trial_guard = Cushion(trial, p, tick)
         elif isinstance(trial, str) and trial.startswith("fade_"):
             from fade_guard import FadeGuard
 
