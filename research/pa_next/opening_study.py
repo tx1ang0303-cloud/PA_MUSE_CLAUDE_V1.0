@@ -205,11 +205,13 @@ class Accounts:
         return result
 
 
-def simulate(src, results, sample, fee):
+def simulate(src, results, sample, fee, *, variants=TESTS, choose=subset, origins=MONTHS):
+    require(variants[0] == "union" and len(variants) == len(set(variants)))
+    require(origins and origins == MONTHS[-len(origins) :])
     dest = results / (sample + "_" + str(fee))
     dest.mkdir()
     db = read(results)
-    starts = [SHIFT] if sample == "recent" else MONTHS
+    starts = [SHIFT] if sample == "recent" else origins
     bounds = (starts[0], END)
     book = {}
     tables = {
@@ -225,8 +227,8 @@ def simulate(src, results, sample, fee):
         )
     }
     with StudyTape(src) as tape:
-        for label in TESTS:
-            seq = subset(db, sample, label)
+        for label in variants:
+            seq = choose(db, sample, label)
             v = SimpleNamespace(
                 seq=seq,
                 pending=db.pending,

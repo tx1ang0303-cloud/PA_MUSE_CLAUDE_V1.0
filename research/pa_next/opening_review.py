@@ -204,8 +204,17 @@ def verify_all(src, root, db, tape):
                 break
             if l <= p.stop if p.side == 1 else h >= p.stop:
                 break
-        require(db.pending[k].hit == hit and bool(hit) == (k in db.events["runner"]))
-        if not hit:
+        require(db.pending[k].hit == hit)
+        accepted = bool(hit)
+        if hit:
+            d = p.side
+            tick = D(str(tape.meta[s]["tickSz"]))
+            steps = D(str(p.entry * (d + 0.0005))) / tick
+            bound = steps.to_integral_value(rounding=ROUND_FLOOR) * tick
+            accepted = d * D(str(m[m[:, 0] == hit][0, 1])) <= bound
+            require(db.pending[k].release == hit + 60)
+        require(accepted == (k in db.events["runner"]) == (k in db.events["base"]))
+        if not accepted:
             continue
         e = db.events["runner"][k]
         same(hit, e["entry_time"])
@@ -301,7 +310,9 @@ def economics(tx, db, fee):
     return g, paid, carry
 
 
-def review(src, root, dest):
+def review(src, root, dest, *, variants=TESTS, admit=keep, strict=False, origins=MONTHS):
+    require(variants[0] == "union" and len(variants) == len(set(variants)))
+    require(origins and origins == MONTHS[-len(origins) :])
     dest.mkdir()
     db = read(root)
     monthly, market, gates, paths = [], [], [], []
@@ -328,7 +339,7 @@ def review(src, root, dest):
                     starts=len(restarts),
                     orders=len(orders),
                 )
-                require(len(accounts) == len(TESTS))
+                require(len(accounts) == len(variants))
                 base = {x["key"]: x for x in select(trades, variant="union")}
                 reserved = {x["key"]: x for x in select(orders, variant="union")}
                 if fee == 14:
@@ -337,7 +348,7 @@ def review(src, root, dest):
                     if sample != "recent":
                         horizon = read_csv("periods")
                         counts.update(periods=len(horizon))
-                for label in TESTS:
+                for label in variants:
                     tag = {"sample": sample, "variant": label}
                     (row,) = select(accounts, variant=label)
                     groups[label].append(row)
@@ -345,7 +356,7 @@ def review(src, root, dest):
                     intents = select(orders, variant=label)
                     hist = select(restarts, variant=label)
                     starts[label].extend(hist)
-                    require(len(hist) == (1 if sample == "recent" else len(MONTHS)))
+                    require(len(hist) == (1 if sample == "recent" else len(origins)))
                     for r in hist:
                         require(
                             int(r["slots"]) <= 5
@@ -358,7 +369,7 @@ def review(src, root, dest):
                         for k, p in db.plans.items()
                         if (int(db.table[k]["rank"]) > 12) == (sample == "reserve")
                         and (sample != "recent" or p.end >= SHIFT)
-                        and keep(p, db.table[k], label)
+                        and admit(p, db.table[k], label)
                     }
                     same(len(allowed), row["signals"])
                     same(
@@ -463,7 +474,7 @@ def review(src, root, dest):
                             require(
                                 len(z)
                                 == len({r["start"] for r in z})
-                                == len(MONTHS) - n
+                                == len(origins) - n
                             )
                             changes = [float(r["pct"]) for r in z]
                             for x in z:
@@ -503,7 +514,7 @@ def review(src, root, dest):
                         )
                     )
             ref = select(groups["union"], fee=14)[0]
-            for label in TESTS[1:]:
+            for label in variants[1:]:
                 rows = groups[label]
                 r = select(rows, fee=14)[0]
 
@@ -533,6 +544,12 @@ def review(src, root, dest):
                     "slip": val("extra_stop") > 0,
                     "periods": all(x["positive"] == x["count"] for x in periods[label]),
                 }
+                if strict:
+                    tests.update(
+                        all_starts=all(float(x["net"]) > 0 for x in hist),
+                        all_first=all(int(x["first_loss"]) == 0 for x in hist),
+                        no_giveback=val("giveback") <= 1e-8,
+                    )
                 gates.append(
                     {
                         "sample": sample,

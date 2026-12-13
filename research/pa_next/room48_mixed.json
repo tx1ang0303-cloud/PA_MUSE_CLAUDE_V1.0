@@ -1,0 +1,6 @@
+{
+  "reference": "be6205690aeed95bacdf530a5fa4834fc62cf39d",
+  "scope": "Exploratory portfolio integration after the second panel. Merge both frozen universes, recompute prior turnover ranks per market across 191 instruments and select ranks 1-12 (primary), 13-24 (reserve) and recent 1-12. At most five slots shared by stocks, crypto and working reservations. No quotas. Never add two account paths.",
+  "fixed": "All decisions, controls, budgets, score functions and prior training metadata fixed as in room48_protocol and room48_transfer. Start after 2025-01 warm-up like the disjoint panel. Use the already fitted original primary model without refitting on combined ranks. The mixed evaluation reuses markets and dates; it is not independent confirmation or permission to trade.",
+  "audit": "Prior top-24 of each source jointly contain all possible combined top-24 names. Check every new rank against the sorted union, verify chronology and exact pre-entry coefficients/scores and label equality with source for each plan. Re-run the full accounts and gate checks."
+}

@@ -8,6 +8,7 @@ import numpy as np
 
 from balance_study import StudyTape
 from compare import export, loadcsv
+from exits import grid
 from legs_inputs import rates
 from liquid_study import limit
 from opening_range import scan
@@ -18,6 +19,14 @@ from retest_study import reservation
 from safety import exposure
 from verify_minute import require, same
 from window_order import Pending
+
+
+def outside_collar(p, opening, tick):
+    """A trigger may gap beyond its limit. The reservation resolves unfilled."""
+    if not np.isfinite([opening, tick]).all() or min(opening, tick) <= 0:
+        raise ValueError("invalid trigger quote")
+    worst = grid(p.entry * (1 + p.side * 0.0005), tick, -p.side)
+    return p.side * (opening - worst) > 0
 
 
 def prepare(src, out):
@@ -38,6 +47,12 @@ def prepare(src, out):
             require(intent.cap >= 90 and arm == p.end)
             node = state[p.key] = {"pending": vars(intent), "events": {}}
             if not intent.hit:
+                continue
+            touch = w[w[:, 0] == intent.hit]
+            require(len(touch) == 1 and touch[0, 5] > 0)
+            if outside_collar(p, touch[0, 1], float(tape.meta[p.symbol]["tickSz"])):
+                require(intent.release == intent.hit + 60)
+                node["rejection"] = "collar"
                 continue
             for rule in ("base", "runner"):
                 seen = replay(
