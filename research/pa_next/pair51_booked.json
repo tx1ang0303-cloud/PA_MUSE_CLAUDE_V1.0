@@ -1,0 +1,7 @@
+{
+  "version": 51,
+  "phase": 2,
+  "observation": "After phase 1 LITE gapped through two pre-armed levels. SOXL lost upside, SNDK closed through the floor in the minute of its reduction. MU closed above it in signed coordinates. Data used in this decision must not be called unseen.",
+  "hypothesis": "A separate residual floor should only be financed from cash actually booked at the first partial stop. Keep PA49 reference and ordinary defenses. Use A from pair_single. If that execution clears both sides of its own proportional 14bp cost and full current funding debit plus reserve, aim to protect half of that realized surplus across the whole trade. Solve residual price from actual realized gross plus remaining leg, subtracting all fees and non-negative funding requirement. Evaluate only at close of the sale minute. No protection before that close. Keep tighter stop indefinitely. If through, request exit at next traded open with no retroactive credit. Never refund losses, reserve using only information known at that close. If no surplus keep pair_single.",
+  "accounts": "Same protocols and gates. Variant pair_booked is exploratory; verify all previous paths remain unchanged. No rollout."
+}

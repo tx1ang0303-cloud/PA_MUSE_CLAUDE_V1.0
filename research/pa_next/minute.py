@@ -100,6 +100,14 @@ def walk(
             from mid_guard import BeforeSale
 
             trial_guard = BeforeSale(trial, p, tick)
+        elif isinstance(trial, str) and trial.startswith("pair_"):
+            from pair_guard import PairGuard
+            from slice_guard import Reference
+
+            if not isinstance(trace, Reference) or trace.key != p.key:
+                raise ValueError("missing paired stop tape")
+            mirror, trace = trace, None
+            half_guard = trial_guard = PairGuard(trial, p, tick, unit(p))
         elif isinstance(trial, str) and trial.startswith("slice_"):
             from slice_guard import SYNC, Reference, Slice
 

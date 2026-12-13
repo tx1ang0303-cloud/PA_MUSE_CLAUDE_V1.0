@@ -1,0 +1,6 @@
+{
+  "phase": 3,
+  "observation": "Ten of 66 combined solo primary pair_floor trades never printed a positive net minute close. All ten long. There were 52 longs and 14 shorts. Exploratory reuse of outcomes; no special-casing signs or symbols.",
+  "trial": "2x2. Original PA48 input and target as control. neutral sets directional side to zero in training and inference. liquid replaces the training labels by lack of any positive minute liquidation and final net at 14 bp for the pair_floor exit, all in R. both combines these interventions. Log raw decisions before veto. Never let a veto-only experiment override an original rejection. Apply pair_floor to all three. Compare to pair_floor as well as prior protocols. Explicitly check how many new reservations, larger lots or extra losses the released budget triggers.",
+  "freeze": "Original PA48 monthly cutoff or SHIFT (2026-09-13) thereafter. Only settled original-panel primary raw paths with >=15 analogues; >=100 records to fit. No supplement or pooled training. Keep ridge and thresholds unchanged. Two ledgers, three panels, 3 samples, three fees, every origin and the previous gates. No reinterpretation of partial positives as live readiness."
+}

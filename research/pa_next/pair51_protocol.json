@@ -1,0 +1,17 @@
+{
+  "version": 51,
+  "scope": "Offline system only. Keep the existing PA48 double-positive signals, NY rolling ranks, original entry/targets and their expiry, 15-minute bounded bounce, PA49 runner sync to opening and closing stops, position floors, loss budgets, liquidity filters and five shared slots. No leverage increase. No manual orders. No fit.",
+  "observation": "PA50 confirmed that SNDK and MU still reversed after slice_sync partially stopped near cost. Reusing historical data. This is not a prospective validation.",
+  "experiment": "While still full before TP1 and before any cut, on each completed traded minute compute two tick-rounded levels. B covers a whole unit's entry and exit at 14 bp/side, net funding paid (no positive credit), plus anticipated adverse funding. A retains half of the excess from B to this close. Round A away from B only if at least one tick remains before the close. Skip A=B. Arm A for half and B for the rest. Retain each tighter prior stop and all ordinary hard stops. Higher-priority exits occupy the original share. At gaps crossing both, all exit at open. No backfill.",
+  "arms": {
+    "sync": "PA49 slice_sync baseline, fee break-even on first half only",
+    "union": "PA48 runner baseline",
+    "pair_floor": "primary. Two explicit stops",
+    "pair_single": "ablation. A only plus unchanged runner rules",
+    "pair_delay": "A and B after an extra full traded minute. Discard proposal if stale, no clearance left, or reduced. Normal controls not delayed.",
+    "pair_buffer": "A and B at 19 bp/side plus 5 bp of trigger price"
+  },
+  "fixed": "Compare per-quantity cash flows for each PA49 sync fill. Reprice all paths including every unscreened candidate separately. Report giveback (sum positive peaks less retained positive net), flips, deeper losses, adverse gaps and missed upside.",
+  "accounts": "Standalone first, verify PA50 standalone sync & union. Also reproduce historical capped controls and pair with their own original admission ceiling. Compare exact fees 7/14/19, 3 pools, original 84, supplement 107 and combined 191. All monthly starts, fixed 91d, whole month/3m, funding, extra execution shock. No action on any positive subperiod alone.",
+  "accept": "For every panel, sample, fee, origin and accounting mode require all prior PA50 safety and performance tests vs sync and union. No additional reservation/size/deeper loss, no change widening risk, strictly positive stressed net and across windows, both markets excluding best, lower block interval above 0, no larger DD, no loss after TP1, no cash or trade profit giveback, no NAV drawdown to end. Add standalone comparison to old capped baseline. Do not deploy. Never treat overlapping trials as independent."
+}
