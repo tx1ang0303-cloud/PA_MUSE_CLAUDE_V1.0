@@ -1,0 +1,21 @@
+Post-result investigation after the PA78 admission tests.
+Question: did replacing a rejected candidate create extra losses? Keep the
+same drive screen, six price rules, windows, fees and sizes. Run a fully
+simulated original five-slot guard account in chronological order. Before
+reading the current execution bar, mirror only still-pending orders whose
+entry gate activates now, honouring the original admission delay and
+higher-priority replacements. No confirmation can be used early. No list
+of future guard fills, outcomes or settled returns may be used to admit.
+An omitted position continues to use its simulated reference slot until
+reference exit. Slots can remain idle. Each filtered account has its own
+daily freeze, equity and risk check. Use exactly the simulated pending
+quantity or skip if now unaffordable. Never increase or partially resize.
+Already-filled positions are never cancelled or switched. Original
+same-price stop gaps dominate a close-based withdrawal.
+Verify that each executed trade is identical in identity, quantity, clocks,
+partial and net to a control transaction. Also require the guard simulator
+to reproduce PA78 original books and all daily drive restart outcomes.
+The absence of additional losing trades in this construction is a safety
+invariant, not evidence of trading edge. Keep the original performance
+and risk gates. Report missed winners, losses avoided, opportunity cost,
+rolling and stressed limitations. Experimental only, no production use.

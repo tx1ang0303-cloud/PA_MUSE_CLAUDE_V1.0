@@ -1,0 +1,55 @@
+PA78 | specified before seeing entry-variant outcomes
+Book D pp.99-100, Fig.5.6 on shallow pullbacks, repeat entries and
+tests of a breakout. Engineering interpretation, not a claim that any
+coded resumption is a discretionary H1/H2 or a wave label.
+
+Freeze guard from PA77: all prices, quantity rule, 5-slot ranking, 8h
+TTL from the original 4h signal, phase clocks, stop, partials and exits.
+No new exchange I/O. Main drive plus broader ref. Rebuild assessments
+on original 84 / outside 107 / joint 191. Long rules below; mirror shorts.
+Use only printed 15m rows. Inside the original four-hour bar start at
+the first close above the breakout high from the prior 18 full 4h bars.
+Any later lower low vs previous printed bar OR test of the level starts a
+pullback. A completed recovery requires a later bullish 15m close above
+both the previous high and level, closing in the upper half. Once
+recovered another pullback is required before another completion.
+The original 4h close can confirm a recovery. An unresolved later dip
+defers activation. A deep test means a low at/below the level in the
+latest completed pullback (including its recovery candle).
+Missing or inactive 15m data reset the wave sequence. Require a traded
+last close at activation. All order prices and priority stay exactly as
+originally frozen. Before activation, including its decision candle,
+any touch of original trigger or stop, missing or inactive row rules out
+a new entry after that original signal. Do not occupy a slot while waiting.
+No waiting past original 8h expiry. After activation use original pending
+semantics except where withdrawal is explicitly tested. A touched order
+takes precedence over a withdrawal triggered at that candle's close.
+Six arms:
+guard: unchanged executable control.
+cancel: original order, withdraw if still pending on the first subsequent
+traded 15m close strictly back across the 4h level. Do not re-post.
+first (primary): require >=1 resolved pullback before posting.
+test: same but latest recovery must have tested the breakout level.
+second: require >=2 separate recoveries before posting.
+mix: post at signal when there was no close at/below level after first
+breakout close and the signal interval is complete. Otherwise use first.
+Withdraw pending as in cancel. All cancellation branches also honor a
+crossed close during the 15m delay before admission.
+Resolve concurrent same-name, same-time decisions by higher score then
+earlier original signal, no order amendment. Independent replay, no
+opposite-side position stacking, no widened stop and no risk expansion.
+Minute execution uses identical 15m decision stamps. Test full, recent
+91, early/later, 22 earlier crypto blocks, common interval and 15m delay.
+Daily 91-day restarts on drive with normal and stressed costs in every
+pool. Attribute filtered, added, omitted and shared trades by original
+identity. Measure profits missed vs losses avoided on fixed base trades.
+Compare realized sample choice to retaining random equal counts of base
+trades within month, market and side in full and recent books (10k draws
+per comparison, seed 78). Diagnostic only; no selection on outcomes.
+Use paired 3-month circular blocks of the first 22 complete months
+(20k draws, seed 78). Record net excluding the three strongest winners.
+Require all 12 full/recent x normal/stress x pools to have positive and
+no lower net, no higher drawdown or aggregate giveback vs guard,
+no extra or deepened losses, no losses after 2R, and no risk breaches.
+Unchanged outcomes and reduced turnover alone do not prove improvement.
+Data were repeatedly used; no deployment on this retrospective result.
