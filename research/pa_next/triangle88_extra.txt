@@ -1,0 +1,15 @@
+Post-result, EXPLORATORY only. PA88 prior protocol and all outcomes retained.
+After observing joint range +8.9957 stock vs -15.7897 crypto, clock -2.2433
+stock vs +39.7494 crypto, rerun admissions separately by market. No new
+patterns, thresholds, instruments or sizing. Never sum separate books.
+coin = clock crypto only, stocks = stock range only.
+divide = clock crypto with range stocks (main exploratory).
+compact = clock crypto with room stocks; confirm = clock crypto with test
+stocks. add = clock from both and range stocks, earliest per day, old plan
+wins ties. All use one budget and five slots counting pending. No averaging.
+Report direct stock results before vs during last 91 days by entry date,
+leave out largest contribution by entry day/symbol. Recompute every arm in
+all pools/modes including 91-day rolling, and compare to both PA87 controls.
+Include 1R net loss and residual giveback even if other gates look good.
+Archive has no stock data before 2026, so earlier crypto segments cannot test
+the market split. No retrospective selection qualifies as fresh validation.

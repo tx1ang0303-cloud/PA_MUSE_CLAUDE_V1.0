@@ -1,0 +1,45 @@
+PA88. Offline only. Freeze before calculating PA88 trades.
+Book: Brooks Trading Ranges ch.23 (PDF 443-447), figs 23.1 and 23.2.
+Numeric choices are hypotheses. No new risk, exits, leverage or live changes.
+Compare guard, clock from PA87. Candidate family is independent of their plans.
+
+Every complete 4h close. Require existing daily alignment in direction d, top
+half of directional ranks, prior 18 complete 4h bars and the break bar with
+positive volume each and a traded final 15m. Four-hour bars use traded rows.
+All tests mirrored in signed upward coordinates. A local high exceeds both
+neighbors; a local low is below both. Equal extrema do not count. Outside
+pivot (both) resets the chain. Within a run of same type keep the last most
+extreme. Take the final FIVE alternating tips known before break bar. Require
+a shared horizontal band (lowest peak above highest trough), balance=both
+side series end no wider than they began with one strict (contracting), or
+loose control. Set level to latest peak and floor to latest trough. No close
+above level from that peak through the penultimate bar; require breakout close
+above, trend body and finish in upper half, and no floor breach on that bar.
+Triangle height = highest peak less lowest trough. Measured move = level +
+height. Record after-cost R using PA75 stress formula without future funding.
+Score and min stop width (1.2%) as PA71, skip narrower setups. Stop entry one
+tick above signal high, protection one below latest trough or intervening lows,
+whichever lower, valid 8 hours. No discretionary immediate market fills.
+Retest: in next two complete 4h bars require a touch of level, no low at/below
+floor and no close below level. First bullish upper-half close above level
+after touch is the signal, retaining the original floor. Require daily
+alignment and top half also at signal. Count first close back inside the
+range over these bars separately, never use future outcome to admit a signal.
+First qualified proposal per symbol and decision day per arm. Old plans win
+same-time same-name ties. Order by prior score, solve five slots including
+pending; only strictly higher score can replace pending.
+
+range: all overlapping five-tip direct entries.
+loose: direct without contraction. coil: contracting direct.
+leader: coil in top quartile. room: coil with net projected R >= 1.
+test: retest of all. pull PRIMARY: contracting retest.
+select: pull with top quartile and net projected R >= 1.
+mix: clock and pull. plus: clock and select. No lookahead to prefer later plans.
+Check false break frequency separately for direct setups before day dedup.
+Preserve guard and clock logic, fees, half defense, 1R protection, 2R half,
+4R exit, conditional 72h extension and budgets. Baseline all arm combinations,
+pressure, delay, minute common, older and 589 overlapping rolling 91-day
+accounts. 3 pools. Each candidate must pass PA87 gates vs both controls in
+all 12 cells. Also report actual residual giveback and pre-1R loss, fee and
+position limits, no claim of zero giveback. Historical data reused. No
+deployment or changes to existing execution or manual positions.

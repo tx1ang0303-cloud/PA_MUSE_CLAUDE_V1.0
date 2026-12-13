@@ -1,0 +1,14 @@
+Post-result engineering sensitivity only. The full joint test lost a tiny
+amount after the 1R trigger in SNDK. Test an additional ONE basis point of
+entry notional still open, beyond the ordinary PA87 net break-even floor
+once 1R is reached, before 2R. This is a fixed assumption, never the next
+funding rate. Do not use it if the original protection was already crossed
+or if the tighter stop lacks one tick of room; never relax any prior stop.
+Reprice after the close for the next execution interval only, no new orders
+at the triggering high. Preserve original defense, partials, 2R trailing and
+4R exit. Re-run full accounts (no post-hoc PnL edits) for clock, mix,
+divide, compact, confirm. Include all pools, common minute resolution,
+cost pressure and delay, earlier slices and compare to the same unmodified
+rule. Track missed profits and every remaining loss after the 1R trigger,
+new/worsened losses and all costed outcomes. No inference about future
+funding, spread or guaranteed breakeven. Not a candidate for deployment.
