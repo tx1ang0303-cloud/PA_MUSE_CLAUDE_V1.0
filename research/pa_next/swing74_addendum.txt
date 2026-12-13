@@ -1,0 +1,12 @@
+PA74 supplementary diagnostic, fixed after reading the five original outcomes.
+The wait strategy improved aggregate results on common ideas but suffered on
+extra trades. Common membership is unknown in advance. On the identical watch
+list of confirmed pullbacks compare two additional arms to wait and wait_wide.
+Use original trigger instead of confirmation price. The order is live only
+after confirmation and requires a fresh touch at or after admission, never
+backfill. Keep all original expiries, costs, portfolio constraints and exits.
+gate_wide retains original stop. gate uses the confirmed adverse extreme with
+the same 1.2% minimum recomputed at original trigger (fall back to original
+stop if needed). No other filters or tuning. Check all historical slices, both
+costs, minute and delay, rolling restarts and original baseline agreement.
+Treat these as exploratory, including on the six extra months already reviewed.

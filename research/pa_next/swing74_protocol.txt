@@ -1,0 +1,42 @@
+PA74 | fixed before evaluating any new entry or stop outcomes
+Reference = PA73 extend. Use PA71 B four-hour breakouts, five slots, budgets,
+scoring, original start+8h expiry, one order per idea, same segmented exits,
+net lock check at 20h, conditional 72h timeout and 1.2% min price distance.
+No added leverage. Account risk is a ceiling, not a target to exceed.
+
+1 ref: original entry and three-bar stop.
+2 signal: same trigger with the four-hour signal extreme as structure.
+3 pivot: same trigger. Use most recent 15m pullback low within the completed
+4h signal (mirror shorts), strictly above a prior low, below both immediately
+preceding lows, never revisited in at least two later bars. A later bull bar
+must close in its upper half above the two pre-pivot highs and the pivot high.
+Require 16 traded bars. If not confirmed keep ref unchanged.
+4 wait_wide and 5 wait (primary): first a counter leg, then a strong 15m
+resumption in next 4h. From signal close track each traded high and following
+pullback. The pullback starts at the first lower low vs preceding bar, counting
+the prior bar in the adverse extreme. A LATER directional bar closes in its
+favorable half beyond prior 15m extreme and original breakout level. Require
+entry trigger above that level, skip a confirmation with wider distance than
+the original R or trigger beyond original entry. Reject on original stop touch,
+missing or inactive bar. The first confirmation is final. Do not assume a
+pullback price, order a tick beyond confirmation from next bar. wait_wide
+keeps the original stop. wait uses the pullback extreme, including confirmation.
+Every new stop is at least a tick beyond structure, min 1.2% of new trigger
+rounded out and never wider than original stop, else skip. No cross-midnight
+pre-window setup or watch list hidden in occupied slots. No virtual fill.
+Later pending orders expire at the ORIGINAL deadline, not 8h after confirmation.
+
+Test matched ideas (symbol, original signal time and direction), sum matched,
+skipped and additional fills separately, compare cost drag, gross, risk, exposure,
+newly losing and worse loss, positive peak giveback, per-trade and total,
+missed protection and post-2R losses. Guard against skipped losing setups
+making the whole improvement. Run each book independently with continuity.
+Gate: positive and no worse full and recent net, DD, positive peak giveback,
+no worsened net losses on common trades or risk limit violations. Check higher
+fees and stop slippage, 15m admission delay, common minute clock, all rolling
+91d starts, six prior historical slices and six additional crypto months
+2022-09, 2023-05, 2023-09 through 11, 2024-08 held aside from PA71-73.
+Do not tune on these slices. No claim that the archives are globally unseen.
+Report 22 complete paired months with circular block resampling (3 months,
+20000 replications, seed 74) and overlapping windows as diagnostics only.
+No deployment, production access, orders, manual position changes or promises.
