@@ -1,0 +1,35 @@
+PA70 | 4h drive, hourly ABC, 15m replay | fixed before measuring returns.
+Use 84 previously cached USDT swap histories. China time. Use 2025 Jan for warmup.
+2025 Feb-Dec development. 2026 Jan 1-Dec 11 time comparison. Last 91 days Sep 12-Dec 11.
+Use daily rolling previous complete 24h turnover at local midnight. Rank separately by market.
+Primary top 12 each. Other ranks 13-24 isolated. Include both stock and crypto contracts.
+No tuning. Main hypothesis is H2; H1 and immediate break are falsification controls.
+Close through previous 20 completed 4h extremes. Last two three-bar blocks before breakout
+must have rising highs and lows for long, falling for short. Break body >= half range,
+close in final quartile. No lookahead. Require nonzero turnover. No overlapping context for
+same symbol: a fresh 4h breakout replaces the current drive. Expires after 24 hours.
+B: one tick through drive end extreme, stop behind drive bar.
+For H1/H2 track subsequent hourly pullback after the latest extreme; reset count at a
+new impulse high/low. A lower high arms a long attempt. The following break of preceding
+hour high counts as an attempt, whether taken or not. A fresh lower high is required
+before H2. Long signal bar bullish with close in upper half, retracement has touched
+hourly EMA20, closes back above. Invalidate on breach of breakout bar far side.
+Reverse for shorts. Stop one tick past correction. First eligible order per stage per drive.
+Only use initial risk >= 0.8% to support costs. No rule search.
+Valid next four 15m bars. Disallow chasing gaps >5bp. First invalidation cancels an unfilled
+order. Fill plus adverse gap/stop stress if both crossed. Stop before profit when ambiguous.
+Charge 14bp each way including estimated execution impact. Also 7 and 19bp, 5bp stop slip.
+Funding on remaining size at the latest prior close. No interpolation. Max hold 24h.
+Defense: first adverse hourly close through half risk cuts half next opening print.
+Take half at +1.5R unless already reduced. At target protect remainder with cost floor
+plus trailing completed two-hour structure, never loosen. Exit rest at 3R or stop or time.
+Compare with same entry and 3R, fixed stop, same timeout. Mark peak giveback separately.
+Single loss stress budget 0.25% of available settled basis with 2% gap beyond stop,
+19bp per side +5bp entry and 5bp stop. Total 1.25%, max 5 pending+held, 90% nominal.
+Two equal lots respecting spec minimums, no leverage boost or forced 100/200. Reserve
+pending slots. Higher-quality valid orders may replace weakest pending, never a fill.
+Block new entries on daily settled drawdown of 0.75%. Evaluate uncensored trade cohort
+and a five-slot simulation separately. Track retained profit, loss streak, drawdown,
+profit without best month, returns after costs, both markets and independent recent run.
+No promotion unless both annual blocks, recent, no-best-month and stress positive.
+Exploratory: same historical markets as earlier studies. No live rule changes.
