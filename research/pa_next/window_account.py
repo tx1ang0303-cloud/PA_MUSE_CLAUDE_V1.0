@@ -55,7 +55,13 @@ def run(
     preferred=None,
     rank_key=None,
     paired_depth=False,
+    split_exit=None,
 ):
+    if split_exit is not None and (
+        not callable(split_exit) or journal is None or budget is None
+        or execution is not None or arrivals_test is not None
+    ):
+        raise ValueError("split exit requires the offline cash and risk ledger")
     sizing = profile(budget)
     if sizing is not PaperSize.CURRENT and (
         not shock
@@ -226,6 +232,12 @@ def run(
                     q <= q0 and risk <= r0 and margin <= m0 and margin <= z.cap + 1e-8
                 )
                 costs["smaller"] += int(q < q0)
+                if split_exit is not None:
+                    piece = split_exit(p, e, q)
+                    require(piece["key"] == k and piece["entry_time"] == e["entry_time"]
+                            and piece["entry"] == e["entry"] and piece["exit_end"] >= e["exit_end"]
+                            and not {"qty", "margin", "risk", "net"}.intersection(piece))
+                    e = piece
                 fill = e["entry_time"]
                 require(fill == z.hit and fill + 60 == z.release)
                 until = e["exit_end"]

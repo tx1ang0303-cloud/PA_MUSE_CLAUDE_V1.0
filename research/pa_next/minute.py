@@ -81,6 +81,7 @@ def walk(
     take_bounce=False,
     trial=None,
 ):
+    extension = None
     trial_guard = None
     step_guard = None
     half_guard = None
@@ -101,6 +102,12 @@ def walk(
             from mid_guard import BeforeSale
 
             trial_guard = BeforeSale(trial, p, tick)
+        elif isinstance(trial, str) and trial.startswith("runner_"):
+            from runner_guard import Runner
+
+            if half != p.partial or stage_rule != "reserve" or overlay != "staged":
+                raise ValueError("runner requires a staged system order")
+            extension = step_guard = trial_guard = Runner(trial, p, tick)
         elif isinstance(trial, str) and trial.startswith("cushion_"):
             from cushion_guard import Cushion
 
@@ -546,6 +553,10 @@ def walk(
                     bool(first_sale),
                     new,
                 )
+            if extension is not None and extension.ready == t + 60:
+                from dataclasses import replace
+
+                p = replace(p, target=extension.third)
             if mirror:
                 new = mirror.tighten(False, t + 60, d, new)
             if d * (new - stop) < 0:
