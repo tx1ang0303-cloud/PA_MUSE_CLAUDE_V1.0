@@ -142,8 +142,8 @@ class Book:
                     self.cancel(s, t + self.rule.bar, "daily")
 
 
-def run(ps, data, specs, rates, rule, lo, hi, *, trade_type=Trade):
-    book = Book(specs, rule, trade_type=trade_type)
+def run(ps, data, specs, rates, rule, lo, hi, *, trade_type=Trade, book_type=Book):
+    book = book_type(specs, rule, trade_type=trade_type)
     seq = defaultdict(list)
     for p in ps:
         if lo <= p.t and p.t + rule.delay < hi:

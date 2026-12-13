@@ -1,0 +1,39 @@
+PA81 | freeze before new account outcomes
+Source: D Advanced Swing Analysis pp.453-455,459,462; Figs 31.2,31.4.
+Compare partial profit timing and one bounded same-direction add to a winner.
+PA80 drive guard is the control. All entries, original stops, 5 common slots
+including orders, priority replacements, 4h defense, 1R net protection and
+2R/4R runner exit schedule including timeout/extension use the same reference
+path. Do not move the reference stop for new shares. Do not add to losing,
+defended, queued or manual positions. No leverage or deployment changes.
+guard: existing half at 2R, no add. one: half at 1R instead, keep original
+runner stop/targets using a virtual guard, no second 2R sale. If already
+reduced by defense keep reference. Same-bar adverse execution priority.
+two_fast, one_fast: after corresponding half exit, first complete eligible
+15m bullish upper-half close at or above the partial price. Short mirror.
+two_resume, one_resume (PRIMARY): first see a down close or lower low vs
+previous completed 15m bar, then require later fast close above previous high.
+Only use two consecutive whole bars strictly after the reduction interval,
+all components must trade, reset after gaps. One attempt per position, next
+open only, skip missing, through protective line, worse than 5bp chase,
+below the partial, 4R reached or prior queued exit. Model 5bp additional
+entry slippage rounded adversely. Add-only stop beyond the recent two-bar
+extreme by one tick or tighter live reference stop. Ratchet with original
+stop only. Exit at own stop or with the original runner, no second add.
+Respect all lots, no more than sold units. Within initial reserved entry
+notional and stress risk, account caps rechecked on prior snapshot.
+Size at signal with bounded entry and at most half of banked profit after
+19bp costs, actual funding and entire original entry fee. Stress both
+remaining quantities for additional 2% gap, 5bp slip, 19bp per side and
+10bp future funding reserve; combined stressed outcome at least half the
+banked amount. Validate again with funding at the execution open. Daily
+freeze forbids additions. A stress estimate is not a guaranteed floor.
+Keep full, early, later, recent, common, delay, minute, 22 earlier and 6
+extra calendar slices and sensitivity ref. 589 daily 91d drive restarts
+both costs and 3 pools. 20k circular 3-month blocks of 22 months, seed 81.
+Measure direct add P&L, partial effect, changes in selection and sizing,
+foregone runner upside, realized protection misses, stock and crypto,
+concentration after largest three. Compare same fills versus independent
+account. Require positive, no lower net, no higher DD or aggregate giveback,
+no new or deeper losses, no 2R loss or budget breach in all full and recent
+panels. Reused history, no claims about future results. Keep rollback.

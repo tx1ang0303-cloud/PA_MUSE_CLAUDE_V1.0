@@ -1,0 +1,12 @@
+PA81 shared-stop addendum | exploratory after inspecting main accounts
+Do the two-bar stops force early exits? Keep the primary signals and
+every other requirement. For NEW quantities only, pre-size them instead
+from the outset to share the original runner stop, reducing quantity as
+needed so both budget tests remain satisfied. Never amend a filled stop
+to give a position more room. Recheck the same 2% through-stop stress
+with costs and 10bp reserve, half-bank retention, quantity and account
+constraints. No retries when minimum size fails. Drive accounts across
+all pools, modes and calendar panels. Do not use main rolling results
+for this supplement. Compare independent accounts, entry match, pro-rata
+contribution at the smaller size under the original 2-bar execution,
+and controls. If fills differ, show unmatched impact separately.
