@@ -1,0 +1,19 @@
+PA84 exploratory sensitivity after the 14bp ledgers.
+Rerun each arm at 0,5,10 bp single-side costs from an empty account for
+full and recent periods on each pool at 15m resolution. Leave historical
+funding, size reservation, score, trigger, daily stop, timeouts unchanged.
+Contrast against static fee edits on old fills. Do not present 5bp as
+the account rate. Separately exclude all RDW orders with ranks fixed,
+rerun full, common and recent, plus minute execution for common only,
+base and stress. Require zero pending and filled path gaps in these runs.
+Read the book's discussion on p274 Fig.17.1. As a diagnostic on the same
+daily first second-attempt watch, split leg lengths into similar (ratio
+between 0.5 and 2 incl.), short, long; split by second low vs first.
+Long geometry uses high at pole to trough before recovery, rebound
+maximum through current bar to second decline low. The second decline
+begins at the first lower low after recovery. Require both lengths
+positive. Test similar, similar plus higher low, similar plus lower
+low and close back above first low, and this last rule alongside clock.
+No changing thresholds after seeing outcomes. Same execution, full,
+recent, common and minute cross-check. Attribute difference to market,
+compare against both controls, retain all failures. Apply same gates.

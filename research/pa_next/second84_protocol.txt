@@ -1,0 +1,41 @@
+PA84 | pre-outcome design
+Book: Trading Price Action Trading Ranges figs 16.1, 17.1 and 17.7.
+H1/H2 (L1/L2 short) here denote proposed attempts, not executed trades.
+A parent trend is necessary. Approximate the first pullback and the second
+attempt with completed hourly prices and NO requirement for the existing
+4h order or a subsequent breakout. Keep PA83 guard, clock as references.
+Data: original 84, outside 107, joint 191 ranked independently. PA79
+archive. Rebuild minutes near plans. 679-day and 91-day fresh accounts,
+earlier/split periods, 15m delay, 1m common period, stress costs. No live
+actions. 500 initial, <=5 slots combined incl pending, better scores only
+replace pending subject to risk. Keep existing 0.25%/1.25% budgets, 90%
+notional cap, daily pause, 1R/2R/4R protection, defensive trim, 20h test
+and 24/72h clock. No manual changes, extra leverage or averaging down.
+
+Long, mirror short. Last known daily leaders, direction and top quarter
+as before. At least 120 contiguous completed four-hour bars with rising
+EMA20 vs six bars earlier. One hour per observation. Take latest 36-hour
+high as pole, 1-12 closed hours ago, above this EMA. Require volume each
+hour from pole on and on last 4 individual 15m bars. Last hour lower low
+and non-rising high. From pole: a lower low without new high begins a leg;
+an intervening higher high (but not higher than pole) after declining
+marks the first attempted recovery. Multiple higher highs prior to another
+lower low count once. Inside bars pause. Reject outside bars during this
+sequence. At least one downward step, never more than two decline legs.
+First = one leg. Second = two. Enter stop one tick past last high valid
+only during the next hour, invalidated by the stop and missed on delay
+if already touched. Stop beyond entire pullback including pole, expanded
+to at least 1.2%. Score unchanged with signal bar close location; per
+symbol and decision date keep the first qualifying timestamp only.
+Turn = second plus bullish close in upper half. Space = second with room
+back to pole covering >=1 planned loss after stressed trading costs (19bp
+per side, 5bp adverse on entry and at stop). Quality PRIMARY = both tests.
+Join = clock plus quality, first valid wins, clock wins equal time. Also
+measure costs, whether the peak is recovered, number of lost rebounds,
+and opportunity versus exposure. Any later tests labeled exploratory.
+For each new book versus both controls require positive and non-inferior
+net, no higher drawdown or aggregate giveback, no new or deeper individual
+loss (matched symbol/decision day/side), no net loss after 2R, no budget
+breach, across all 12 main panels. Daily warm signals and empty-account
+91-day restarts for 589 dates, both costs, all pools. 3-month circular
+blocks of the 22 complete months, 20k samples. Existing data are reused.
