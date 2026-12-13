@@ -25,7 +25,22 @@ class NetGuard:
         self.floor = self.high = 0.0
         self.qty = 1.0
 
-    def observe(self, stamp, close, entry, gross, turnover, paid, reserve, left, old):
+    def observe(
+        self,
+        stamp,
+        close,
+        entry,
+        gross,
+        turnover,
+        paid,
+        reserve,
+        left,
+        old,
+        *,
+        pause_peak=False,
+    ):
+        if type(pause_peak) is not bool or (pause_peak and self.mode != "bar"):
+            raise ValueError("optional pause applies only to the bar peak")
         if (
             type(stamp) is not int
             or stamp <= self.last
@@ -52,7 +67,7 @@ class NetGuard:
             - left * self.trigger * 0.0005
         )
         net = realized + left * (d * (close - entry) - FEE * close)
-        sample = self.mode != "bar" or stamp % 900 == 0
+        sample = not pause_peak and (self.mode != "bar" or stamp % 900 == 0)
         if not self.armed:
             if not sample or net < 2 * self.tick * left:
                 return old

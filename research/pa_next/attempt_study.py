@@ -36,7 +36,7 @@ def reference(label):
     return "single" if label in QUEUE else RULES[label][0]
 
 
-def prepare(tape, src):
+def prepare(tape, src, *, modes=MODES):
     observed = []
     log = []
     with np.load(src / "frames.npz") as f:
@@ -80,7 +80,7 @@ def prepare(tape, src):
         r["unique"] = int(count[r["symbol"], r["end"]] == 1)
         if r["score"] and r["unique"]:
             rows.append({k: str(v) if v is not None else "" for k, v in r.items()})
-    db = build(tape, src, rows=rows, modes=MODES)
+    db = build(tape, src, rows=rows, modes=modes)
     db.history = observed
     db.log = log
     return db

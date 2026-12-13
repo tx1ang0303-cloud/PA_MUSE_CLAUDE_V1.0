@@ -96,7 +96,7 @@ def clocks(p, z, mode):
     return done("expired")
 
 
-def guard(p, event, a, f, tick, kind):
+def guard(p, event, a, f, tick, kind, *, ignored=()):
     require(event["net_rule"] == kind)
     i, j = event["entry_time"], event["exit_end"]
     rates = {int(t): v for t, v in f if p.end - 28800 <= t < j}
@@ -135,7 +135,7 @@ def guard(p, event, a, f, tick, kind):
             - max(0.0, paid)
             - left * p.entry * (reserve + 0.0005)
         )
-        if kind == "bar" and stamp % 900 != 0:
+        if kind == "bar" and (stamp % 900 != 0 or stamp in ignored):
             continue
         if armed or net >= 2 * tick * left:
             armed = armed or stamp

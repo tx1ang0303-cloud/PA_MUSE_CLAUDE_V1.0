@@ -101,14 +101,14 @@ def check_parent(r, a, tick, actual):
     require(found == expected)
 
 
-def candidates(src, db, tape, extension):
+def candidates(src, db, tape, extension, *, reconstruct=signals):
     grouped = defaultdict(list)
     for v in db.history:
         grouped[v["parent"]].append(v)
     with np.load(src / "frames.npz") as f:
         frames = dict(f)
     original = loadcsv(src / "signals.csv")
-    reconstructed = signals(src)
+    reconstructed = reconstruct(src)
     if extension:
         for r in reconstructed:
             r["coverage"] = int(allowed(r))
@@ -144,7 +144,7 @@ def candidates(src, db, tape, extension):
     require(not grouped)
 
 
-def clocks(db, tape, root, out):
+def clocks(db, tape, root, out, *, modes=MODES):
     d = root / "evidence"
     require(json.loads((d / "events.json").read_text()) == db.events)
     require(list(db.table.values()) == loadcsv(d / "plans.csv"))
@@ -157,7 +157,7 @@ def clocks(db, tape, root, out):
     observed = loadcsv(d / "clocks.csv")
     require(
         len(observed)
-        == len(db.plans) * len(MODES)
+        == len(db.plans) * len(modes)
         == len({(r["mode"], r["key"]) for r in observed})
     )
     for v in observed:
@@ -200,7 +200,7 @@ def clocks(db, tape, root, out):
             guard(p, e, a, f, float(tick), "trail")
         if m in ("bar", "pair"):
             guard(p, e, a, f, float(tick), "bar")
-        if m == "pair":
+        if m == "pair" and "bar" in db.events:
             inspect(p, e, db.events["bar"][k], a, f, 15, float(tick))
         if m == "bounce":
             inspect(p, e, db.events["plain"][k], a, f, 15, float(tick))

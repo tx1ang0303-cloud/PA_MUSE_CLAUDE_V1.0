@@ -16,22 +16,27 @@ from verify_minute import require, same
 from window_costs import concentration
 
 
-def match(tape, groups, pool):
-    events = {m: {} for m in MODES}
+def match(tape, groups, pool, *, modes=MODES, wave=False):
+    events = {m: {} for m in modes}
     tags = {}
     for folder in groups:
         d = folder / "evidence"
         data = json.loads((d / "events.json").read_text())
-        for m in MODES:
+        for m in modes:
             require(not set(events[m]) & set(data[m]))
             events[m].update(data[m])
         tags.update({r["key"]: r["period"] for r in loadcsv(d / "plans.csv")})
-    base = loadcsv(pool / "double_0_deals.csv")
+    base = loadcsv(pool / ("plain_14_trades.csv" if wave else "double_0_deals.csv"))
     details = []
     comparison = []
-    for m in MODES:
+    for m in modes:
         label = "double" if m == "plain" else "double_" + m
-        actual = {r["key"]: r for r in loadcsv(pool / (label + "_0_deals.csv"))}
+        actual = {
+            r["key"]: r
+            for r in loadcsv(
+                pool / (m + "_14_trades.csv" if wave else label + "_0_deals.csv")
+            )
+        }
         trades = []
         for x in base:
             k = x["key"]

@@ -82,6 +82,12 @@ def walk(
 ):
     if type(take_bounce) is not bool or take_bounce and wait_minutes != 15:
         raise ValueError("bounce requires a 15-minute wait trial")
+    wave = None
+    wave_mode = net_guard if net_guard in ("swing_stop", "adaptive") else None
+    if wave_mode:
+        if not take_bounce or owner != "system":
+            raise ValueError("wave overlay requires a bounded system pause")
+        net_guard = "bar" if wave_mode == "adaptive" else None
     pause = None
     if wait_minutes is not None:
         from rebound import Rebound
@@ -295,6 +301,10 @@ def walk(
                     entry = ratchet(d, p.entry, op)
             opening = True
             start = t
+            if wave_mode:
+                from wave_guard import WaveTrail
+
+                wave = WaveTrail(d, tick, t)
             if stage_rule == "pivot":
                 tracker = Pullback(d, tick, t)
             cost = entry * FEE
@@ -417,6 +427,8 @@ def walk(
                 and stages.floor >= 0
             ):
                 protected = t + 60
+            if wave and t > start:
+                new = wave.push(t, op, hi, lo, c, new)
             if protection:
                 new = protection.observe(
                     t + 60,
@@ -428,6 +440,7 @@ def walk(
                     remaining * p.entry * debit_rate(rates, t + 60, d),
                     remaining,
                     new,
+                    pause_peak=bool(wave and wave.strong),
                 )
             if d * (new - stop) < 0:
                 raise AssertionError("widening stage")
@@ -538,6 +551,10 @@ def walk(
             milestone=first or 0,
             stress_peak15=stages.high / planned,
             floor_r=stages.floor / planned if stages.floor is not None else None,
+        )
+    if wave:
+        event.update(
+            wave_steps=wave.steps, wave_raised=wave.raised, wave_strong=wave.skips
         )
     if pause:
         event.update(pause.result(t + 60))

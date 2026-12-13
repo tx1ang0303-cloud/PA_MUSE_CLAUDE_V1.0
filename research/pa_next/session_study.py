@@ -55,7 +55,8 @@ def starts(n):
 
 
 def build(tape, src, *, rows=None, modes=MODES):
-    require("plain" in modes and set(modes) <= set(MODES) | {"bar", "pair"})
+    waves = ("swing_stop", "adaptive")
+    require("plain" in modes and set(modes) <= set(MODES) | {"bar", "pair", *waves})
     plans = {}
     table = {}
     pending = {}
@@ -97,18 +98,20 @@ def build(tape, src, *, rows=None, modes=MODES):
                 rule="reserve",
                 overlay="staged",
                 not_before=arm,
-                net_guard="trail"
+                net_guard=m
+                if m in waves
+                else "trail"
                 if m == "early"
                 else "bar"
                 if m in ("bar", "pair")
                 else None,
                 entry_test="exact" if m == "zero" else None,
                 wait_minutes=15
-                if m in ("bounce", "pair")
+                if m in ("bounce", "pair", *waves)
                 else int(m[4:])
                 if m.startswith("wait")
                 else None,
-                take_bounce=m in ("bounce", "pair"),
+                take_bounce=m in ("bounce", "pair", *waves),
             )
             if e:
                 require(

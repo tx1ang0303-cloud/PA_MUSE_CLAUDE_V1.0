@@ -36,7 +36,7 @@ def joint(
     transactions = []
     compares = []
     for n in samples:
-        bounds = WINDOWS[n]
+        bounds = getattr(db, "bounds", WINDOWS)[n]
         for label in rules:
             v = selector(db, n, label)
             for lag in DELAYS:
@@ -66,8 +66,11 @@ def joint(
                         _, _, _, risk = verify_positions(
                             t, ref, tape, db.series, 14, cash, bounds=bounds
                         )
-                        log = engines["plain"].log
-                        verify_book(d, t, log, lookup, "plain", lag)
+                        log = []
+                        for m, engine in engines.items():
+                            subset = [r for r in t if v.modes[r["key"]] == m]
+                            verify_book(d, subset, engine.log, lookup, m, lag)
+                            log.extend(engine.log)
                         require(not c.get("pending_across_batches", 0))
                         by_mode[mode] = {x["key"]: x["net"] for x in t}
                         for r in t:
