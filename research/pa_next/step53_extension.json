@@ -1,0 +1,5 @@
+{
+  "version": 53,
+  "classification": "Post-hoc diagnostic addendum only. The combined dual-screen step_cover returned +1.3199 at 14 bp but no second targets, and a losing reserve pool. Do NOT replace the primary arm or criteria.",
+  "question": "Does the TP1 price floor suppress the second target? Disable post-TP1 additions entirely (step_cost_pre) and separately retain only the post-sale swing overlay (step_follow). Both keep the same pre-sale cost stop as step_cover. No parameter search or screen changes. Compare all original outputs exactly against the frozen run. Check PA52 double screen transfer to both single panels, raw combined and early coin-only as negative controls. Include prior aggregate baseline and earlier period. Test leave-one-best, idle months and repeated starts. A change with higher return but larger surrender or loss cannot pass."
+}

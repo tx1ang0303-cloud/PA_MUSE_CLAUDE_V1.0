@@ -82,6 +82,7 @@ def walk(
     trial=None,
 ):
     trial_guard = None
+    step_guard = None
     half_guard = None
     mirror = None
     if trial is not None:
@@ -100,6 +101,12 @@ def walk(
             from mid_guard import BeforeSale
 
             trial_guard = BeforeSale(trial, p, tick)
+        elif isinstance(trial, str) and trial.startswith("step_"):
+            from step_guard import StepGuard
+
+            if half != p.partial or stage_rule != "reserve" or overlay != "staged":
+                raise ValueError("step protection needs a staged order")
+            step_guard = trial_guard = StepGuard(trial, p, tick)
         elif isinstance(trial, str) and trial.startswith("pair_"):
             from pair_guard import PairGuard
             from slice_guard import Reference
@@ -512,6 +519,8 @@ def walk(
                 )
             if half_guard:
                 half_guard.milestone = first is not None
+            if step_guard:
+                step_guard.candle(t, op, hi, lo, c)
             if trial_guard:
                 new = trial_guard.close(
                     t + 60,
