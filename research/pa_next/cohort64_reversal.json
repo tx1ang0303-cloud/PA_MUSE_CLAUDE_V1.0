@@ -1,0 +1,5 @@
+{
+  "phase": "Retrospective follow-up after seeing loss of follow-through profits with both immediate TP1 overlays. No input-specific cutoffs, no change to admissions or sizes beyond the same hard ceilings.",
+  "rule": "cohort_reversal: after the first half target, wait for a consecutive traded minute with opposing body and close strictly through the preceding bar's low for a long, high for a short. Both bars must be post-TP1 or the sale minute itself. Only on such a close, tighten at least one tick behind the mark under the same stressed net test; never retrofill. Retain all original trailing logic.",
+  "audit": "Verify the two completed bars, direction, timing, price grid, risk charges, no increases in size versus each original order. Apply to the same samples as the two previously reviewed overlays."
+}

@@ -1,0 +1,19 @@
+{
+  "parent": "73ee9094ff820f91f48f843c8880940d523dba5c",
+  "context": "Offline retrospective analysis only. Same data, known recent admissions from PA63, partial outcomes and negative mean already seen. No tuning using labels, no blind or prospective performance claim.",
+  "question": "Can one expectancy gate estimated on actual entry-pattern opportunities and ranked by stressed risk replace two different historical exit filters without adding per-trade losses or profit surrender?",
+  "scope": "PA62 aligned NY, ranks 1..12, reference PA63 base bounded. 1..24 and all PA63 cohorts as sensitivity. No private or manual exposure. Fixed exits, 500 USDT, fee 7/14/19 with 0/5 stop add-on in bp. Same six ledgers and min room, 0.25% single and 1.25% total stress ceilings. Stop never widened. Profit floor and retirement unchanged.",
+  "fit": "Retain PA62 time rules, features, ridge and rank metadata. Reconstruct legacy and current marks from their separate labels. Specialist changes only the training set to identified PA55 turn_only opportunities, still >=100 settled, rank <=12, n>=15. Use current 2-stage realized label. Freeze last 91 days at 2026-09-13. No conditioning an order on whether it fills.",
+  "arms": {
+    "base": "PA63 bounded baseline",
+    "dual": "Both legacy and current pass (new allocator control)",
+    "either": "Either passes",
+    "current": "Current pass alone",
+    "positive": "Current expected value >0, unprofitable-risk estimate used for ranking only",
+    "quintile": "Diagnostic only. Score >= training 80th percentile even if forecast negative",
+    "shape": "Primary challenge. Specialist regularized forecast >0, use dead-risk forecast for ties",
+    "shape_rank": "Diagnostic specialist training 80th percentile even if forecast negative"
+  },
+  "queue": "Same-time ranking by two-stage projected value divided by stressed cost (projected R times R/stress). Tie lower risk estimate, smaller liquidity rank, stable key. Submit first affordable plan only per timestamp, one account for stocks and crypto including orders, at most five concurrent. No retry after later knowledge of non-fill. Reserve rule splits profit budget after first gain with minimum legal pair subject to limits. No mixed peak band across fees. Separate minimum pair replay for size sensitivity. Replace rules unchanged. Never scale baseline to manufacture deltas.",
+  "validation": "Compare all accounts to corresponding PA63 primary base at matching history, start, fee and panel. Rebuild current and legacy by cutoff and account for calibration and all hypothetical fills irrespective of allocation. Require rolling 1/3 month, 91 day restarted and early and other samples, minute NAV checks, concentration, no additional per-trade losses or giveback. No production changes, no escalation on mixed evidence."
+}

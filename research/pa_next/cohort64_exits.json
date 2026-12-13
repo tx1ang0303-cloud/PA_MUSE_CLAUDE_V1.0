@@ -1,0 +1,8 @@
+{
+  "scope": "Post-hoc, after seeing primary admissions and the restarted TRUMP profit surrender. Freeze label, entry, original upper bound for every order, fees, defensive half sale and first target. Do not add orders or increase quantities. Study primary pool only, all groups, matched baseline PA63 and all PA64 arms. No manual or production use.",
+  "policies": [
+    "cohort_bar: once TP1 has sold half, tighten to one tick past adverse extreme of each completed traded minute.",
+    "cohort_close: once TP1 has sold half, tighten as near as possible at least one tick behind the traded close."
+  ],
+  "tests": "Require positive stressed net entire position after entry, partial and final sale (19bp each +5bp stop), charge only adverse funding and reserve. No wider stops or retrospective triggers. Recompute cash and opportunity cost, record per-order loss and giveback changes and missed orders. Exclusion replays and alternative fee scenarios mandatory. Research only."
+}

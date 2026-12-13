@@ -108,6 +108,12 @@ def walk(
             if half != p.partial or stage_rule != "reserve" or overlay != "staged":
                 raise ValueError("runner requires a staged system order")
             extension = step_guard = trial_guard = Runner(trial, p, tick)
+        elif isinstance(trial, str) and trial.startswith("cohort_"):
+            from cohort_guard import AfterTarget
+
+            if half != p.partial or stage_rule != "reserve" or overlay != "staged":
+                raise ValueError("post-target trial requires staged orders")
+            step_guard = trial_guard = AfterTarget(trial, p, tick)
         elif isinstance(trial, str) and trial.startswith("equity_"):
             from equity_guard import EquityGuard
 
