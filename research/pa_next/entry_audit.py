@@ -22,7 +22,7 @@ def sums(a):
     return math.fsum(float(r["net"]) for r in a)
 
 
-def queue(d, grades, *, labels=("focus", "defend", "upgrade")):
+def queue(d, grades, *, labels=("focus", "defend", "upgrade"), gate="defend"):
     results = {}
     for policy in labels:
 
@@ -34,7 +34,7 @@ def queue(d, grades, *, labels=("focus", "defend", "upgrade")):
             control = [v for v in fills if v["mode"] == "fifo"]
         if policy == "upgrade":
             require(control == [v for v in fills if v["mode"] == "fifo"])
-            clean = {v["key"]: int(v["defend"]) for v in grades}
+            clean = {v["key"]: int(v[gate]) for v in grades}
             require(
                 all(clean[v["old"]] == 0 and clean[v["new"]] == 1 for v in attempts)
             )
@@ -103,7 +103,17 @@ def queue(d, grades, *, labels=("focus", "defend", "upgrade")):
     return results
 
 
-def sample(d, q, prior=None, depth=None, *, exit_only=False, timing=False):
+def sample(
+    d,
+    q,
+    prior=None,
+    depth=None,
+    *,
+    exit_only=False,
+    timing=False,
+    impulse=False,
+    bridge=False,
+):
     policies = POLICIES
     if timing:
         from timing import POLICIES as TIMES
@@ -116,6 +126,18 @@ def sample(d, q, prior=None, depth=None, *, exit_only=False, timing=False):
         policies = MODES
     fresh = depth is None
     bounds = (START, END) if fresh else (OLD_START, OLD_END)
+    require(not bridge or (fresh and impulse))
+    if impulse:
+        from impulse import ARRIVALS
+        from impulse import POLICIES as PRESSURE
+
+        require(not exit_only and not timing)
+        policies = PRESSURE
+        if bridge:
+            from bridge_sources import END as upper
+            from bridge_sources import START as lower
+
+            bounds = (lower, upper)
     results = json.loads((d / "summary.json").read_text())
     rolls = loadcsv(d / "starts.csv")
     shots = {}
@@ -131,7 +153,7 @@ def sample(d, q, prior=None, depth=None, *, exit_only=False, timing=False):
         for lag in ((0,) if fresh else (0, *DELAYS))
     }
     require(set(results) == expected)
-    ticks = list(map(iso, starts(fresh)))
+    ticks = list(map(iso, starts(fresh, bridge)))
     require(len(rolls) == len(ticks) * len(policies) * len(FEES))
     checks = Counter()
     grades = loadcsv(d / "evidence.csv")
@@ -210,7 +232,7 @@ def sample(d, q, prior=None, depth=None, *, exit_only=False, timing=False):
             )
             same(days[-1]["nav"], 500 + z["net"])
             same(days[-1]["cash"], 500 + z["net"])
-        if (exit_only or timing) and p == policies[0]:
+        if (exit_only or timing or (impulse and not bridge)) and p == policies[0]:
             for k in (
                 "cash",
                 "orders",
@@ -228,7 +250,7 @@ def sample(d, q, prior=None, depth=None, *, exit_only=False, timing=False):
                     old.read_bytes() == (d / (name + "_" + k + ".csv")).read_bytes()
                 )
                 checks["reference"] += 1
-        if not fresh and p == "focus" and not timing:
+        if not fresh and p == "focus" and not timing and not impulse:
             for k in (
                 "cash",
                 "orders",
@@ -284,7 +306,7 @@ def sample(d, q, prior=None, depth=None, *, exit_only=False, timing=False):
             floors=not any(r["breaches"] for r in selected)
             and not any(int(r["breaches"]) for r in filt),
         )
-        if exit_only or timing:
+        if exit_only or timing or impulse:
             tests.update(
                 after_sale=all(v["first_loss"] == 0 for v in selected),
                 no_cash_return=x["back"] <= 1e-8,
@@ -304,6 +326,12 @@ def sample(d, q, prior=None, depth=None, *, exit_only=False, timing=False):
             )
         gates[p] = dict(
             total=len(ticks), wins=starts_win, tests=tests, passed=all(tests.values())
+        )
+    if impulse:
+        return dict(
+            checks=checks,
+            gates=gates,
+            queue=queue(q, grades, labels=ARRIVALS, gate="impulse"),
         )
     if timing:
         return dict(

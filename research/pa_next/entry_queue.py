@@ -25,16 +25,22 @@ from window_costs import concentration
 
 
 class Arrivals:
-    def __init__(self, seed, plans, delay, grades=None):
+    def __init__(self, seed, plans, delay, grades=None, *, gate="defend"):
         self.seed, self.plans, self.delay = seed, plans, delay
         self.grades = grades
+        self.gate = gate
         self.events = []
 
     def __call__(self, now, block, held, cash, meta, limits, guards, pending):
         order = arrivals(block, self.seed)
         swap = self.delay is not None
+        if self.grades is not None and swap and self.gate == "impulse":
+            from impulse import bound
+
+            for p in block:
+                bound(p, self.grades)
         upgrade = (
-            {p: self.grades[p.key].allow("defend") for p in block}
+            {p: self.grades[p.key].allow(self.gate) for p in block}
             if self.grades is not None and swap
             else None
         )
@@ -92,7 +98,7 @@ def trial_delay(windows):
     return delay
 
 
-def paired(src, bank, out, *, timing=None):
+def paired(src, bank, out, *, timing=None, impulse=False):
     periods, pending, events, pools = load(src, bank)
     seq, caps, guards = pools["focus"]
     entries = events["staged"]
@@ -103,6 +109,17 @@ def paired(src, bank, out, *, timing=None):
         choices, timed_events, states = prepared(src, bank, timing)
         labels = ("focus", "five", "hybrid")
     bounds = (START, END) if periods[seq[0].key] == "historic" else (OLD_START, OLD_END)
+    if impulse:
+        from impulse import ARRIVALS
+        from impulse import evidence as pressure
+
+        require(timing is None)
+        labels = ARRIVALS
+        if periods[seq[0].key] == "bridge":
+            from bridge_sources import END as upper
+            from bridge_sources import START as lower
+
+            bounds = (lower, upper)
     plans = {p.key: p for p in seq}
     require(
         all(
@@ -115,7 +132,13 @@ def paired(src, bank, out, *, timing=None):
     out.mkdir()
     with StudyTape(src) as tape:
         tape.prices = lru_cache(None)(tape._fetch)
-        grades = evidence(src, seq, periods, tape.meta) if timing is None else None
+        grades = (
+            pressure(src, seq, periods)
+            if impulse
+            else evidence(src, seq, periods, tape.meta)
+            if timing is None
+            else None
+        )
         windows = {}
         for p in seq:
             a, _ = tape.prices(periods[p.key], p.symbol)
@@ -140,7 +163,11 @@ def paired(src, bank, out, *, timing=None):
                 z = dict(seed=seed)
                 for name, handler in [("fifo", None), ("swap", delay)]:
                     test = Arrivals(
-                        seed, plans, handler, grades if policy == "upgrade" else None
+                        seed,
+                        plans,
+                        handler,
+                        grades if policy == "upgrade" else None,
+                        gate="impulse" if impulse else "defend",
                     )
                     budget, journal = FloorBudget(), Journal(tape, periods, 14)
                     t, d, h, c = run(

@@ -1,0 +1,16 @@
+{
+  "parent": "83677bc24698d280cac42368f639660fe03b630e",
+  "scope": "Offline research only. Freeze before testing the additional year. Same 500 USDT per independent empty account, crypto and stock-linked contracts share five slots including reservations. No manual management, deployment or private endpoints.",
+  "sample": "Known 2022-04-08 to 2023-07-01 crypto and 2024-07-08 to 2026-12-11 combined samples. Additional 2023-07-01 to 2024-07-01 UTC+8 crypto, warmup 7 days, stop admitting June 28. Prior 56 early contracts with same breadth assignments. Verify complete 4H and 8h settlements. Exclude inconsistent terms and missing funding, publish all exclusions. Do not select symbols on returns.",
+  "references": "Trends 11.1, Ranges 4.1 and 8.1-8.5, Reversals PI.4. Direction normalized to bull. No intrabar sequencing or inferred Elliott wave number.",
+  "policies": {
+    "focus": "Original PA29 focus staged. Unchanged 15 minute trigger, capacity and risk.",
+    "gap": "All pullback lows after breakout through decision strictly above the highest high in the 19 previous bars before the anchor.",
+    "thrust": "Anchor and prior bar bullish, each close higher than its predecessor. Both close in upper half of own range.",
+    "early": "Fewer than two completed record pushes before current breakout. Start with first bar of 20 at anchor. Count a push on a strictly lower high and lower low (both vs preceding bar) after a new record high. Require a fresh record to arm each subsequent push. Never count a same-bar reversal. Anchor is excluded from counting.",
+    "impulse": "Primary. Early and (gap or thrust), original scoring and sizing among survivors.",
+    "prefer": "Admit full pool but sort qualifying impulse before all others within the batch, then descending original grade and alphabetical symbol. No change to positions."
+  },
+  "queue": "30 deterministic arrival permutations separately: baseline all, impulse-only, or all with upgrade requiring qualifying impulse replaces nonqualifying only. Compare FIFO, use exact prior sizing, grade, both payoffs at 7/14/19, stress and risk guards, 60s cancellation. No swap if zero fill cannot be confirmed.",
+  "gates": "Three independent accounts each profitable at all 7/14/19 bp. Primary 14bp must improve over reference, all overlapping monthly restarts positive, both total and paired weekly moving 4-week 95% block intervals lower >0. Each market present positive ex best, no increase worst loss, sum of losses, max loss streak, drawdown or realized giveback. Zero positive-to-loss, cash giveback, negative net after target one and risk/floor violations. Include stock book stress. No optimistic parameter search. Replacement needs improvement and no worse seed, no greater losses, drawdown, giveback or breaches."
+}

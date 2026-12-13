@@ -51,7 +51,10 @@ def run(
     execution=None,
     cooldown=None,
     arrivals_test=None,
+    preferred=None,
 ):
+    if preferred is not None and arrivals_test is not None:
+        raise ValueError("batch ranks cannot reorder asynchronous arrivals")
     if type(shock) is not bool or (budget is not None and not shock):
         raise ValueError("invalid stress mode")
     active = {}
@@ -117,8 +120,20 @@ def run(
         if observe is not None:
             observe(now, tuple(block), tuple(held), capital, dict(limits))
         if arrivals_test is None:
+            if preferred is not None:
+                from impulse import priority
+
+                block = priority(block, preferred)
             selected, sizes, swaps, reject = choose(
-                now, block, held, capital, meta, "batch", limits, side_limits=guards
+                now,
+                block,
+                held,
+                capital,
+                meta,
+                "batch" if preferred is None else "fifo",
+                limits,
+                side_limits=guards,
+                input_order=preferred is not None,
             )
             require(not swaps)
         else:

@@ -72,10 +72,15 @@ def verify(a, step, lo, hi, face):
     return a[:, [0, 1, 2, 3, 4, 7]].copy()
 
 
-def fetch(s, lo, hi, step):
+def fetch(s, lo, hi, step, *, bridge=False):
+    start, end = (
+        (utc("2023-06-24") // 1000, utc("2024-07-01") // 1000)
+        if bridge
+        else (BEGIN, END)
+    )
     require(
         s in json.loads((HERE / "edge_universe.json").read_text())
-        and BEGIN <= lo < hi <= END
+        and start <= lo < hi <= end
         and step in STEPS
         and lo % step == hi % step == 0
     )
@@ -107,10 +112,10 @@ def fetch(s, lo, hi, step):
     return np.array(sorted(rows), float).reshape(-1, 9)
 
 
-def chunk(folder, s, lo, hi, step, local):
+def chunk(folder, s, lo, hi, step, local, *, bridge=False):
     path = folder / f"{s}_{step}_{lo}_{hi}.npy"
     if not local and not path.exists():
-        data = fetch(s, lo, hi, step)
+        data = fetch(s, lo, hi, step, bridge=bridge)
         with path.open("xb") as f:
             np.save(f, data, allow_pickle=False)
     return path

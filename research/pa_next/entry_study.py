@@ -28,7 +28,15 @@ FEES = (7, 14, 19)
 FIELDS = "key symbol market signal side risk qty margin entry_time entry initial_stop stop first half trim trim_px target exit_end final_px reason net".split()
 
 
-def starts(fresh):
+def starts(fresh, bridge=False):
+    if bridge:
+        require(fresh)
+        return [
+            utc(f"{y}-{m:02d}-01") // 1000
+            for y in (2023, 2024)
+            for m in range(1, 13)
+            if (2023, 7) <= (y, m) <= (2024, 6)
+        ]
     if not fresh:
         return cohorts()
     return [START] + [
@@ -72,16 +80,39 @@ def attribution(before, after):
     )
 
 
-def simulate(src, bank, out, *, depth=None, alternatives=None, timing=None):
+def simulate(
+    src, bank, out, *, depth=None, alternatives=None, timing=None, impulse=False
+):
     fresh = depth is None
     periods, pending, events, pools = load(src, bank)
     seq, caps, guards = pools["focus"]
-    require(seq and all((periods[p.key] == "historic") == fresh for p in seq))
+    bridge = bool(seq and periods[seq[0].key] == "bridge")
+    require(
+        seq
+        and (not bridge or (impulse and fresh))
+        and all(
+            (periods[p.key] in ("bridge", "historic")) == fresh
+            and (periods[p.key] == "bridge") == bridge
+            for p in seq
+        )
+    )
     plans = {p.key: p for p in seq}
     rows = {r["key"]: r for r in loadcsv(src / "plans.csv")}
     bounds = (START, END) if fresh else (OLD_START, OLD_END)
     policies = POLICIES
     book_rules = ("staged", "instant", "reject")
+    if impulse:
+        from impulse import POLICIES as PRESSURE
+        from impulse import evidence as pressure
+
+        require(timing is None and alternatives is None)
+        policies = PRESSURE
+        book_rules = ("staged",)
+        if bridge:
+            from bridge_sources import END as upper
+            from bridge_sources import START as lower
+
+            bounds = (lower, upper)
     timings = None
     if timing is not None:
         from timing import POLICIES as ENTRY_TIMES
@@ -122,7 +153,11 @@ def simulate(src, bank, out, *, depth=None, alternatives=None, timing=None):
         if timings is not None:
             (out / "evidence.csv").write_bytes((timing / "decisions.csv").read_bytes())
         else:
-            grades = evidence(src, seq, periods, tape.meta)
+            grades = (
+                pressure(src, seq, periods)
+                if impulse
+                else evidence(src, seq, periods, tape.meta)
+            )
             export(
                 out / "evidence.csv",
                 [
@@ -158,7 +193,7 @@ def simulate(src, bank, out, *, depth=None, alternatives=None, timing=None):
                     if policy == "drive":
                         subset = [p for p in seq if drive[p.key]]
                     name = f"{policy}_{bp}_{lag}"
-                    for start in [bounds[0]] if lag else starts(fresh):
+                    for start in [bounds[0]] if lag else starts(fresh, bridge):
                         eligible = [p for p in subset if p.end >= start]
                         budget = FloorBudget()
                         journal = Journal(tape, periods, bp)
@@ -180,6 +215,7 @@ def simulate(src, bank, out, *, depth=None, alternatives=None, timing=None):
                             journal=journal,
                             execution=book,
                             cooldown=cooldown,
+                            preferred=grades if policy == "prefer" else None,
                         )
                         cash = validate(
                             t, d, h, budget, journal.entries, plans, tape.meta, "floor"
@@ -238,7 +274,9 @@ def simulate(src, bank, out, *, depth=None, alternatives=None, timing=None):
                                     [x for x in t if iso(x["signal"])[:4] == y]
                                 )
                                 for y in (
-                                    ("2022", "2023")
+                                    ("2023", "2024")
+                                    if bridge
+                                    else ("2022", "2023")
                                     if fresh
                                     else ("2024", "2025", "2026")
                                 )

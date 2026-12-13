@@ -20,14 +20,14 @@ from second_entry import scan
 from verify_minute import require
 
 
-def votes(data):
+def votes(data, start=START, until=UNTIL):
     votes = {}
     for s, (b, f, held) in data.items():
         if held:
             continue
         for j in range(18, len(b)):
             stamp = int(b[j, 0])
-            if not START <= stamp < UNTIL or b[j, 5] <= 0 or b[j - 4, 5] <= 0:
+            if not start <= stamp < until or b[j, 5] <= 0 or b[j - 4, 5] <= 0:
                 continue
             h = max(b[j - 18 : j, 2])
             l = min(b[j - 18 : j, 3])
@@ -48,13 +48,20 @@ def prefilter(r, b):
     return v.shallow and v.cost
 
 
-def candidates(data, spec):
-    ctx = votes(data)
+def candidates(data, spec, period="historic"):
+    if period == "bridge":
+        from bridge_sources import START as left
+        from bridge_sources import UNTIL as right
+
+        ctx = votes(data, left, right)
+    else:
+        require(period == "historic")
+        ctx = votes(data)
     rows = []
     for s, (b, f, held) in data.items():
-        for r in scan(b, s, "crypto", spec[s], "historic"):
+        for r in scan(b, s, "crypto", spec[s], period):
             c = ctx.get(r["end"])
-            r.update(state=c.state() if c else None, cohort="historic", reserved=held)
+            r.update(state=c.state() if c else None, cohort=period, reserved=held)
             rows.append(r)
     rows.sort(key=lambda x: (x["end"], x["symbol"]))
     require(len(rows) == len(set(r["key"] for r in rows)))
@@ -62,13 +69,19 @@ def candidates(data, spec):
     return rows, chosen, ctx
 
 
-def collect(src, raw, cache, out, local=False, repairs=None):
+def collect(src, raw, cache, out, local=False, repairs=None, *, bridge=False):
     LIMITS["www.okx.com"] = 0.145
     cache.mkdir(exist_ok=True)
-    data, coverage = frames(src, raw, repairs)
+    if bridge:
+        from bridge_sources import frames as additional
+
+        data, coverage = additional(src, raw, repairs)
+    else:
+        data, coverage = frames(src, raw, repairs)
+    period = "bridge" if bridge else "historic"
     require(len(data) >= 20 and sum(not held for _, _, held in data.values()) >= 12)
     spec = json.loads((src / "specs.json").read_text())
-    rows, chosen, ctx = candidates(data, spec)
+    rows, chosen, ctx = candidates(data, spec, period)
     print("all, shallow and cost", len(rows), len(chosen), len(ctx), flush=True)
     manifest = {}
 
@@ -80,7 +93,7 @@ def collect(src, raw, cache, out, local=False, repairs=None):
         lo = t - 900
         while lo < t + 74 * 3600:
             hi = min(lo + 300 * 60, t + 74 * 3600)
-            file = chunk(cache, s, lo, hi, 60, local)
+            file = chunk(cache, s, lo, hi, 60, local, bridge=bridge)
             parts.append(verify(np.load(file), 60, lo, hi, float(spec[s]["ctVal"])))
             manifest[file.name] = digest(file)
             a = np.concatenate(parts)
@@ -113,12 +126,12 @@ def collect(src, raw, cache, out, local=False, repairs=None):
     prices = {}
     cat = []
     for s, (b, f, held) in data.items():
-        key = "historic_" + s
+        key = period + "_" + s
         cat.append(
             dict(
                 symbol=s,
-                period="historic",
-                cohort="historic",
+                period=period,
+                cohort=period,
                 market="crypto",
                 reserved=held,
             )
@@ -162,6 +175,7 @@ if __name__ == "__main__":
     collect(
         *map(Path, sys.argv[1:5]),
         local="--local" in sys.argv,
+        bridge="--bridge" in sys.argv,
         repairs=Path(sys.argv[5])
         if len(sys.argv) > 5 and sys.argv[5] != "--local"
         else None,
