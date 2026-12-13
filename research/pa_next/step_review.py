@@ -71,6 +71,7 @@ def checks(
     *,
     controls="runner",
     experiments=variants,
+    admission=None,
 ):
     r = books["accounts"]
     require(len(r) == len(COSTS) * len(list(experiments())))
@@ -87,6 +88,8 @@ def checks(
     if scope.endswith("both"):
         expected = {k for k in expected if int(flags[k]["both"])}
     for arm, mode in experiments():
+        if admission is not None:
+            expected = admission[arm]
         tag = {"variant": arm, "ledger": mode}
         table = {key: pick(rows, **tag) for key, rows in books.items()}
         require(len(table["starts"]) == len(starts) * 3)

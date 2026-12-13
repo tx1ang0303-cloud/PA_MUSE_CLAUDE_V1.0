@@ -128,12 +128,17 @@ def simulate_accounts(
     *,
     controls="runner",
     experiments=variants,
+    admission=None,
 ):
     starts, end = origin(scope, pool, origins)
     flags = idx(loadcsv(folder / "signals52.csv"), "key")
     chosen = eligible(flags, scope, pool, starts[0])
-    seq = [p for k, p in db.plans.items() if k in chosen]
-    require(len(seq) == len(chosen))
+    sequences = {}
+    for arm, _ in experiments():
+        keys = chosen if admission is None else admission[arm]
+        seq = [p for k, p in db.plans.items() if k in keys]
+        require(len(seq) == len(keys))
+        sequences[arm] = seq
     tables = {
         name: []
         for name in (
@@ -150,6 +155,7 @@ def simulate_accounts(
         for bp in COSTS:
             ref, hist = {}, {}
             for arm, mode in experiments():
+                seq = sequences[arm]
                 control = arm == controls
                 tag = {
                     "variant": arm,

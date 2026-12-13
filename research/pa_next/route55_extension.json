@@ -1,0 +1,6 @@
+{
+  "version":55,
+  "scope":"Post hoc interactions only. PA55 primary split added 19 trades including 18 continuations with negative gross results. The sole incremental reversal added 0.20913 USDT, and stricter admission reduced reserve losses. Preserve all PA55 results, signals and gates.",
+  "comparison":"Cross two existing entry choices (turn_only and strict) with PA54 fade_mid, fade_mix and fade_safe. No new thresholds or exit actions. No model selection or assertion of independent evidence. Use all fee, pool, prior and reservation controls. Compare pre-existing variants verbatim to their original runs. Measure contribution of new trades separately from changes affecting existing trades.",
+  "test":"Report the first and second target counts, cost beyond which small gains flip on a stop, concentration after two deletions, and the difference between the signed prior score and a true holdout. All candidates stay offline."
+}
