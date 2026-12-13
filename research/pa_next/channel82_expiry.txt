@@ -1,0 +1,12 @@
+PA82 | expiry sensitivity after inspecting delayed fills
+In joint full either, 27/28 shared losses that grew were timed exits in both
+books. Measure moving only the terminal clock. Preserve actual-fill decisions
+including 20h continuation and all prices, stops and position risk. If delayed,
+use first valid trigger + 24h instead of fill + 24h. If extension has actually
+been decided by then, first trigger + 72h instead. A closed clock cannot be
+extended later. Use first traded bar close ending on/after that deadline,
+respecting stops first, no stale close substituted at a missing print.
+Direct entries stay unchanged. No retroactive entries. No further tuning.
+Evaluate fresh accounts for full, recent, common execution, delay and stress
+in all three pools. Compare jointly with original and two-route fill clocks.
+Also 589 rolling 91d windows both costs. Exploratory, not a new holdout.

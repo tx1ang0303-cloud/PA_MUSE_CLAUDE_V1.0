@@ -1,0 +1,25 @@
+PA82 | second experiment after the outright exclusions reduced net profit
+New, exploratory. Retain original PA81 drive entries for unflagged ideas.
+Flagged = slow OR wick. Alternative to discarding these setups: require the
+first actual trigger before confirmation. Keep reserved slot, original deadline,
+priority and risk. First executable trigger uses the same stop, 5bp chase cap,
+gap and inactivity checks. For a deferred order cancel on a stop touch at any
+point before the decision, including its trigger interval. No second decision.
+Wait until the first touched 15m bar CLOSES. For one-minute fills observe
+only through the next quarter-hour boundary. Mirror all prices for shorts.
+Held = close strictly beyond entry. Place a limit at the old trigger after
+that close, valid only until original expiry. Require a whole tick of
+penetration for fills, assume no price improvement, no maker rebate.
+If price gaps through the stop after limit placement, book the original price
+and gap loss rather than skipping it. If limit first fills intrabar, suppress
+any favorable extreme before that fill, using only entry & close for favorable
+range and the whole adverse range for risk. If open already through by a tick
+the whole bar is observable after entry. No mark or funding from waiting.
+Failed = close on or behind entry. Only in retry and either post a fresh stop
+entry at the original trigger, next bar or later, prior deadline and chase cap.
+Control guard, held (primary), retry, either, universal (held on all drive).
+No changes to submitted quantity or initial stop. Cancel branch not selected.
+Exits unchanged after entry, hold clock from actual fill. Test drive across
+all original panels, add rolling for held. Verify times, price, reservations,
+additional loss and worsening of old ones, profitable retests vs missed wins.
+A backtest fill with a penetration condition does not simulate queue priority.

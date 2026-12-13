@@ -1,0 +1,36 @@
+PA82 | before examining the new signal classifications or P&L
+Al Brooks Trends ch14 pp209,212 and Reversals ch5 pp151-152,158,160,163
+Figs 5.1 and 5.3. Test accelerating and shrinking stairs in the existing
+third-push breakout. No claim of counting Elliott waves. No exchange calls.
+
+Control is PA81 guard with PA75 drive. Keep the daily cross-sectional leader,
+4h signal, entry and stop, 8h expiration, higher-score pending replacement,
+position sizes, 5 common slots, loss budgets, daily freeze, 4h defense,
+1R/2R/4R staged protection and time exits. No scaling, no countertrend
+orders, no changes to manual trades. All decisions at original signal.
+For long (mirror short) take exactly the 18 pre-signal 4h bars and signal.
+From the last lowest low of the prior 18, take confirmed strict 2-left
+2-right swing highs setting a new high since that low. Signal may confirm a
+prior point but cannot itself be a pivot. Use the last two A and B. Require
+two pivots as in drive. On ref leave non-drive ideas unchanged. Preserve
+unknowns on all paths including absent turnover in any aggregated 4h bar.
+At the signal project the A-B line L forward. H and C are its high and close.
+shrinking: H-B < B-A. rejection: H > L and C <= L. slow: shrinking and
+C <= L. Quantize price to 12 decimals, integer cross-products for slope.
+guard no exclusions; stair skip shrinking; wick skip rejection; slow skip
+slow; protect PRIMARY skip slow OR rejection; opposite keep flagged only as
+negative control on known drive. No future candles. No order while excluded.
+Do not infer that a geometric warning is itself a reversal. If a rejected
+bar later breaks out, the control entry may profit. Account for that loss.
+
+All usual 3 pools x both costs, time subsamples, delays and common minute,
+prior crypto calendars and ref. Independently rerun each filtered account.
+Measure removed losses, missed winners, retained sizing and extra losses,
+before/after 1R, gross, fees, funding, drawdown, giveback, concentration,
+stocks vs crypto. Fixed original fills stratified random deletion by market,
+entry month and direction, same deleted counts within cells, 20000 draws,
+seed 82 per panel. Descriptive only. 589 overlapping 91-day drive restarts.
+20k circular 3-month blocks on 22 months seed 82. Require in all 12 full
+and recent drive panels positive, no lower net, no higher DD or giveback, no
+new/deeper loss, no loss after 2R or budget violation. Preserve rollback.
+Repeated histories cannot provide untouched prospective validation.
