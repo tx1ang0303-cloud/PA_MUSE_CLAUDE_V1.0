@@ -59,7 +59,15 @@ def resize(queue, x, spec, capital, cap):
     attempted = False
     for old in weaker(s, x):
         limit = min(cap, swap_limit(x.plan, old)) if queue.shock else cap
-        a = amounts(x.plan, spec, capital, old, notional=limit)
+        basis = old
+        if queue.projected_cap:
+            from analog import reduced_limit
+
+            ceiling = reduced_limit(queue.forecasts, x.plan, old)
+            if ceiling <= 0:
+                continue
+            basis = replace(old, risk=ceiling)
+        a = amounts(x.plan, spec, capital, basis, notional=limit)
         if a is None:
             attempted = True
             continue
@@ -88,7 +96,13 @@ def choose(
     shock=False,
     upgrade=None,
     single_attempt=False,
+    forecasts=None,
+    projected_cap=False,
 ):
+    if type(projected_cap) is not bool or (projected_cap and forecasts is None):
+        raise ValueError("missing projected cost estimates")
+    if forecasts is not None and (not shock or not isinstance(forecasts, dict)):
+        raise ValueError("historical comparison requires strict replacement checks")
     if type(single_attempt) is not bool or (single_attempt and not shock):
         raise ValueError("single attempt requires the guarded, delayed paper queue")
     if upgrade is not None and not shock:
@@ -136,7 +150,13 @@ def choose(
             directions=rules,
         ),
         **(
-            {"dual": True, "shock": shock, "upgrade": upgrade}
+            dict(
+                dual=True,
+                shock=shock,
+                upgrade=upgrade,
+                forecasts=forecasts,
+                projected_cap=projected_cap,
+            )
             if dual
             else {}
             if edges is None

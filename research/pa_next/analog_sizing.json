@@ -1,0 +1,6 @@
+{
+  "parent_protocol": "3808f6b11d0337578251e9a7eb7ad8be4243c37c6bb5caeef88d596bb2d7591b",
+  "status": "Exploratory sizing follow-up after observing no forecast swaps in initial replay. Keep all prior rules. No lowering of thresholds.",
+  "test": "For each potential old order separately, cap new request risk at the lower of old risk and both projected-loss cash limits. Round down to executable lot pairs, reapply all original checks. Compare sizedLift and sizedAdaptive using identical arrivals, no signal retuning.",
+  "diagnostic": "Look at all simultaneous pairs passing continuous bounds. Price each in isolation as an already-eligible old slot vs proposed replacement, starting with 500 USDT empty risk and original fixed per-order caps. Check lot rounding, expected loss, simulated cancel and outcome after one minute. Not portfolio P&L; no fill claims without actual account reservations."
+}

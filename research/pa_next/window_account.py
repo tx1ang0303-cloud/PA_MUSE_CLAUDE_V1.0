@@ -52,7 +52,10 @@ def run(
     cooldown=None,
     arrivals_test=None,
     preferred=None,
+    rank_key=None,
 ):
+    if rank_key is not None and (preferred is not None or arrivals_test is not None):
+        raise ValueError("choose only one admission order")
     if preferred is not None and arrivals_test is not None:
         raise ValueError("batch ranks cannot reorder asynchronous arrivals")
     if type(shock) is not bool or (budget is not None and not shock):
@@ -120,6 +123,9 @@ def run(
         if observe is not None:
             observe(now, tuple(block), tuple(held), capital, dict(limits))
         if arrivals_test is None:
+            if rank_key is not None:
+                block = sorted(block, key=rank_key)
+            ranked = preferred is not None or rank_key is not None
             if preferred is not None:
                 from impulse import priority
 
@@ -130,10 +136,10 @@ def run(
                 held,
                 capital,
                 meta,
-                "batch" if preferred is None else "fifo",
+                "fifo" if ranked else "batch",
                 limits,
                 side_limits=guards,
-                input_order=preferred is not None,
+                input_order=ranked,
             )
             require(not swaps)
         else:

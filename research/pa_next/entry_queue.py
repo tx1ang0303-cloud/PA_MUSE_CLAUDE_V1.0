@@ -26,7 +26,17 @@ from window_costs import concentration
 
 class Arrivals:
     def __init__(
-        self, seed, plans, delay, grades=None, *, gate="defend", locks=None, final=False
+        self,
+        seed,
+        plans,
+        delay,
+        grades=None,
+        *,
+        gate="defend",
+        locks=None,
+        final=False,
+        forecasts=None,
+        projected_cap=False,
     ):
         self.final = final
         self.locks = locks
@@ -34,6 +44,8 @@ class Arrivals:
         self.grades = grades
         self.gate = gate
         self.events = []
+        self.forecasts = forecasts
+        self.projected_cap = projected_cap
 
     def __call__(self, now, block, held, cash, meta, limits, guards, pending):
         order = arrivals(block, self.seed)
@@ -84,6 +96,12 @@ class Arrivals:
             shock=swap,
             upgrade=upgrade,
             single_attempt=final,
+            projected_cap=self.projected_cap,
+            forecasts=(
+                {p: self.forecasts[p] for p in block if p in self.forecasts}
+                if self.forecasts is not None
+                else None
+            ),
         )
         if final:
             unchanged(chosen, sizes, before, original, self.delay.log)
