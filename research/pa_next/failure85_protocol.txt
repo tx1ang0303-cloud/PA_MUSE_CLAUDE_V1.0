@@ -1,0 +1,51 @@
+PA85 | frozen before computing outcomes, after PA84.
+Source: Trading Price Action Reversals Figs 9.18 and 19.8. Engineered
+tests on original drive 4h breakout candidates only. Keep PA84 guard
+and clock controls, five slots including pending, replace higher only,
+0.25% single, 1.25% aggregate and 90% notional reservation, daily pause,
+ordinary loss reduction and staged 1R/2R/4R with 20h evaluation, 24/72h.
+No live connections, no changes to manual positions. No added leverage.
+
+Long parent, mirror short. Watch independently of account admission.
+First eligible traded 15m touch of parent trigger before 8h expiry. No
+chase beyond 5bp, invalidate if original stop traded beforehand or on
+touch. Exclude that 15m bar. Check next 32 traded-time grid intervals
+(8 hours wall clock). Missing or inactive bars end the pattern. Ignore a
+failure after touching a full favorable 1R or the original stop. Start
+with a close strictly inside prior 18-bar breakout level. A later high
+at or through the old level followed by a close inside is a rejected
+retest. Recovery to or beyond the level resets an unfinished episode.
+A subsequent bearish close below all earlier lows since the loss of
+level (including rejection) confirms the break. Record the first event
+of each kind per parent; no later event can erase an earlier decision.
+
+Defense on clock book, positions already open before the episode only.
+No new decision after pre-existing cut, trim, 1R, extension or scheduled
+exit. Loss at decision required. Compare exit on first loss of level
+(inside), half or full on rejection (half/exit), full on confirmation
+(confirm PRIMARY), or wait for recovery after rejection (wait): next
+active execution bar closing on 15m grid back to level, below rejection
+low, or at least 1h past rejection, whichever first. This last delayed
+exit can occur even after recovery to small profit; original defenses
+always remain active. All orders execute on next traded open after
+decision. Gap through stop first. New exits with 5bp slip under stress.
+No widening, averaging down, retroactive action or simultaneous reversal.
+
+Independent, empty reversal portfolios on the same watch: fade after
+loss, reject after retest, break after confirmation. One tick beyond
+event low short, stop above highest high from parent touch through event
+by one tick, widened out to at least 1.2%. Mirror long. One-hour validity,
+no chase or retro fills. Rank using same parent score. One per new
+decision day/symbol, earliest wins. The parent is a hypothetical setup;
+these books never assume a real position was closed to reverse it.
+Assess realized outcomes and matched original trades, deterioration
+and avoided losses, fees/funding and positive excursion surrendered.
+
+All three pools, full, recent, early/later, earlier crypto slices, delay,
+common 15m and one-minute execution, base and stress. Rolling daily cold
+91-day starts (589 per pool, arm and cost), 20,000 circular 3-month
+resamples of 22 complete months. For each proposal versus each control
+require positive and no lower net, no greater DD or summed giveback, no
+new or worsened loss by symbol/decision day/side, no 2R loss or budget
+breach in all 12 main pool x cost x horizon cells. Score separate
+reversals also standalone. Reused historical data. No deployment.

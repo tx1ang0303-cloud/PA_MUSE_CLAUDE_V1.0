@@ -1,0 +1,16 @@
+PA85 extra timing checks. EXPLORATORY after reviewing the main results.
+In the full joint sample common fills of half after failed retests inside
+two hours improved in aggregate; later reductions hurt. Check clock,
+unchanged half plus four timing variants. Decide on first rejection
+only; the existing order and protective stop survive an ignored alert.
+Elapsed = half only at most two hours from actual fill (inclusive).
+Block = half only before the first aligned four-hour close after fill
+(strictly before, using the bar-open timestamp recorded for the fill).
+Both = require both conditions. Late = complementary time (>2 hours)
+for contrast. Do not use the future trading result as an input. Audit
+fixed trigger, price, size, entry and quantity counterfactuals on all
+clock trades. Count worsened losses and surrendered winners, portfolio
+effects separately. Repeat all roll periods, earlier slices and minute
+execution. Same gates as main, against both clock and guard. Compare
+actual risk and profit capture, retain negative and small-sample outcomes.
+No optimization on this supplementary result.
