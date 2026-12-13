@@ -1,0 +1,19 @@
+{
+  "id": 50,
+  "scope": "PA49 frozen study, system paper only. The PA49 fourteen-trade comparison including old outcomes is known. No untouched forward time. Evaluate on both PA48 positive_free and unfiltered entries for combined, result and outside. No symbol exclusions or post-result selection.",
+  "book": "Brooks D figures 4.2, 5.6, 16.1 and 16.3. Use the last completed common NY session and the exact intraday 15 minute prefix only.",
+  "structure": "Use signed trade coordinates. Strong prior session: body at least half its range and close in favorable outer quarter. Follow-through: two successive directional bodies each >= half, close in outer quarter and second close improves, in last six bars. Count intraday pushes as records separated by an adverse close which does not extend the record. Start count at one. No future pivot. Blockade: prior high or low strictly between trigger and TP1.",
+  "hold": "Primary rule context. Need room past prior extremes and fewer than 3 pushes in trade direction. Continuation must close above day open in trade coordinates with strong previous trend or follow-through. Rejection must show at least two pushes in the failed direction and close back through yesterday's touched extreme or print directional follow-through. Else use slice_sync. Signed rules mirror shorts.",
+  "arms": {
+    "union": "PA48 regular staged exits and unchanged admission",
+    "sync": "PA49 slice_sync same entry book",
+    "context": "same entry book, PA48 ordinary exit for hold, PA49 sync otherwise (primary)",
+    "clean": "context, avoid blockage or third push in trade direction, no invalid prior session",
+    "hold_only": "admit only structural hold and keep ordinary staged exits",
+    "forecast": "same entries, choose original exit when predicted net positive and better than sync, else sync",
+    "selective": "forecast plus require best prediction positive",
+    "positive_sync": "use selective entry with sync only to isolate entry effect"
+  },
+  "score": "PA48 11 raw inputs plus signed prior body, location, relative opening gap, favorable and opposing pushes capped at 3, break of yesterday high/low, reclaim, obstruction and follow-through. Locked 2-output ridge, penalty n/4 after scaling SD floor .1. Forecast each realized net in R at 19 bp each way with extra 5bp at protective half and stop, clipped +/-2R only for fitting. Original primary panel only, n>=15, prior valid, both exits settled strictly before monthly cutoff (freeze 2026-09-13 Beijing), >=100. Otherwise no forecast.",
+  "evaluation": "3 panels x 2 entry universes x 3 account windows x 3 fee levels, shared cap 5. Control reservation and no increase in quantity. PA48 strict gates vs original exits plus extra stress and green flips vs sync. Compare matched quantities, original vs protected vs chosen vs admitted vs allocated. Dates, risk and funding unchanged. Check also whether routing beats randomly assigning the same number in the same panel, market, family and calendar quarter on the same ranked sample, as a descriptive diagnostic only, seed 5010, 1999 draws."
+}

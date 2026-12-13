@@ -1,0 +1,8 @@
+{
+  "revision": 50,
+  "reason": "On PA48-positive entries, 4/26 recent combined plans were reserved under the oldest continuous account versus 21/26 after a fresh start. Both PA48 and PA49 shadow ledgers constrained the trial. In the upstream standard simulator cash at the first new signal was ~501.71657 after a high of ~503.32986. This extension is an attribution experiment, never a rollout.",
+  "question": "Can a single account with the identical internal floors, fee, gap, loss, exposure, daily and sizing limits stand on its own? Compare against same-variant two/three-ledger controls. No enhanced risk is approved. Reject any additional trade or larger lot for promotion, and record every deeper loss.",
+  "arms": ["union", "sync", "context", "clean"],
+  "sample": "All three panels. PA48 double-positive entries. Primary, reserve and last 91 days. All 7/14/19 bp. All origins. Also split late returns for the 14 bp primary account by every pre-window start. No reselection or rescaling of realized fills.",
+  "gates": "Keep all PA48/49 strict tests and assess additional reservations, quantities, deeper losses, turnover, original matched net, first-loss, adverse execution cost and drawdown vs corresponding capped control for every origin. Single account is paper-only. No forced opening if the remaining budget cannot support a legal split."
+}
