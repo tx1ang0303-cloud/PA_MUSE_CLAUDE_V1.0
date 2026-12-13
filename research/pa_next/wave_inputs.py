@@ -56,16 +56,21 @@ def ranks(archive):
             }
 
 
-def eligible(rows):
+def eligible(rows, *, cutoff=20, after=0):
+    require(
+        type(cutoff) is int
+        and type(after) is int
+        and (after, cutoff) in ((0, 20), (0, 40), (40, 60))
+    )
     result = defaultdict(list)
     for r in rows:
-        if int(r["rank"]) <= 20:
+        if after < int(r["rank"]) <= cutoff:
             result[r["symbol"]].append((int(r["start"]), int(r["end"])))
     return result
 
 
-def observations(folder):
-    todo = eligible(loadcsv(folder / "ranking.csv"))
+def observations(folder, *, cutoff=20, after=0):
+    todo = eligible(loadcsv(folder / "ranking.csv"), cutoff=cutoff, after=after)
     meta = json.loads((folder / "specs.json").read_text())
     rows = []
     with np.load(folder / "frames.npz") as f:
@@ -87,7 +92,7 @@ def observations(folder):
     return sorted(rows, key=lambda x: (x["end"], x["symbol"]))
 
 
-def make(base, pa39, folder):
+def make(base, pa39, folder, *, cutoff=20, after=0):
     folder.mkdir()
     excluded = set()
     for cohort in ("inputs", "extra"):
@@ -103,7 +108,9 @@ def make(base, pa39, folder):
     with np.load(folder / "ranking_inputs.npz") as f:
         table = list(ranks(f))
     export(folder / "ranking.csv", table)
-    keep = eligible(table)
+    keep = eligible(table, cutoff=cutoff, after=after)
+    if after:
+        (folder / "band.json").write_text(json.dumps([after, cutoff]))
     print(len(keep), sum(len(v) for v in keep.values()), flush=True)
     (folder / "specs.json").write_text(
         json.dumps({s: spec[s] for s in keep}, sort_keys=True)
@@ -116,7 +123,7 @@ def make(base, pa39, folder):
         require(np.all(np.diff(a[:, 0]) > 0))
         frames["late_" + s] = a
     np.savez_compressed(folder / "frames.npz", **frames)
-    signals = observations(folder)
+    signals = observations(folder, cutoff=cutoff, after=after)
     export(folder / "signals.csv", signals)
     print(
         "signals",
@@ -175,7 +182,11 @@ def settlements(base, folder, raw):
 if __name__ == "__main__":
     step, *args = sys.argv[1:]
     items = list(map(Path, args))
-    if step == "read":
+    if step == "reserve":
+        make(*items, cutoff=60, after=40)
+    elif step == "extend":
+        make(*items, cutoff=40)
+    elif step == "read":
         compact(
             *items,
             symbols=sorted({r["symbol"] for r in loadcsv(items[0] / "signals.csv")}),
