@@ -1,0 +1,65 @@
+{
+  "parent": "8809c9d7294069dac01bbb35686ba744a270a539",
+  "purpose": "Offline opening study, fresh signal family. Brooks Ranges 12.2, 12.5, Trends 23.11, Reversals 3.8. Trading assumptions below are engineering choices. No account keys or live orders.",
+  "crypto": [
+    "AAVE",
+    "ALGO",
+    "ATOM",
+    "AVAX",
+    "BCH",
+    "BTC",
+    "CRV",
+    "DOT",
+    "ETC",
+    "ETH",
+    "FIL",
+    "GRT",
+    "ICP",
+    "IMX",
+    "LINK",
+    "LTC",
+    "NEAR",
+    "SAND",
+    "SOL",
+    "UNI",
+    "XLM",
+    "XRP",
+    "XTZ"
+  ],
+  "stock": [
+    "AAPL",
+    "MSFT",
+    "NVDA",
+    "META",
+    "AMZN",
+    "TSLA",
+    "QQQ",
+    "SPY",
+    "COIN",
+    "MSTR",
+    "AMD",
+    "MU"
+  ],
+  "samples": {
+    "new": [
+      "2022-01-08",
+      "2022-04-01"
+    ],
+    "past": [
+      "2022-04-08",
+      "2023-07-01"
+    ],
+    "middle": [
+      "2023-07-01",
+      "2024-07-01"
+    ],
+    "late": [
+      "2024-07-08",
+      "2026-12-01"
+    ]
+  },
+  "scope": "New = previously unused Q1 crypto slice, retrospective with today's survivors and tick sizes, not a prospective test. First 3 periods crypto 4h. Late includes 30m equity-linked perpetuals in US sessions after listing. No selecting names by results. No trade until 24 closed bars, no missing sequence or jumps >30%. Stop admissions 74h before end for crypto, >=1h to session deadline for stock. Measured on prior completed candles only.",
+  "rule": "Long, mirror short. Current candle is first retest of a strict 2-left, 2-right pivot low A 3-12 bars ago. Must touch or pierce A, close back above A, close up and in upper half. B is the intervening highest high, known by signal, same session as signal for stocks. Trigger one tick beyond signal high, stop one tick beyond failed low, partial B, runner B plus B-A. Preserve >=0.84% stop distance approx, original net quality gate. Flag if B exceeds prior 10-bar high before A and A exceeds that ten-bar low. Opposite if both lower. Other = mixed. No subsequent rewrite of A or B.",
+  "orders": "15m order, 15 prior minute capacity >=90. Before first trigger any earlier traded stop invalidates. If same minute, unfavorable first. No chase past 5bp collar. Alternate entry requires first touched minute close past trigger and later retrigger before original expiry, PA33 confirm checks. Preserve staged half loss cut, TP1 half, trailing on remainder. Compare original stages, PA33 buffered net trail and a selective policy preserving ordinary stages on flags while protecting other signals earlier. No manual trades or automatic TP for manual positions.",
+  "account": "Single combined book includes positions and pending. Max 5 and at most 2 per market-direction, existing groups. Independent $500 starts, 2% shock caps 0.25% single/1.25% account, same daily and equity floor. 7/14/19bp plus funding, original 72h or session. All staged retests as control, flag staged primary, lower, mixed, all/flag confirmed, all/flag buffered guard and selective. Keep original PA33 stability and loss gates, require all windows and report corrected zero-trade outcomes. No account promotion or real-life claims without verified queue, L2 and forward evidence. Deferred swaps remain observation only."
+}
