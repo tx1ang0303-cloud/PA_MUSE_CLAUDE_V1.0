@@ -1,0 +1,10 @@
+{
+  "phase": "Exploratory after observing the main entry experiment. Never select by future marks.",
+  "reference": "Repeat prior, bounded and both. No additions or size increases versus each unmodified reference, same admission decisions. Independently replay ledgers after exits, including less available risk after a tighter stop. Do not train on revised exits.",
+  "rule": "Before any sale, compute stressed close liquidation on full quantity at every traded minute end. Protect half its positive net value if one legal tick behind close. Account for entry 19bp and exit 24bp, non-negative realized funding cost and prospective reserve. Never loosen any stop. Keep prior complete two-stage guard, 15-minute entry expiry, defensive trim, original stages and post-TP1 behavior; no manual positions. No same-minute retrospective fills.",
+  "policies": [
+    "equity_mid: require old halfway milestone before protecting half",
+    "equity_pre: no halfway requirement"
+  ],
+  "scope": "All original, extended and early panels with all six costs and new monthly NY accounts as in the main study. Check losses and giveback per fill and in aggregate even if profits improve. Reconstruct account cash independently, check changed triggers against actual minute data. Research only."
+}

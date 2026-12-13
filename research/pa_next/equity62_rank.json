@@ -1,0 +1,6 @@
+{
+  "phase": "Second review sensitivity after the model and stop tests. No adjustment to any cutoff or policy.",
+  "finding": "PA48 fit and combined NY evidence use different ranks. Of 611 legacy candidate training observations, 260 differ in rank including 50 outside the combined top 12. This concerns the historical calibration distribution, not use of future prices. Count only strict settled subsets in actual models.",
+  "test": "Recreate the two-stage outcomes and legacy labels for the whole combined NY universe. Use combined rank for both estimation and admission in aligned and aligned_more, the latter prepending early crypto. Preserve prior groups for parity. Repeat the identical rolling, risk, sizing, no-expansion, and exit tests.",
+  "availability": "No alternative panels, future settlements, simultaneous cross-sectional future ranks, or outcomes from the reserved cohort enter fitting. No selection of a rule by best profit."
+}

@@ -1,0 +1,11 @@
+{
+  "scope": "Offline PA62. Historical development panels, never a fresh or prospective test.",
+  "parent": "4bf849ead9f9957bcc459f56c5855dc619e211b7",
+  "motivation": "The PA59 realized payoff in initial price-risk units is evaluated on a different denominator from the PA60 capital stress budget. A change of training history removed 9 of 10 primary fills.",
+  "admission": "PA55 turn_only raw geometry unchanged. >=15 sessions, >=100 settled NY primary trajectories at each monthly cutoff. Freeze 2026-09-13 inclusive. Mean ridge forecast above zero and predicted failure to reach net-positive minute close below training average. Never train on secondary panels.",
+  "design": "Compare PA59 prior and PA60 bounded with a single model of two-stage returns. Factorial standard (expanding), stress (expanding), annual (365 days), both (365 days, stressed). Primary candidate both. Diagnostic veto tests if both can remove prior orders only, PA59 order caps unchanged. Prohibit rescue/fallback when there are fewer than 100 observations.",
+  "normalization": "Clip historical PA59 net_r to [-2,2] before multiplying by initial plan unit / per-unit PA60 loss at 2% gap, 5bp adverse entry and 19bp each side. Keep the same PA59 features, dead definition, ridge penalty, pattern and settlement gating across the four arms. Annual includes signal stamps >= cutoff-365*86400 and settlements strictly before cutoff.",
+  "panels": "Early crypto. NY original and extended with early history, fresh, extra, shared. Starting 500, original five combined slots, PA58 two leg, unchanged minimum lots and profit floors. Primary, separate reserve, 91-day restarts, rolling starts monthly NY. Fees per leg 7,14,19 bp with extra on adverse stops 0/5 bp, no leverage increases.",
+  "tests": "Against PA59 prior: count new or worse individual losses even if aggregate PnL improves. Report giveback, flips, stages, drawdown, idle months, monthly and three-month restarts. Test prediction stability after the one-year washout. Inspect threshold failures and compare before and after portfolio admission.",
+  "promotion": "Research only. No promotion if any verified added loss, giveback, failure of positive returns or insufficient evidence of repeatability. No post-hoc parameter selection."
+}
