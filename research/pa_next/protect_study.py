@@ -123,7 +123,7 @@ def cap_request(plan, limit, request):
     return min(limit, nextafter(amount, inf))
 
 
-def group(tape, db, v, fee, bounds, starts, trial, reference):
+def group(tape, db, v, fee, bounds, starts, trial, reference, *, run_account=account):
     base = None
     restarts = []
     for i, start in enumerate(starts):
@@ -136,7 +136,7 @@ def group(tape, db, v, fee, bounds, starts, trial, reference):
                 for p in v.seq
                 if p.end >= start
             }
-        fills, orders, _, counts, money, cash = account(current, tape, v, fee, start)
+        fills, orders, _, counts, money, cash = run_account(current, tape, v, fee, start)
         if trial == "base":
             requests = {r["key"]: (r["signal"], r["margin"], r["qty"]) for r in orders}
             require(len(requests) == len(orders))
