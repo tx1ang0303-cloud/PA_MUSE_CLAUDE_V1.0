@@ -108,6 +108,18 @@ def walk(
         if not take_bounce or owner != "system":
             raise ValueError("wave overlay requires a bounded system pause")
         net_guard = "bar" if wave_mode == "adaptive" else None
+    # Only the offline PA47 staged experiment can start a resting order
+    # after its original signal. The original expiry does not move.
+    resting = entry_test == "resting"
+    if resting and (
+        wait_minutes != 15
+        or not take_bounce
+        or not isinstance(p, SplitPlan)
+        or not p.gate
+        or p.expiry != p.end + 900
+        or trial not in (None, "runner", "mid_immediate")
+    ):
+        raise ValueError("invalid staged resting order")
     pause = None
     if wait_minutes is not None:
         from rebound import Rebound
@@ -117,14 +129,14 @@ def walk(
             or stage_rule != "reserve"
             or overlay != "staged"
             or premise is None
-            or not_before != p.end
+            or (not resting and not_before != p.end)
             or (net_guard is not None and not (net_guard == "bar" and take_bounce))
-            or entry_test is not None
+            or (entry_test is not None and not resting)
         ):
             raise ValueError("invalid rebound scope")
         pause = Rebound(wait_minutes, p.side, premise, tick, take_bounce=take_bounce)
     if entry_test is not None and (
-        entry_test not in ("exact", "pullback")
+        entry_test not in ("exact", "pullback", "resting")
         or order != "capped"
         or retest
         or not_before is None
@@ -132,7 +144,8 @@ def walk(
         or overlay != "staged"
     ):
         raise ValueError("invalid staged entry experiment")
-    passive = order == "limit" or retest or entry_test == "pullback"
+    retesting = retest or entry_test == "pullback" or resting
+    passive = order == "limit" or retesting
     if not_before is not None and (
         type(not_before) is not int
         or not p.end <= not_before < p.expiry
@@ -293,11 +306,11 @@ def walk(
                     return None
                 confirmed = True
                 continue
-            if (retest or entry_test == "pullback") and d * (op - half) >= 0:
+            if retesting and d * (op - half) >= 0:
                 return None
             if passive:
                 if d * (p.entry - adverse) < tick * (1 - 1e-8):
-                    if (retest or entry_test == "pullback") and d * (fav - half) >= 0:
+                    if retesting and d * (fav - half) >= 0:
                         return None
                     continue
                 # No passive improvement. If the order was not filled at the open,
