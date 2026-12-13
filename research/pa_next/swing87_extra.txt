@@ -1,0 +1,13 @@
+PA87 timing addendum. EXPLORATORY, after seeing the main sample.
+Recent evidence: after-2R pivot raises on SOXS and TRUMP cut winners.
+The wick variant helped three small existing net break-even outcomes, but
+lost to clock over the full joint book. Isolate the timing: same wick test
+with moves only after 1R and BEFORE 2R. Keep all earlier protective orders
+on the runner and the standard half-net-peak trailing rule. No loosening.
+mid: ordinary admissions. strict: allow only decisions accepted at that
+point by clock, same as gated. No veto in either arm. No other thresholds
+or adjustments. Record separate, not independent of prior samples.
+Recheck main, delayed, minute, earlier samples and every rolling window
+for both. Also test all PA87 rules on ten paired earlier PA86 joint
+intervals (486 days combined), retaining all outcomes. The original data
+and joint calendar were previously observed. No permission to deploy.

@@ -1,0 +1,52 @@
+PA87. Retrospective offline test. Freeze before the first PA87 account.
+No changes to live code, leverage, manual positions or exchange orders.
+PA86 clock = unfiltered comparison, guard secondary, veto skip same-side
+peer failure. Preserve budgets, strict high-score pending replacement, near
+break-even floor, existing half defense, half at 2R, 4R cap and extension.
+Reproduce both disputed substitutions. Their dates are known examples.
+
+A. Record a shadow clock decision at each plan's submission immediately
+before processing the next plan. The shadow never sees the later result.
+Screen only new orders. Subject to each account's own independent risk
+and priority tests. No post-hoc cancel based on eventual reference fills.
+busy: apply veto and skip if the shadow was already holding same symbol.
+queue: apply veto and skip if shadow refused due to exhausted slots or
+priority, excluding held names. permit: apply veto and require positive
+permission at that exact time. A later cancellation in the shadow does
+not change an already issued permission. A permission need not be a fill.
+For isolation include unrestricted clock and veto, no rule on actual
+trade profits, no exceptions for particular names or timestamps.
+
+B. Brooks Ranges Ch.29 Fig.29.2. Trail one tick outside the preceding
+pullback when the market breaks out to a fresh extreme after entry.
+Long below lows; short mirror. Use traded highs and lows of whole aligned
+bars starting strictly after the entry execution bar opens. Require
+continuous execution rows and a traded final row for each bar. Reset
+pattern history across invalid bars. Maintain the greatest high so far;
+a tie is not a fresh high. Pullback requires at least one lower low in
+intervening complete bars. Use the lowest intervening low, excluding
+both record bars. Close must exceed the previous record high. In the
+wick control only, a fresh high suffices. Reset on every fresh high even
+if the close fails. Never use a future pivot. Never loosen or replace
+the protective logic. Move only on a valid close with room >=1 tick and
+positive net stop value after modeled adverse slip, paid funding and both
+fees. New floor active only from the following execution bar. Respect
+original stops, exits, gap/slippage, actual remaining units and quantities.
+Only after 1R, excluding a prior defensive reduction. No tuning.
+
+first: 15m raise after 1R before 2R only. tail: after 2R only.
+swing PRIMARY: both stages, 15m. hour: both stages, 1h. wick: both
+stages 15m wick control. gated: swing restricted to clock permission at
+order submission. Stage promotions must not loosen protection. Isolate
+signal effects with original entry and size for every clock fill. Measure
+giveback and missed rebound on fixed fills, account reshuffling separately.
+
+All prior three pools, full, recent, early, later, common 15m and 1m,
+earlier slices, base, stress and delay where PA86 tested. Independent
+rolling 91-day restarts, 589 overlapping windows per pool/cost/arm.
+Retain acceptance against guard and clock for all 12 base/stress x
+full/recent x pool combinations. Require positive and no lower net, positive
+net excluding the best entry day, no larger maximum drawdown or total
+giveback, no fresh, worsened or converted loss, no net loss after 2R,
+no reserved risk overrun. Track any loss after 1R and all residual giveback
+separately. No claims about live returns, unseen periods or zero giveback.
