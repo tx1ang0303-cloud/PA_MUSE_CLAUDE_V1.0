@@ -16,9 +16,14 @@ from timing_inputs import choose
 from verify_minute import require
 
 
-def gather(src, bank, folders, cache, out, *, offline=False):
+def gather(src, bank, folders, cache, out, *, offline=False, follow=False):
     LIMITS["www.okx.com"] = 0.165
-    _, _, extra = choose(src, bank)
+    if follow:
+        from follow_inputs import choose as deferred
+
+        _, _, extra = deferred(src, bank)
+    else:
+        _, _, extra = choose(src, bank)
     spec = json.loads((src / "specs.json").read_text())
     cache.mkdir(exist_ok=True)
     paths = {}
@@ -32,19 +37,28 @@ def gather(src, bank, folders, cache, out, *, offline=False):
 
         def length(a):
             last = p.expiry
-            for q in qs:
+            for trial in qs:
+                q, arm = trial if follow else (trial, None)
                 event = replay(
-                    q, r, spec, set(), a, rates(f, t), rule="reserve", overlay="staged"
+                    q,
+                    r,
+                    spec,
+                    set(),
+                    a,
+                    rates(f, t),
+                    rule="reserve",
+                    overlay="staged",
+                    not_before=arm,
                 )
                 if event:
                     last = max(last, event["exit_end"])
             return int((last - t + 900) // 60)
 
-        if y == "historic":
+        if y in ("historic", "bridge"):
             blocks = []
             while lo < deadline:
                 hi = min(lo + 18000, deadline)
-                path = chunk(cache, s, lo, hi, 60, offline)
+                path = chunk(cache, s, lo, hi, 60, offline, bridge=y == "bridge")
                 blocks.append(
                     verify(np.load(path), 60, lo, hi, float(spec[s]["ctVal"]))
                 )
@@ -95,4 +109,12 @@ if __name__ == "__main__":
 
     src, bank, manifest, cache, out = map(Path, sys.argv[1:6])
     folders = {(y, s): Path(d) for y, s, d in json.loads(manifest.read_text())}
-    gather(src, bank, folders, cache, out, offline="--local" in sys.argv)
+    gather(
+        src,
+        bank,
+        folders,
+        cache,
+        out,
+        offline="--local" in sys.argv,
+        follow="--follow" in sys.argv,
+    )

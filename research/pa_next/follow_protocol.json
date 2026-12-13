@@ -1,0 +1,16 @@
+{
+  "parent": "d4f55b39083e1160cbf83b18d6ac698b505a64ad",
+  "authority": "Strictly offline research. Never connect to an account or place orders. Manual positions unchanged. No execution before prospective book and account reconciliation.",
+  "framework": "Brooks Ranges 3.2, 5.2, 5.7, Reversals 9.6. Same higher-timeframe PA wave anchors, H1/L1 or H2/L2. Fixed 1541 PA32 focus plans. Three disjoint retrospective windows; each starts at 500 USDT empty. Stock-linked and crypto swaps share five slots including reservations. Keep staged exits, trigger, 5bp adverse collar, stress budget, goals, original 15m expiry and 72h / session deadline unchanged.",
+  "rules": "Mirror for shorts. For delayed arms: detect first traded high >= trigger. Ignore zero-volume bars as evidence. Any traded stop touch before activation, or reaching TP1 before activation, invalidates. After activation use original stop entry at first liquid crossing; first open past collar cancels, no retries. If an intervening closed minute reaches structural stop before the trigger, invalidate. Same-minute trigger and stop treated as a fill and stop unless rejected by opening gap. At activation require original 15-minute capacity test >=90 again. Only use bars closed by activation. Full reservation charged from decision; unused slot is not recycled within signal batch.",
+  "policies": {
+    "focus": "PA32 reference, immediate unmodified capped entry.",
+    "delay": "Time control. Arm after first touch minute closes, no price proof.",
+    "confirm": "Primary. Arm after first touch bar closes strictly beyond original trigger.",
+    "follow": "Immediate close beyond original trigger, then next minute must trade, close further and in favorable half. Arm once it closes.",
+    "recover": "First touch closes at or back through trigger. Wait for first later traded close strictly beyond trigger and in favorable half.",
+    "either": "First traded close beyond trigger in favorable half from first touch onward, regardless of initial failure."
+  },
+  "queue": "30 deterministic sequences. Test focus, confirm and either. Protect from replacement at original first raw touch or closed structural invalidation in delayed policies. Require higher grade and both after-cost targets, no increased risk, notional or 1%/2% shock. 60s wait. Freeze ambiguous and retain risk. No resubmission. No private API.",
+  "acceptance": "Each sample net positive at 7/14/19bp; higher at 14bp, all monthly starts profitable, per-market net excluding best positive, 4-week block absolute and paired 95% lower positive. No increase in worst single loss, cumulative losses, drawdown, realized giveback or losing streak. No floor breach, negative final after TP1, green-to-loss, or cash giveback. Test 50/250/1000ms displayed stock book. Replacement must improve at least one order, no worse order in net, losses, DD or giveback for every period. Descriptive only; no parameter fitting on outcomes."
+}

@@ -81,15 +81,24 @@ def attribution(before, after):
 
 
 def simulate(
-    src, bank, out, *, depth=None, alternatives=None, timing=None, impulse=False
+    src,
+    bank,
+    out,
+    *,
+    depth=None,
+    alternatives=None,
+    timing=None,
+    impulse=False,
+    follow=False,
 ):
+    require(not follow or (timing is not None and not impulse and alternatives is None))
     fresh = depth is None
     periods, pending, events, pools = load(src, bank)
     seq, caps, guards = pools["focus"]
     bridge = bool(seq and periods[seq[0].key] == "bridge")
     require(
         seq
-        and (not bridge or (impulse and fresh))
+        and (not bridge or ((impulse or follow) and fresh))
         and all(
             (periods[p.key] in ("bridge", "historic")) == fresh
             and (periods[p.key] == "bridge") == bridge
@@ -115,11 +124,20 @@ def simulate(
             bounds = (lower, upper)
     timings = None
     if timing is not None:
-        from timing import POLICIES as ENTRY_TIMES
+        if follow:
+            from follow import POLICIES as ENTRY_TIMES
+
+            if bridge:
+                from bridge_sources import END as upper
+                from bridge_sources import START as lower
+
+                bounds = (lower, upper)
+        else:
+            from timing import POLICIES as ENTRY_TIMES
         from timing_bank import prepared
 
         require(alternatives is None)
-        timings, paths, states = prepared(src, bank, timing)
+        timings, paths, states = prepared(src, bank, timing, follow=follow)
         require(
             paths["focus"] == {k: v for k, v in events["staged"].items() if k in plans}
         )

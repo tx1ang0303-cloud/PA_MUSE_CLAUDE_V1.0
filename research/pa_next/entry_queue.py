@@ -25,7 +25,8 @@ from window_costs import concentration
 
 
 class Arrivals:
-    def __init__(self, seed, plans, delay, grades=None, *, gate="defend"):
+    def __init__(self, seed, plans, delay, grades=None, *, gate="defend", locks=None):
+        self.locks = locks
         self.seed, self.plans, self.delay = seed, plans, delay
         self.grades = grades
         self.gate = gate
@@ -66,14 +67,15 @@ class Arrivals:
         )
         # In this sample the next decision is hours later. No other signal can
         # cross the assumed cancellation minute. Recheck even abandoned requests.
+        clock = self.locks if self.locks is not None else pending
         for x in chosen:
-            item = pending[x.key]
+            item = clock[x.key]
             require((item.hit or x.request.plan.expiry) >= x.request.checked_at)
         if swap:
             require(len(self.delay.log) == counts.get("requests", 0))
             retained = {x.key for x in chosen}
             for r in self.delay.log:
-                audit(r, self.plans, pending)
+                audit(r, self.plans, clock)
                 if upgrade is not None:
                     require(
                         upgrade[self.plans[r["new"]]]
@@ -98,7 +100,8 @@ def trial_delay(windows):
     return delay
 
 
-def paired(src, bank, out, *, timing=None, impulse=False):
+def paired(src, bank, out, *, timing=None, impulse=False, follow=False):
+    require(not follow or (timing is not None and not impulse))
     periods, pending, events, pools = load(src, bank)
     seq, caps, guards = pools["focus"]
     entries = events["staged"]
@@ -106,9 +109,18 @@ def paired(src, bank, out, *, timing=None, impulse=False):
     if timing is not None:
         from timing_bank import prepared
 
-        choices, timed_events, states = prepared(src, bank, timing)
+        choices, timed_events, states = prepared(src, bank, timing, follow=follow)
         labels = ("focus", "five", "hybrid")
     bounds = (START, END) if periods[seq[0].key] == "historic" else (OLD_START, OLD_END)
+    if follow:
+        from follow import ARRIVALS, ProbeDelay, lock_clock
+
+        labels = ARRIVALS
+        if periods[seq[0].key] == "bridge":
+            from bridge_sources import END as upper
+            from bridge_sources import START as lower
+
+            bounds = (lower, upper)
     if impulse:
         from impulse import ARRIVALS
         from impulse import evidence as pressure
@@ -146,6 +158,11 @@ def paired(src, bank, out, *, timing=None, impulse=False):
             windows[p.key] = a[i:j]
         for policy in labels:
             delay = trial_delay(windows)
+            locks = None
+            if follow and policy != "focus":
+                delay = ProbeDelay([], None)
+                delay.windows.update(windows)
+                locks = lock_clock(states["focus"])
             if timing is not None:
                 plans, entries, pending = (
                     choices[policy],
@@ -168,6 +185,7 @@ def paired(src, bank, out, *, timing=None, impulse=False):
                         handler,
                         grades if policy == "upgrade" else None,
                         gate="impulse" if impulse else "defend",
+                        locks=locks,
                     )
                     budget, journal = FloorBudget(), Journal(tape, periods, 14)
                     t, d, h, c = run(

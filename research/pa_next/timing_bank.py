@@ -23,10 +23,17 @@ from verify_minute import require
 from window_order import Pending
 
 
-def build(src, bank, out):
+def build(src, bank, out, *, follow=False):
     rows = {r["key"]: r for r in loadcsv(src / "plans.csv")}
     periods, prior, events, pools = load(src, bank)
-    selected, evidence, _ = choose(src, bank)
+    if follow:
+        from follow import EXTRA
+        from follow_inputs import choose as deferred
+
+        selected, evidence, _ = deferred(src, bank)
+        proofs = {r["key"]: r for r in evidence}
+    else:
+        selected, evidence, _ = choose(src, bank)
     sample = []
     all_events = {}
     history = {}
@@ -41,7 +48,7 @@ def build(src, bank, out):
                 a, f = tape.prices(y, s)
                 i, j = a[:, 0].searchsorted([p.end, p.expiry])
                 z = a[i:j]
-                t = hit(p, z)
+                t = proofs[k][policy + "_hit"] if follow else hit(p, z)
                 release = t + 60 if t else p.expiry
                 opp = np.flatnonzero(
                     (z[:, 5] > 0)
@@ -50,9 +57,11 @@ def build(src, bank, out):
                 )
                 adverse = int(z[opp[0], 0]) if len(opp) else 0
                 item = Pending(
-                    "trigger" if t else "expired",
+                    proofs[k][policy + "_reason"]
+                    if follow
+                    else ("trigger" if t else "expired"),
                     release,
-                    pools["focus"][1][k],
+                    proofs[k][policy + "_cap"] if follow else pools["focus"][1][k],
                     0,
                     t,
                     adverse,
@@ -71,6 +80,10 @@ def build(src, bank, out):
                     rates(f, p.end),
                     rule="reserve",
                     overlay="staged",
+                    not_before=proofs[k][policy + "_arm"]
+                    if follow and policy != "focus"
+                    else None,
+                    net_guard=EXTRA[policy][1] if follow and policy in EXTRA else None,
                 )
                 if policy == "focus":
                     require(e == events["staged"].get(k))
@@ -130,11 +143,18 @@ def build(src, bank, out):
     )
 
 
-def prepared(src, bank, folder):
-    picks, _, _ = choose(src, bank)
+def prepared(src, bank, folder, *, follow=False):
+    if follow:
+        from follow import POLICIES as labels
+        from follow_inputs import choose as deferred
+
+        picks, _, _ = deferred(src, bank)
+    else:
+        labels = POLICIES
+        picks, _, _ = choose(src, bank)
     events = json.loads((folder / "events.json").read_text())
     slots = json.loads((folder / "pending.json").read_text())
-    require(set(events) == set(slots) == set(picks) == set(POLICIES))
+    require(set(events) == set(slots) == set(picks) == set(labels))
     pending = {p: {k: Pending(**v) for k, v in z.items()} for p, z in slots.items()}
     for p in picks:
         require(events[p].keys() <= pending[p].keys() == picks[p].keys())

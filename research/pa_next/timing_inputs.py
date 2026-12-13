@@ -61,8 +61,13 @@ def choose(src, bank):
     return selected, evidence, extra
 
 
-def merge(src, bank, add, out):
-    _, evidence, requests = choose(src, bank)
+def merge(src, bank, add, out, *, follow=False):
+    if follow:
+        from follow_inputs import choose as deferred
+
+        _, evidence, requests = deferred(src, bank)
+    else:
+        _, evidence, requests = choose(src, bank)
     with np.load(add) as z:
         require(set(z.files) == {p.key for p, *_ in requests})
         with np.load(src / "minutes.npz") as f:

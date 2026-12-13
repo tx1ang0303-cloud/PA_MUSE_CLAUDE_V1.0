@@ -1,0 +1,6 @@
+{
+  "phase": "Exploratory follow-up added AFTER original six outcomes were observed. Never replaces the original primary or counts as unseen data.",
+  "source": "Same three independent accounts, signals, original expiration, risk, queue comparator and existing staged exits. Add safeguards independently to focus, confirm and either. No additional filtering or fitting.",
+  "variants": "flat = earliest net breakeven; trail = protect half the high of positive buffered net liquidation marks. F, C and E suffixes stand for focus, confirm and either. Both ratchet the old staged stop. Apply on close after fills to the entire remaining exposure including after a half sale. Activate when net at close covers 19bp fees for all executions, realized losses, positive funding expense, estimated funding reserve and a further 5bp exit buffer with two remaining-size ticks to spare. Exclude funding credits from protection. No retroactive fills. Reprice for changes in exposure. If stop is beyond current close, exit next liquid open. No change to manual positions.",
+  "gate": "Use follow_protocol.json unchanged. Descriptive only even if positive. Test all account and stock-book costs. Keep initial queue paths and test added guards separately on the reclaim-inclusive variant."
+}

@@ -54,6 +54,8 @@ def replay(
     trace=None,
     retest=False,
     overlay="none",
+    not_before=None,
+    net_guard=None,
 ):
     s = plan.symbol
     e = walk(
@@ -72,6 +74,8 @@ def replay(
         trace=trace,
         retest=retest,
         overlay=overlay,
+        not_before=not_before,
+        net_guard=net_guard,
     )
     if e:
         e.update(

@@ -74,7 +74,19 @@ def walk(
     stage_rule="trim",
     retest=False,
     overlay="none",
+    not_before=None,
+    net_guard=None,
 ):
+    if not_before is not None and (
+        type(not_before) is not int
+        or not p.end <= not_before < p.expiry
+        or not_before % 60
+        or order != "capped"
+        or retest
+        or overlay != "staged"
+        or not isinstance(p, SplitPlan)
+    ):
+        raise ValueError("invalid activation clock")
     if (
         owner != "system"
         or (
@@ -124,6 +136,17 @@ def walk(
         raise ValueError("invalid replay request")
     d = p.side
     last = min(p.end + hours * 3600, p.exit_by or p.end + hours * 3600)
+    protection = None
+    if net_guard is not None:
+        from follow_guard import NetGuard
+
+        if (
+            overlay != "staged"
+            or stage_rule != "reserve"
+            or not isinstance(p, SplitPlan)
+        ):
+            raise ValueError("net protection requires staged system orders")
+        protection = NetGuard(net_guard, d, p.entry, tick)
     tail = deque(maxlen=60)
     planned = unit(p)
     guard = PreSale(overlay, d, p.entry, planned, tick) if overlay in PRE_SALE else None
@@ -183,6 +206,8 @@ def walk(
         if entry is None and t >= p.expiry:
             return None
         prev = t
+        if not_before is not None and t < not_before:
+            continue
         if entry is not None:
             settlement = rates.get(t, 0.0) * op * d * remaining
             carry += settlement
@@ -354,6 +379,18 @@ def walk(
                 and stages.floor >= 0
             ):
                 protected = t + 60
+            if protection:
+                new = protection.observe(
+                    t + 60,
+                    c,
+                    entry,
+                    gross,
+                    cost / FEE,
+                    carry,
+                    remaining * p.entry * debit_rate(rates, t + 60, d),
+                    remaining,
+                    new,
+                )
             if d * (new - stop) < 0:
                 raise AssertionError("widening stage")
             if trace is not None:
@@ -438,6 +475,14 @@ def walk(
         stress_overrun=int(net - cost < -planned),
     )
     if stages:
+        if protection:
+            event.update(
+                net_rule=protection.mode,
+                net_armed=protection.armed,
+                net_changed=protection.changed,
+                net_peak=protection.high,
+                net_floor=protection.floor,
+            )
         if guard:
             event.update(
                 arm_at=guard.armed, activation=guard.activated, guard_at=guard.changed

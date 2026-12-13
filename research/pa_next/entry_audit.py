@@ -113,10 +113,16 @@ def sample(
     timing=False,
     impulse=False,
     bridge=False,
+    follow=False,
 ):
+    require(not follow or (timing and not impulse))
     policies = POLICIES
     if timing:
-        from timing import POLICIES as TIMES
+        if follow:
+            from follow import ARRIVALS
+            from follow import POLICIES as TIMES
+        else:
+            from timing import POLICIES as TIMES
 
         require(not exit_only)
         policies = TIMES
@@ -126,7 +132,12 @@ def sample(
         policies = MODES
     fresh = depth is None
     bounds = (START, END) if fresh else (OLD_START, OLD_END)
-    require(not bridge or (fresh and impulse))
+    require(not bridge or (fresh and (impulse or follow)))
+    if bridge and follow:
+        from bridge_sources import END as upper
+        from bridge_sources import START as lower
+
+        bounds = (lower, upper)
     if impulse:
         from impulse import ARRIVALS
         from impulse import POLICIES as PRESSURE
@@ -337,7 +348,9 @@ def sample(
         return dict(
             checks=checks,
             gates=gates,
-            queue=queue(q, grades, labels=("focus", "five", "hybrid")),
+            queue=queue(
+                q, grades, labels=ARRIVALS if follow else ("focus", "five", "hybrid")
+            ),
         )
     if exit_only:
         return dict(checks=checks, gates=gates)
