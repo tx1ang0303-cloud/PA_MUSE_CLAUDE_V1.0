@@ -1,0 +1,5 @@
+{
+  "timing": "Additional exploratory branch after initial fixed lot and reallocated results. In the original bounce account runner protection changed coverage and deepened aggregate losses despite better frozen net. Do not optimize on returns.",
+  "change": "runner_cap keeps the same exit rules as runner, with one added constraint. Run the original paper decision ledger alongside the new account from the same start. At signal time allow only an original reservation with the same immutable key and timestamp. Cap the new reserved notional at that original order amount, before any fills. If it cannot be split or the current account budget is tighter, skip or reduce. Never use realized exits, outcomes, later signals or eventual fill status to choose size. This variant requires both ledgers and is not a live switch.",
+  "audit": "Check each placed request against the original reservation for every fee, historical start, market and sample. Also compare subsequent per-key realized losses, including new losses from reallocation, to the original. Include fixed-size path differences. Do not promote on a favorable single window."
+}

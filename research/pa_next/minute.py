@@ -79,7 +79,22 @@ def walk(
     entry_test=None,
     wait_minutes=None,
     take_bounce=False,
+    trial=None,
 ):
+    trial_guard = None
+    if trial is not None:
+        from bar_protection import Protection
+
+        if (
+            owner != "system"
+            or not take_bounce
+            or wait_minutes != 15
+            or net_guard is not None
+            or not isinstance(p, SplitPlan)
+            or p.expiry != p.end + 900
+        ):
+            raise ValueError("protection is restricted to bounded system trials")
+        trial_guard = Protection(trial, p.end, p.side, p.entry, tick)
     if type(take_bounce) is not bool or take_bounce and wait_minutes != 15:
         raise ValueError("bounce requires a 15-minute wait trial")
     wave = None
@@ -252,6 +267,8 @@ def walk(
         proposal = None
         if tracker is not None and first is None:
             proposal = tracker.push(t, op, hi, lo, c, vol)
+        if trial_guard:
+            trial_guard.bar(t, lo if d == 1 else hi, vol)
         if vol <= 0:
             untradeable += 1
             continue
@@ -442,6 +459,19 @@ def walk(
                     new,
                     pause_peak=bool(wave and wave.strong),
                 )
+            if trial_guard:
+                new = trial_guard.close(
+                    t + 60,
+                    c,
+                    entry,
+                    gross,
+                    cost / FEE,
+                    carry,
+                    remaining * p.entry * debit_rate(rates, t + 60, d),
+                    remaining,
+                    bool(first_sale),
+                    new,
+                )
             if d * (new - stop) < 0:
                 raise AssertionError("widening stage")
             if trace is not None:
@@ -552,6 +582,8 @@ def walk(
             stress_peak15=stages.high / planned,
             floor_r=stages.floor / planned if stages.floor is not None else None,
         )
+    if trial_guard:
+        event.update(trial_guard.result())
     if wave:
         event.update(
             wave_steps=wave.steps, wave_raised=wave.raised, wave_strong=wave.skips

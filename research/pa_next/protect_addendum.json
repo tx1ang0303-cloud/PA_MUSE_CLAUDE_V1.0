@@ -1,0 +1,6 @@
+{
+  "basis": "Exploratory addendum after frozen main comparison. Break-even before the first target clipped 10.60 USDT of original bounce winners at fixed sizes, more than the loss improvement. Prior TP1 sales had zero net losing trades at 14 bp in these four main accounts. Do not attribute original losses to a future event at entry.",
+  "runner": "After an actual executed half, including defensive sale, start stressed aggregate protection when executable. For real TP1 only, preserve the independent stressed runner basis and half the positive stress peak after sale. No additional early stop before a reduction.",
+  "weak_runner": "Same, but at the first complete entry-bar close tighten one tick beyond its extreme only if that close did not hold beyond the actual fill price in the direction of the trade. No premature breakeven or new trade. Keep the rest unchanged.",
+  "scope": "Same samples, causal and matched checks as primary. These trials were designed after seeing prior path data, not an independent forward test. No activation."
+}
