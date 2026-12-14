@@ -1,0 +1,49 @@
+PA92, offline winner additions. Frozen before looking at new returns.
+Known development panels PA91. No changes to live risk or manual trades.
+D Advanced Swing Analysis ch31 PDF 461-463, pp453-455. In-trend scaling
+on directional strength or after a pullback. All numeric choices below are
+test assumptions. PA81 added only after a profitable reduction. Here add
+only BEFORE any reduction and only to a protected open winner.
+
+Use the same PA91 tandem ideas and bank (brake_bank) control. Original
+five slots including unfilled, original 0.25% and 1.25% stress reservations,
+90% total entry notional cap, day freeze, ranking, no leverage change.
+Core never reacts to the new leg. Add at most once per auto position.
+Require 1R protection and a positive trailing stop for the first half,
+no partial or queued exit/defense. Observe complete traded 15m bars after
+entry. Close >=1R, below 2R, bullish and in upper half for longs, mirror
+shorts. press: first such bar with budget. resume (primary): require prior
+pullback since 1R (lower low or close) and later close beyond previous high.
+lite: press with 25% rather than 50% of the stressed cushion. No averaging.
+
+Propose using signal close. Simulate one next-open attempt. No untraded
+bar, frozen account, more than 5 bp chase, crossing 2R/stop, or losing 1R.
+Additional 5 bp worse fill rounded adversely. No quantity increase on fill.
+Reserve 19 bp each way, a 2% breach beyond each stop, 5 bp exit slip and
+10 bp future carry against each entry value. Charge actual accrued core
+funding, recheck at fill including that boundary's funding. Core half uses
+first protective stop, remainder uses current original stop. Incremental
+risk <= fraction of positive stressed core residual, <= original risk,
+<= original units and original notional, respect contract granularity.
+Check simultaneous additions against the same pre-bar book in aggregate.
+New leg exits with the first core reduction or full exit if earlier, with
+adverse stop gap priority. No second reduction on that leg. Mark combined
+profit and cash net, recalculate day freeze and subsequent sizes for each
+arm. Stress assumptions are not guarantees. Measure new losses, erosion
+of the protected profits and the actual incremental contribution.
+
+Known OKX full, early, later, recent, three pools plus joint common
+minute replay and earlier paired fragments. Binance USD-M 2021 known.
+New transfer test: use same 24 names and full calendar 2022 plus separate
+empty-start halves, Dec 2021 UTC warmup, require continuous verified
+archives and at least 12 complete symbols. Year 2022 partly familiar via
+OKX, different venue, crypto only. Apply same proxy OKX specs and fees.
+Test base, stress, delay where available. Primary vs bank must have
+positive incremental and account net profit on each joint full, recent,
+2021 and 2022 transfer under normal and stressed costs. No greater DD or
+total giveback, no deepened or new losses, no loss after profit reduction
+or after addition, positive net excluding two best entry days. Require
+mechanism to survive minute confirmation. Never promote by cherry-picking.
+Supplementary diagnostic: decompose risk reservations, rounding, size
+constraints and unused capacity on the original orders, without treating
+unallocated notional as an authorization for extra risk.
