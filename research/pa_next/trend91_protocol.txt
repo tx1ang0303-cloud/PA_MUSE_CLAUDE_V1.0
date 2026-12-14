@@ -1,0 +1,43 @@
+PA91. Precommitted experiment before inspecting any new strategy return.
+PA90 and earlier OKX data and results are known. All code is offline research.
+No change to manual positions, deployment, live sizing or leverage.
+
+Brooks Advanced Trends PDF 277-278 (print 270-271), ch19. A strong trend
+bar between a pair of non-overlapping bars may show urgency. Operational
+proxy, not the author's fixed rule: on the 16 closed 15m bars of the last
+4h before the PA90 tandem signal, look for a 3-bar directional micro gap.
+Middle bar body >= half its range, strictly directional. Final low >= first
+high in longs, reverse in shorts. All 3 bars must trade. No later trade in
+that 4h through the first high/low, and last close strictly beyond. Freeze
+at signal time. Never inspect the order or entry candle. Keep PA90 tandem
+parent/peer/retest selection and one decision per symbol and day first.
+
+Primary route: for intact gaps, retain full PA90 base runner treatment.
+For others, use PA90 brake_bank with its protective partial trailing stop
+and net floor for the remainder. Controls always-base and always-bank.
+Falsification reverse: interchange the two exits. Also test entry filters
+only-gap and only-no-gap, both on bank, no alternate thresholds. No other
+optimisation. Shared five slots incl pending, PA90 risk and daily freeze.
+Review both exact 15m path comparisons and 1m common interval. No peeking
+at final PnL to select trades.
+
+Development: original, outside and joint OKX panels. Full, recent 91d,
+early and later, base, stress and delay. Joint prior paired fragments and
+joint common through Nov 30 2026 (15m and minute, base and stress).
+Independent transfer challenge: Binance USD-M public 2021 archive, Jan
+warmup, Feb 1 - Dec 31 inclusive UTC+8, 24 names fixed in trend91_fetch.
+Require complete verified monthly ZIPs, valid consecutive candles, complete
+funding grid across Jan-Dec per symbol, exclude any incomplete name with
+reason. At least 12 required. Use same OKX research lot and tick assumptions.
+Earlier, different venue, crypto only and survivor-selected, not an exchange
+replication or prospective proof. Whole period plus empty-start calendar
+halves (Feb-Jun, Jul-Dec), base, stress and delay. No selection on results.
+
+Necessary screen before consideration for a new forward observation:
+primary route positive, beats both fixed controls on net in joint full,
+recent and external whole period, under both base and stress, no increase
+in max drawdown or total giveback versus either on those six comparisons,
+profitable after excluding the two best entry days, no profitable partial
+turning negative. Inspect monthly consistency, peak to loss, tails and
+separate pools. No post hoc promotion of alternative arms. Even passing
+does not establish suitability for real trading.
