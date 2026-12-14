@@ -1,0 +1,31 @@
+PA95. Test independent 4-hour pauses using only completed data. No real orders.
+Predeclared before new signal outcomes. Earlier account results and relevant
+book figures are known. 25 other symbols on Binance 2022 set before fetching.
+Use complete monthly bars and rates only. No asset selection from PnL.
+Replication, not a clean future holdout. Keep PA94 bank risk, sizing, partial
+profits, daily halt, carry, costs, 8h validity and five shared slots. No overlays.
+
+From the original 4h OHLC of actual trades, require the last quarter traded
+for each of four consecutive bars P A B C, positive ranges and exact grid.
+ii means B within A, C within B. ioi means A within P, B strictly outside A,
+C within B. Within allows one shared extreme, not both. Take the closed daily
+leader screen from PA71, rank in better half. C must have a real body in
+the trade direction and close in its favorable half. Initial stop a tick
+outside B, breakout one tick outside C. Require 1.2% price risk as in bank.
+Score as PA88. One proposal per symbol and setup per Beijing day.
+Trend trades follow daily direction. A reversal instead requires opposite
+direction to daily, and the outer A (ii) or B (ioi) makes a strictly new
+extreme vs 18 completed bars before it, all with traded last sub-bars.
+Retain both loss and profit paths, including next-bar gaps. Signed shorts mirror.
+Pair by symbol and original time. Keep the original signal at any identical key.
+Only pending, lower-quality orders can be displaced. Do not keep a shadow slot.
+
+bank control; ii primary, add trend ii to bank; ioi add trend ioi; turn add
+both reversal types; both add the two trend entries; alone both trend entries
+without bank. Report all. Primary windows: joint full and recent, common
+minute, 2021-24 transfers, 2022 H2 and 2022 disjoint full and H2. Both costs.
+For each demand positive net beating bank, positive ex best two start dates,
+no increase in drawdown, giveback, matching losses or worst loss, no overrun
+or negative full-trade result after profitable partial. Check remaining
+giveback and negative month counts separately. Review slippage, delay and
+concentration, including effect on the ten largest original winners.
