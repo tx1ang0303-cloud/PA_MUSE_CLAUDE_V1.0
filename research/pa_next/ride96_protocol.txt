@@ -1,0 +1,10 @@
+PA96 experimental exits. PA95 inputs & entry queues frozen. Prior full window exit paths have been inspected. No untouched holdout claimed.
+Independent portfolios start at 500 USDT. Keep sizing, costs, replacement, reservations, simultaneous five-slot limit and loss stops. No manual trades. No new risk granted by a winning leg.
+base unchanged. All tests run on bank plus exploratory stock extra separately. Review bank first.
+late: primary. At anchored hour 23 only (touch else fill), original 24h clock still active, real close, no pending reduction/exit, profitable net mark >= 0.5 initial price R, nonzero volume. Protect at least 50% positive high water in cash net of charged costs, modeled slippage and exit fee. Add 1bp remaining entry notional to floor. Skip if insufficient room. Only then extend to anchored hour 72. Do not loosen. Ratchet at each real closed 15m boundary while feasible. No second extension.
+guard: same protection and eligibility but keep original expiry.
+wave: same as late plus a strict 4h continuation filter. Last 16 fully closed real quarters, last 2h higher low, last close above first 2h high and above last 2h open. Mirror shorts.
+far: only following actual TP at 2R, if still held and not queued for exit, increase unfilled 4R to 6R on next bar, if valid price. Existing clock and stop.
+high: like far only after a real close >=3 price R, with initial and trailing net floor 75% plus 1bp buffer; skip if insufficient room.
+Changes only after processing old orders. No retrospective override of same bar stop, partial, target or expiry. Tick rounded toward protection. Gaps and new funding can reduce actual payout. Missing future bars do not justify intervention.
+Reject if net does not improve or peak giveback, drawdown or worst loss worsens in any key bank comparison (PA95 major); compare extra separately on common keys. Also reject new losses on previously nonlosing paired trades or deepened paired losses. Track incremental dependence on 2 best entry days, direction of 28d blocks, positive months, peak reversals. No optimization for monthly target. No deployment.
