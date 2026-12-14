@@ -1,0 +1,63 @@
+Offline PA90, fixed before the first PA90 experimental returns. PA89 outcomes
+known. Only original user-approved historical data. No live integration.
+
+Brooks Trading Ranges ch30, PDF 567-574, figs 30.1 and 30.2. Distinguish
+scalping near prior extremes from an early profit target regardless of
+structure. Preserve a runner, study 2R / 3R / final split. The exact periods,
+quantization, rules, prices, locks and bar model below are engineering choices.
+
+Three signal sets: PA89 divide (primary), tandem (post hoc PA89), clock.
+For each preserve its prior orders, ranking, risk sizing rules, replacement,
+fee models, time stops, extension, 1R break-even, 2R half and follow, 4R cap
+as base. Keep a causal unmodified reference position for each admitted order.
+This reference controls the remaining leg's stop price and its final exit only.
+Real cash, exposed size, marks, fees, funding, settlement, pause and position
+allocation are recalculated for every strategy, not borrowed from a baseline
+account. Never loosen the legacy stop. Never shorten time to the final sale
+by closing the runner on the first harvest. No replenishment on defense.
+Reserve full original risk and nominal until final close.
+
+NEW economic events. If half has not been sold, its default exit is still
+the reference defensive cut, first profit sale or full exit, whichever first.
+No new action on the fill bar. New limits apply from the next bar, trigger
+only through by one tick, fill at limit, even on favorable gaps. Stop before
+favorable extrema. Prior mandatory exits, gap stops and pre-scheduled defensive
+cuts take precedence. At a tighter partial stop plus full stop on same bar,
+fill half at tighter stop and the remainder at the inner book's stop (use open
+for gaps). All new protective sells include stress slip. Every new decision
+on a close takes effect from the next bar. After an early half sale ignore
+the reference's first half sale but keep the runner's 2R, 4R and defense clock.
+When a third leg is enabled, sell another original quarter at 3R after 2R only
+if exact lot step and minimum support two quarters. No rounding up.
+1R is actual fill to original stop. If pre-existing reference defense reaches
+2R, preserve its recovery exit. Always respect normalized entry-bar ordering.
+
+base: unchanged.
+one: first half at 1R.
+near: first half one tick inside nearest intact historical pivot, reward from
+0.5R to <2R, otherwise original. Use prior 180 aligned four-hour bars ending
+at signal decision, strictly above both adjacent highs (short: below lows).
+All three bars have complete 15m grids with final 15m traded. Consider only
+pivots untouched by all later highs/lows through signal close. Ignore pivots
+before a time gap. Never select by future price, symbol, PnL or dates.
+shelf: as near, require at least 1R.
+third: keep original 2R half, add 3R quarter when divisible.
+staged PRIMARY: shelf plus third.
+brake: after the reference reaches 1R protect first half one tick outside
+the most recent completed 15m bar low/high, provided a full post-entry bar,
+valid final trade, positive estimated net after costs, tighter than both
+previous stops. No delayed increase on a zero-volume final bar.
+early: same partial stop allowed after 0.5R net on closed bar as well.
+blend: staged plus brake.
+Guard against broken clocks, same-bar lookahead, improper funding or
+remaining size. No new orders from manual positions.
+
+Compare with matching base across all three pools, costs, full and recent,
+early/later, older crypto, delay and common minute checks. Rolling 589
+overlapping independent restarts on divide for all arms, other entries base
+and primary. Measure cash, peak giveback, net >0 excluding top one/two
+entry days, protection failures, concentration, DD, worse/new loss, excess
+risk, reductions and carry. Require PA89 gates vs corresponding base,
+plus no negative trade after a profitable partial action. Always report
+residual giveback; passing individual gates does not prove zero giveback.
+Separate zero-loss and missed-upside effects, include all failures.

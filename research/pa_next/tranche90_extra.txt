@@ -1,0 +1,15 @@
+PA90 additional study, after observing CELO in the earlier paired crypto segment.
+Ask whether tightening the remaining half can avoid a realized positive slice
+followed by whole-trade net loss. No signal selection changes. Simulate actual
+equity and replacement after early exits. Original stop cannot be loosened.
+After a profitable first reduction, on each valid execution close require the
+specified minimum whole-trade net after paid funding, fees and modeled exit slip
+plus one basis point times remaining entry notional. 'safe' targets zero,
+'bank' the net already realized by the first half. Round favorably. If the
+close cannot accommodate the required stop, mark a mandatory market exit
+at next traded open subject to slip and intervening funding. Neither
+retroactive fills nor preknowledge of next funding. Keep prior scheduled
+exits. The original trade calculation after a new stop is changed, so evaluate
+only full re-run account results and actual cashflows vs unmodified accounts.
+Test near_safe, near_bank, early_safe, one_safe, brake_bank on divide and tandem
+in all main and archive periods, costs, delays, minute runs. No tuning.
