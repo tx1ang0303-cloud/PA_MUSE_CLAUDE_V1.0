@@ -1,0 +1,8 @@
+Post hoc after the original PA93 returns and matching. Add two variants
+for diagnosis only. Begin with the level-qualified pool, priced at L.
+Watch 15m bars after T, no slot reserved. Cancel on any missing, zero-
+volume or stop-breaching bar. First bar reaching old entry E must close
+strictly above L (after) or above E (firm) for longs. Shorts mirror.
+Only then may the order at L be submitted with the original absolute
+deadline. No intrabar backfill. All previous controls and gates unchanged.
+A successful comparison here cannot establish out-of-sample validity.

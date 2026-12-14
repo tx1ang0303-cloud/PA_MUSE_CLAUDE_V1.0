@@ -1,0 +1,43 @@
+PA93. Reprice PA92's fixed-protection baseline before observing variant results.
+Reference: Brooks Trading Ranges ch5 pp99,101,109 Fig5.4. Test the broken
+level and prior signal-bar extreme. Algorithms and stop gates below are
+hypotheses. No leverage changes. Keep original hard stop, score, wave count,
+five open/pending slots including replacement priority, caps, cost model,
+daily freeze and 8h expiry measured from original 4h decision. No live code.
+
+bank: PA92 no-add control. For each tandem idea at time T freeze the last
+4h close C, original break price L (18-bar prior extreme for coins, latest
+confirmed broken pivot for stock perps), previous 4h extreme P immediately
+before the break bar, and original entry E. Short mirror throughout.
+level (PRIMARY): buy limit at L. prior: buy limit at P. halfway: limit
+at (C+L)/2. Round down to tick for long, up for short, require favorable
+to E and below C for longs. Skip if less than original minimum 1.2% stop
+distance. No stop widening or extra leverage. subset: original bank on
+exactly the ideas that pass the level price/geometry checks. No filtering
+on realized fills. Recalculate size and R targets at new prices.
+reclaim: after T inspect sequential 15m bars ending before T+8h. Require a
+touch of L and a bullish upper-half close back above L on that bar or a
+later one. First such close only. Stop-entry one tick above its high, no
+worse than E, same structural stop and distance requirement. Cancel watch
+on stop breach, missing or nontraded bar. No slot reservation until that
+close. Simultaneous plans of one name prefer higher score then older.
+New entries do not inherit the old breakout's first-touch phase. Existing
+bank/subset use original behavior. Delay test skips first crossed orders
+in the 15m delay. No fills in the signal candle. A passive entry needs
+one full tick through the quote. No favorable gap improvement, even if
+a gap passes the stop. Do not credit a pre-entry favorable extreme.
+Assume full fills, with no queue model. Same-bar adverse execution first.
+
+Use PA92 development data and PA92 2022 H2 failure period, plus first
+cross-venue 2023 Binance USD-M calendar replay of the same 24 names using
+Dec22 warmup, require >=12 symbols with continuous verified history. Some
+2023 prices are familiar from OKX. Never choose a winner after the fact.
+Assess joint full and 91d, 2021, 2022, 2022 second half and 2023 full,
+base and stress, plus joint common 1m base and stress. Additional pools,
+halves, delay and early fragments for diagnosis. Require net positive,
+net better than bank, net positive after removing two best entry days,
+no greater maximum DD or cumulative giveback, no worse worst trade, zero
+loss after profitable reduction, zero over-budget losses in every key
+comparison. Separate repriced fills, lost and new fills, worse losses,
+per-slot effects, fees and source concentration. Report structural
+breakout extension vs R before outcomes and before deciding deployment.
