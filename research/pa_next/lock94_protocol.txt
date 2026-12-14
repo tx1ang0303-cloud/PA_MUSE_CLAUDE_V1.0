@@ -1,0 +1,36 @@
+PA94  First protection before the original 1R trigger. Research only.
+The bank account and prior studies are known. No new outcomes or 2024 transfer results
+have been calculated at specification time. PA93 and PA90 rules are otherwise frozen.
+Use original bank entries, equity, costs, expiry and sizing independently per arm.
+Review also a fixed identical fill and quantity paired comparison on key periods.
+Never use final outcome, future highs or unpublished funding in a decision.
+
+Before first cut, existing BE or scheduled exit, consume only complete traded 15m
+bars starting strictly AFTER the entry bar. Ignore missing/zero-volume intervals,
+reset pattern. Signed long coordinates. Mirror shorts. The new stop takes effect
+only NEXT execution bar. Never loosen. Tick round toward protection. Use planned
+stop slippage, actual paid carry and both fees, plus 1bp of filled notional as a
+buffer. No advance credit for future funding. E.g. if the close is already too
+close to the stop to place it, skip. No selling a prior peak or same-bar fills.
+Original 1R/2R/4R path and profitable partial protection remain unchanged.
+Adverse gap crosses the stop at open with slip. Use next real open for market exits.
+
+bank   control, no new protection.
+first  at any eligible close with room, apply the net floor.
+half   same but only when that close has net profit >=0.5R.
+swing  PRIMARY. New close above both preceding highs, middle low strictly below
+       both adjacent lows. Raise to one tick below that pivot only if this stop
+       already covers net floor. No stop at breakeven before this structure.
+weak   two consecutive falling closes, final bearish close below prior low and
+       in lower half. Apply the net floor only while still placeable.
+leave  identical weakness with a positive prior 15m close (either of two prior
+       bars) after fees and funding. Exit next traded open, even after a reversal.
+mix    swing plus leave. No entering, sizing or closing manual positions.
+
+Reference and stress for joint full and recent, common minutes, 2021,
+2022 full and second half, 2023 and 2024 transfers. For each of 16 require
+positive net beating bank, positive after subtracting best two entry dates,
+no higher drawdown, giveback or worst loss, no partial winner turning net
+negative and no budget exception. Also require zero deepened or new losses on
+matched fixed trades and report loss in cut winners, new trades and rotations.
+Audit remaining giveback and month losses separately. Absolute goal unchanged.

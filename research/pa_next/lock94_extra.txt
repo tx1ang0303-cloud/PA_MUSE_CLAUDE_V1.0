@@ -1,0 +1,11 @@
+Exploratory after seeing all main accounts including 2024. Same 16 tests.
+No new signal or risk. Same timing and one-tick room checks as PA94.
+renew: test the half rule with 5bp instead of 1bp notional headroom.
+Once set, continue repricing on subsequent eligible closes for paid carry even
+if the 0.5R threshold no longer holds. No anticipated carry and no relaxing.
+Observe also a delayed floor allowing price to recover through half of normal
+life (mid, from hour 12), or through the original extension decision (late,
+from hour 20). Both use time since actual fill, require no prior partial or
+1R trigger, and check 5bp headroom on every eligible close from then on.
+A stricter existing stop always wins. If no room, wait without moving a stop.
+Report all. These thresholds are hypotheses, not independent validation.
